@@ -25,12 +25,13 @@ public final class EngineHost {
     /// Called with a state (possibly with edits) the sessions publish outside a call.
     public var onUpdate: ((String) -> Void)?
 
-    private var language = Language.chinese
-    private var layout = Layout.qwerty
-    private var sessions: [Language: any KeyboardInputSession] = [:]
-    private var session: any KeyboardInputSession { current() }
-    private var tokens: [CandidateSelectionToken] = []
-    private var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
+    var language = Language.chinese
+    var layout = Layout.qwerty
+    var sessions: [Language: any KeyboardInputSession] = [:]
+    var session: any KeyboardInputSession { current() }
+    var tokens: [CandidateSelectionToken] = []
+    var expandedTokens: [CandidateSelectionToken] = []
+    var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
     private var leftContext = ""
 
     public init() {}
@@ -155,14 +156,14 @@ public final class EngineHost {
         session.prepareForInput()
     }
 
-    private func run(_ edits: [KeyboardEdit]) -> String {
+    func run(_ edits: [KeyboardEdit]) -> String {
         if !edits.isEmpty { session.didApplyEdits(edits) }
         return state(edits)
     }
 
     // MARK: State
 
-    private func state(_ edits: [KeyboardEdit]) -> String {
+    func state(_ edits: [KeyboardEdit]) -> String {
         let session = self.session
         let strip = session.stripPresentations.prefix(60)
         tokens = strip.compactMap(\.selectionToken)
@@ -183,6 +184,14 @@ public final class EngineHost {
         let traits = session.inputTraits
         if let space = traits.compositionSpaceTitle { value["space"] = space }
         value["enter"] = traits.compositionReturnTitle
+        value["language"] = traits.language.rawValue
+        value["traditional"] = traits.traditionalChinese
+        if traits.supportsPrimaryVariant { value["mode"] = traits.modeLabel }
+        value["comma"] = traits.comma
+        value["period"] = traits.period
+        value["strip"] = session.showsStrip
+        if !session.isComposing, let commit = session.reconvertibleCommit { value["reconvert"] = commit.reading }
+        if let range = session.conversionRangeDescription { value["range"] = range }
         guard let data = try? JSONSerialization.data(withJSONObject: value),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
         return text

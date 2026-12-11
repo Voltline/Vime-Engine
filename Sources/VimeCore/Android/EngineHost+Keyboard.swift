@@ -1,0 +1,148 @@
+import Foundation
+
+/// The rest of the iOS keyboard's controls for the Android keyboard: the
+/// language and script toggles, the candidate panel, and the data its keys
+/// and panels show (swipe symbols, held-key options, symbol and emoji pages).
+extension EngineHost {
+    // MARK: Toggles
+
+    /// 中/A: English and back, inside the current language's session.
+    public func toggleEnglish() -> String { kanaToggle = nil; return run(session.toggleEnglish()) }
+
+    /// The toolbar's script button: 简/繁 in Chinese, あ/カ in Japanese.
+    public func togglePrimaryVariant() -> String { kanaToggle = nil; return run(session.togglePrimaryVariant()) }
+
+    /// × on next-word suggestions.
+    public func dismissSuggestions() -> String { session.dismissSuggestions(); return state([]) }
+
+    /// ↶ before suggestions: reopens the last conversion with its reading.
+    public func reconvertCommit() -> String { kanaToggle = nil; return run(session.reconvertCommit()) }
+
+    public func setLiveConversion(_ enabled: Bool) -> String {
+        for session in sessions.values { session.setLiveConversion(enabled) }
+        return state([])
+    }
+
+    /// Japanese Shift: the space of the other width.
+    public func spaceAlternate() -> String { kanaToggle = nil; return run(session.space(alternateWidth: true)) }
+
+    /// 重输: drops what is being typed.
+    public func clearComposition() -> String {
+        kanaToggle = nil
+        guard session.isComposing else { return state([]) }
+        session.reset(preservingContext: true)
+        return state([])
+    }
+
+    /// The kana pad's →: ends a toggle so the same key types a new kana;
+    /// with no toggle open, moves the caret right.
+    public func kanaAdvance() -> String {
+        if kanaToggle != nil { kanaToggle = nil; return state([]) }
+        return run([.moveCursor(horizontal: 1, vertical: 0)])
+    }
+
+    /// The kana pad's ↶: steps the last kana back through its key's cycle.
+    public func kanaUndo() -> String {
+        guard let edits = session.replaceLastKana(KeyboardKanaLayout.previous) else { return state([]) }
+        if let toggle = kanaToggle, let previous = KeyboardKanaLayout.previous(toggle.output) {
+            kanaToggle = (toggle.key, previous, Date.timeIntervalSinceReferenceDate)
+        }
+        return run(edits)
+    }
+
+    // MARK: Candidate panel
+
+    /// Opens or closes the expanded candidate grid.
+    public func setExpanded(_ enabled: Bool) -> String {
+        session.setExpandedCandidates(enabled)
+        if !enabled { expandedTokens = [] }
+        return state([])
+    }
+
+    /// The grid's candidates: [{"text","note"?}], at most `limit`.
+    public func expandedCandidates(limit: Int) -> String {
+        let page = session.candidatePage(offset: 0, limit: max(1, limit))
+        expandedTokens = page.compactMap(\.selectionToken)
+        let items = page.map { candidate -> [String: Any] in
+            var item: [String: Any] = ["text": candidate.text]
+            if let note = candidate.annotation ?? candidate.rubyReading { item["note"] = note }
+            return item
+        }
+        return Self.json(["candidates": items, "range": session.conversionRangeDescription ?? ""])
+    }
+
+    public func selectExpanded(_ index: Int) -> String {
+        kanaToggle = nil
+        guard expandedTokens.indices.contains(index) else { return state([]) }
+        return run(session.chooseCandidate(expandedTokens[index]))
+    }
+
+    /// 缩短 (-1), 延长 (+1); 0 restores the whole sentence (整句).
+    public func adjustRange(_ delta: Int) -> String {
+        if delta == 0 { session.resetConversionRange() } else { session.adjustConversionRange(by: delta) }
+        return state([])
+    }
+
+    // MARK: Key and panel data
+
+    /// What the keys show for the current language: each letter's swipe-up
+    /// symbol, a held letter's options, and the number page's punctuation.
+    public func keyInfo() -> String {
+        let traits = session.inputTraits
+        let language = traits.language
+        var swipes: [String: String] = [:]
+        var holds: [String: [String]] = [:]
+        for letter in KeyboardKeyLayout.letters {
+            if let symbol = KeyboardKeyLayout.defaultSwipeSymbols[letter] { swipes[letter] = Self.localized(symbol, language) }
+            let character = Character(letter)
+            let options = language == .english ? LatinAccents.options(for: character, uppercase: false)
+                : (language == .chinese && layout == .qwerty) ? PinyinTones.options(for: character, uppercase: false) : []
+            if !options.isEmpty { holds[letter] = options }
+        }
+        return Self.json(["swipes": swipes, "holds": holds, "comma": traits.comma, "period": traits.period])
+    }
+
+    /// The symbol panel's groups for the current language (常用 first),
+    /// the emoji groups with toned forms folded in, and the kaomoji groups.
+    public func catalogs() -> String {
+        func groups(_ list: [KeyboardSymbolCatalog.Group]) -> [[String: Any]] {
+            list.map { ["name": KeyboardSymbolCatalog.title(for: $0.name), "items": $0.items.map(\.text)] }
+        }
+        var variants: [String: [String]] = [:]
+        let emoji = KeyboardSymbolCatalog.emojiGroups.map { group -> [String: Any] in
+            let folded = KeyboardEmojiTones.fold(group.items)
+            variants.merge(folded.variants) { first, _ in first }
+            return ["name": KeyboardSymbolCatalog.title(for: group.name), "items": folded.items.map(\.text)]
+        }
+        var symbolVariants: [String: [String]] = [:]
+        let symbols = KeyboardSymbolCatalog.symbols(for: session.inputTraits.language)
+        for item in symbols.flatMap(\.items) + "0123456789-/.?!'\"$€£¥&%+=<>".map({ .init(text: String($0), name: "") }) {
+            let options = SymbolVariants.options(for: item.text)
+            if !options.isEmpty { symbolVariants[item.text] = options }
+        }
+        return Self.json(["symbols": groups(symbols), "emoji": emoji, "tones": variants,
+                          "kaomoji": groups(KeyboardSymbolCatalog.kaomoji), "symbolVariants": symbolVariants])
+    }
+
+    /// Emoji whose Japanese reading or English name starts with `query`.
+    public func emojiSearch(_ query: String) -> String {
+        Self.json(["results": KeyboardEmojiSearch.results(reading: query, typed: query)])
+    }
+
+    static func localized(_ ascii: String, _ language: KeyboardInputLanguage) -> String {
+        let chinese: [String: String] = [":": "：", ";": "；", "(": "（", ")": "）", "~": "～", "?": "？", "!": "！", "…": "……"]
+        let japanese: [String: String] = ["-": "－", "/": "／", ":": "：", ";": "；", "(": "（", ")": "）", "~": "〜", "@": "＠", "#": "＃", "?": "？", "!": "！", "·": "・"]
+        let ascii2: [String: String] = ["“": "\"", "”": "'", "·": "&", "…": "*"]
+        switch language {
+        case .chinese: return chinese[ascii] ?? ascii
+        case .japanese: return japanese[ascii] ?? ascii
+        case .korean, .english: return ascii2[ascii] ?? ascii
+        }
+    }
+
+    static func json(_ value: [String: Any]) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+}

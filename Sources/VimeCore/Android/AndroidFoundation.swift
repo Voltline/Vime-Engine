@@ -28,6 +28,18 @@ extension String {
                 bundle: Bundle? = nil, locale: Locale = .current, comment: StaticString? = nil) {
         self = key
     }
+
+    /// Foundation's localization key type, which Android's Foundation lacks.
+    public struct LocalizationValue: ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
+        public let key: String
+        public init(_ key: String) { self.key = key }
+        public init(stringLiteral value: String) { key = value }
+    }
+
+    public init(localized value: LocalizationValue, table: String? = nil, bundle: Bundle? = nil,
+                locale: Locale = .current, comment: StaticString? = nil) {
+        self = value.key
+    }
 }
 
 public func autoreleasepool<Result>(invoking body: () throws -> Result) rethrows -> Result {
