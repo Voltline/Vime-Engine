@@ -75,7 +75,7 @@ public final class EngineHost {
     // MARK: Keys
 
     public func type(_ text: String) -> String { kanaToggle = nil; return run(session.type(text)) }
-    public func backspace() -> String { kanaToggle = nil; return run(session.backspace()) }
+    public func backspace() -> String { kanaToggle = nil; calibrationBackspace(bulk: false); return run(session.backspace()) }
     public func space() -> String { kanaToggle = nil; return run(session.space()) }
     public func enter() -> String { kanaToggle = nil; return run(session.enter()) }
     public func confirm() -> String { kanaToggle = nil; return run(session.confirmAll()) }
@@ -138,9 +138,7 @@ public final class EngineHost {
     }
 
     private func bind(_ session: any KeyboardInputSession, as language: Language) {
-        // No on-device language model yet (milestone M4): dictionary ranking.
-        session.updateIntelligence(ranking: .engine, suggestionsEnabled: true)
-        session.setChineseLanguageModel(false)
+        applyPreferences(to: session)
         session.setChineseLayout(layout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
         session.leftContextProvider = { [weak self] in self?.leftContext }
         session.onCandidatesChange = { [weak self, weak session] in
@@ -151,13 +149,14 @@ public final class EngineHost {
             guard let self, let session, session === self.sessions[self.language],
                   batch.hostEpoch == session.hostEpoch else { return }
             session.didApplyEdits(batch.edits)
+            self.recordCalibrationEdits(batch.edits)
             self.onUpdate?(self.state(batch.edits))
         }
         session.prepareForInput()
     }
 
     func run(_ edits: [KeyboardEdit]) -> String {
-        if !edits.isEmpty { session.didApplyEdits(edits) }
+        if !edits.isEmpty { session.didApplyEdits(edits); recordCalibrationEdits(edits) }
         return state(edits)
     }
 
