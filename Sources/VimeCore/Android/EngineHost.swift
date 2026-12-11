@@ -54,6 +54,7 @@ public final class EngineHost {
             chinese.setChineseLayout(nextLayout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
         }
         if languageChanged {
+            syncExclusionPolicy()
             current().prepareForInput()
             warmUpLanguageModel()
         }
@@ -64,14 +65,35 @@ public final class EngineHost {
     /// next-word suggestions.
     public func setLeftContext(_ text: String) { leftContext = text }
 
+    /// Records the text field's text around the caret so `KeyboardSentMessage`
+    /// detects sent messages (field emptied externally) and supplies first-sentence
+    /// context for the next message, matching iOS's `KeyboardViewController`.
+    /// `{"doc": String, "before": String, "after": String, "ownDeletion": Bool}`
+    public func observeDocument(_ json: String) {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+        let doc = obj["doc"] as? String ?? ""
+        let before = obj["before"] as? String ?? ""
+        let after = obj["after"] as? String ?? ""
+        let ownDeletion = (obj["ownDeletion"] as? Bool) ?? false
+        leftContext = before
+        KeyboardSentMessage.shared.observe(document: doc, before: before, after: after, ownDeletion: ownDeletion)
+    }
+
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
         kanaToggle = nil
+        syncExclusionPolicy()
         _ = JapaneseCandidateWorker.LanguageModelStorage.shared.resumeAfterPressure()
         session.reset(preservingContext: false)
         session.prepareForInput()
         warmUpLanguageModel()
         return state([])
+    }
+
+    func syncExclusionPolicy() {
+        let store = KeyboardPreferences().store
+        store.set(language == .chinese ? "CHN" : "GLOBAL", forKey: LearningExclusionPolicy.storefrontKey)
     }
 
     /// Prewarms the active language's on-device model on the background model queue
@@ -95,6 +117,7 @@ public final class EngineHost {
 
     /// Drops transient KV/prefix caches when the keyboard hides while keeping weights warm.
     public func releaseModelTransientBuffers() {
+        KeyboardSentMessage.shared.forget()
         ChineseCandidateRanking.forgetPrefix()
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
@@ -179,12 +202,30 @@ public final class EngineHost {
     private func current() -> any KeyboardInputSession {
         if let existing = sessions[language] { return existing }
         let made: any KeyboardInputSession = switch language {
-        case .chinese: ChineseInputSession.bundled() ?? KeyboardSession(asynchronousCandidates: true)
+        case .chinese: Self.makeChineseSession() ?? KeyboardSession(asynchronousCandidates: true)
         case .japanese: KeyboardSession(asynchronousCandidates: true)
         }
         bind(made, as: language)
         sessions[language] = made
         return made
+    }
+
+    /// Creates the Chinese session with `ChineseLearnedWords.shared()` enabled on Android
+    /// (matching the iOS keyboard extension's learned-word persistence).
+    private static func makeChineseSession() -> ChineseInputSession? {
+        #if os(Android)
+        guard let data = RimeEngine.bundledData else { return nil }
+        DispatchQueue.global(qos: .utility).async {
+            _ = (ChineseEmoji.simplified.count, ChineseEmoji.traditional.count, ChineseEmoji.pinyin.count)
+        }
+        let learned = ChineseLearnedWords.shared()
+        return ChineseInputSession(
+            engine: RimeEngine(data: data, userDirectory: learned.userDirectory, learnedWords: learned),
+            exclusionsApply: { true }
+        )
+        #else
+        return ChineseInputSession.bundled()
+        #endif
     }
 
     private func bind(_ session: any KeyboardInputSession, as language: Language) {
@@ -212,9 +253,13 @@ public final class EngineHost {
 
     // MARK: State
 
+    static func isGloballyHidden(_ text: String) -> Bool {
+        text.contains("\u{1F1F9}\u{1F1FC}")
+    }
+
     func state(_ edits: [KeyboardEdit]) -> String {
         let session = self.session
-        let strip = session.stripPresentations.prefix(60)
+        let strip = session.stripPresentations.filter { !Self.isGloballyHidden($0.text) }.prefix(60)
         tokens = strip.compactMap(\.selectionToken)
         var value: [String: Any] = [
             "edits": edits.flatMap(Self.encode),

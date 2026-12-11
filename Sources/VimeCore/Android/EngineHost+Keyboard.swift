@@ -61,7 +61,7 @@ extension EngineHost {
 
     /// The grid's candidates: [{"text","note"?}], at most `limit`.
     public func expandedCandidates(limit: Int) -> String {
-        let page = session.candidatePage(offset: 0, limit: max(1, limit))
+        let page = session.candidatePage(offset: 0, limit: max(1, limit)).filter { !Self.isGloballyHidden($0.text) }
         expandedTokens = page.compactMap(\.selectionToken)
         let items = page.map { candidate -> [String: Any] in
             var item: [String: Any] = ["text": candidate.text]
@@ -110,7 +110,8 @@ extension EngineHost {
         }
         var variants: [String: [String]] = [:]
         let emoji = KeyboardSymbolCatalog.emojiGroups.map { group -> [String: Any] in
-            let folded = KeyboardEmojiTones.fold(group.items)
+            let visible = group.items.filter { !Self.isGloballyHidden($0.text) }
+            let folded = KeyboardEmojiTones.fold(visible)
             variants.merge(folded.variants) { first, _ in first }
             return ["name": KeyboardSymbolCatalog.title(for: group.name), "items": folded.items.map(\.text)]
         }
@@ -126,7 +127,8 @@ extension EngineHost {
 
     /// Emoji whose Japanese reading or English name starts with `query`.
     public func emojiSearch(_ query: String) -> String {
-        Self.json(["results": KeyboardEmojiSearch.results(reading: query, typed: query)])
+        let results = KeyboardEmojiSearch.results(reading: query, typed: query).filter { !Self.isGloballyHidden($0) }
+        return Self.json(["results": results])
     }
 
     static func localized(_ ascii: String, _ language: KeyboardInputLanguage) -> String {
