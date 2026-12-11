@@ -1,0 +1,223 @@
+import Foundation
+
+/// Drives Vime's input sessions for the Android keyboard. Compiled into
+/// VimeCore (scripts/sync_vime_shared.sh copies it there) so it can reach the
+/// sessions, which are internal to that module.
+///
+/// Every call returns the keyboard's state as JSON:
+///   edits       what to do to the text field, in order:
+///               {"insert": s} {"delete": n} {"return": true} {"move": n}
+///   composing   whether a composition is open
+///   preedit     the marked text to show in the field
+///   candidates  [{"text", "note"?}] the strip: candidates while composing,
+///               next-word suggestions after a commit
+///   syllables   nine keys: the syllables the digits can start with
+///   space, enter  the space and return keys' titles while composing
+/// Sessions also publish on their own (candidates computed in the
+/// background, a commit finishing later); `onUpdate` carries those.
+@MainActor
+public final class EngineHost {
+    public enum Language: Int { case chinese = 0, japanese = 1 }
+    public enum Layout: Int { case qwerty = 0, nineKey = 1 }
+
+    public static var shared: EngineHost?
+
+    /// Called with a state (possibly with edits) the sessions publish outside a call.
+    public var onUpdate: ((String) -> Void)?
+
+    private var language = Language.chinese
+    private var layout = Layout.qwerty
+    private var sessions: [Language: any KeyboardInputSession] = [:]
+    private var session: any KeyboardInputSession { current() }
+    private var tokens: [CandidateSelectionToken] = []
+    private var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
+    private var leftContext = ""
+
+    public init() {}
+
+    // MARK: Configuration
+
+    public func setMode(language: Int, layout: Int) -> String {
+        let nextLanguage = Language(rawValue: language) ?? .chinese
+        let nextLayout = Layout(rawValue: layout) ?? .qwerty
+        var edits: [KeyboardEdit] = []
+        if nextLanguage != self.language, let old = sessions[self.language], old.isComposing {
+            edits = old.confirmAll()
+        }
+        self.language = nextLanguage
+        self.layout = nextLayout
+        kanaToggle = nil
+        if nextLanguage == .chinese, let chinese = sessions[.chinese] {
+            chinese.setChineseLayout(nextLayout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
+        }
+        return state(edits)
+    }
+
+    /// The text before the caret, outside the composition, for ranking and
+    /// next-word suggestions.
+    public func setLeftContext(_ text: String) { leftContext = text }
+
+    /// A new text field: drop the composition and per-field state.
+    public func startInput() -> String {
+        kanaToggle = nil
+        session.reset(preservingContext: false)
+        session.prepareForInput()
+        return state([])
+    }
+
+    /// The field's text or caret changed outside the keyboard.
+    public func hostChanged() -> String {
+        session.didApplyEdits([])
+        return state([])
+    }
+
+    // MARK: Keys
+
+    public func type(_ text: String) -> String { kanaToggle = nil; return run(session.type(text)) }
+    public func backspace() -> String { kanaToggle = nil; return run(session.backspace()) }
+    public func space() -> String { kanaToggle = nil; return run(session.space()) }
+    public func enter() -> String { kanaToggle = nil; return run(session.enter()) }
+    public func confirm() -> String { kanaToggle = nil; return run(session.confirmAll()) }
+    public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.insertLiteral(text)) }
+
+    public func select(_ index: Int) -> String {
+        kanaToggle = nil
+        guard tokens.indices.contains(index) else { return state([]) }
+        return run(session.chooseCandidate(tokens[index]))
+    }
+
+    public func chooseSyllable(_ syllable: String) -> String { run(session.chooseLeadingSyllable(syllable)) }
+
+    /// A key of the 12-key kana pad: `key` 0–9 is あ…わ, `flick` 0–4 centre,
+    /// left, up, right, down. A centre tap on the same key within the toggle
+    /// interval steps the last kana through the key's cycle, as on iOS.
+    public func kana(key: Int, flick: Int) -> String {
+        guard KeyboardKanaLayout.keys.indices.contains(key), (0..<5).contains(flick) else { return state([]) }
+        let now = Date.timeIntervalSinceReferenceDate
+        if flick == 0, let toggle = kanaToggle, toggle.key == key,
+           now - toggle.time < KeyboardKanaLayout.toggleInterval,
+           let next = KeyboardKanaLayout.next(after: toggle.output, key: key),
+           let edits = session.replaceLastKana({ $0 == toggle.output ? next : nil }) {
+            kanaToggle = (key, next, now)
+            return run(edits)
+        }
+        let text = KeyboardKanaLayout.keys[key][flick]
+        guard !text.isEmpty else { return state([]) }
+        let edits = session.type(text)
+        kanaToggle = flick == 0 ? (key, Character(text), now) : nil
+        return run(edits)
+    }
+
+    /// The ゛゜小 key: steps the last kana through its marks.
+    public func kanaModifier() -> String {
+        kanaToggle = nil
+        guard let edits = session.replaceLastKana(KeyboardKanaLayout.modified) else { return state([]) }
+        return run(edits)
+    }
+
+    /// The kana pad's punctuation key (、。？！…).
+    public func kanaPunctuation(flick: Int) -> String {
+        kanaToggle = nil
+        let marks = KeyboardKanaLayout.punctuation
+        guard marks.indices.contains(flick) else { return state([]) }
+        return run(session.insertLiteral(marks[flick]))
+    }
+
+    // MARK: Sessions
+
+    private func current() -> any KeyboardInputSession {
+        if let existing = sessions[language] { return existing }
+        let made: any KeyboardInputSession = switch language {
+        case .chinese: ChineseInputSession.bundled() ?? KeyboardSession(asynchronousCandidates: true)
+        case .japanese: KeyboardSession(asynchronousCandidates: true)
+        }
+        bind(made, as: language)
+        sessions[language] = made
+        return made
+    }
+
+    private func bind(_ session: any KeyboardInputSession, as language: Language) {
+        // No on-device language model yet (milestone M4): dictionary ranking.
+        session.updateIntelligence(ranking: .engine, suggestionsEnabled: true)
+        session.setChineseLanguageModel(false)
+        session.setChineseLayout(layout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
+        session.leftContextProvider = { [weak self] in self?.leftContext }
+        session.onCandidatesChange = { [weak self, weak session] in
+            guard let self, let session, session === self.sessions[self.language] else { return }
+            self.onUpdate?(self.state([]))
+        }
+        session.onCommittedEdits = { [weak self, weak session] batch in
+            guard let self, let session, session === self.sessions[self.language],
+                  batch.hostEpoch == session.hostEpoch else { return }
+            session.didApplyEdits(batch.edits)
+            self.onUpdate?(self.state(batch.edits))
+        }
+        session.prepareForInput()
+    }
+
+    private func run(_ edits: [KeyboardEdit]) -> String {
+        if !edits.isEmpty { session.didApplyEdits(edits) }
+        return state(edits)
+    }
+
+    // MARK: State
+
+    private func state(_ edits: [KeyboardEdit]) -> String {
+        let session = self.session
+        let strip = session.stripPresentations.prefix(60)
+        tokens = strip.compactMap(\.selectionToken)
+        var value: [String: Any] = [
+            "edits": edits.flatMap(Self.encode),
+            "composing": session.isComposing,
+            "preedit": session.markedText?.text ?? (session.isComposing ? session.composition : ""),
+            "candidates": strip.map { candidate -> [String: Any] in
+                var item: [String: Any] = ["text": candidate.text]
+                if let note = candidate.annotation ?? candidate.rubyReading { item["note"] = note }
+                return item
+            },
+        ]
+        if layout == .nineKey, language == .chinese {
+            value["syllables"] = session.leadingSyllables
+            if let current = session.currentLeadingSyllable { value["syllable"] = current }
+        }
+        let traits = session.inputTraits
+        if let space = traits.compositionSpaceTitle { value["space"] = space }
+        value["enter"] = traits.compositionReturnTitle
+        guard let data = try? JSONSerialization.data(withJSONObject: value),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+
+    private static func encode(_ edit: KeyboardEdit) -> [[String: Any]] {
+        switch edit {
+        case .insert(let text): [["insert": text]]
+        case .deleteBackward: [["delete": 1]]
+        case .returnKey: [["return": true]]
+        case .insertPair(let opening, let closing):
+            [["insert": opening + closing], ["move": -closing.count]]
+        case .moveCursor(let horizontal, _): horizontal == 0 ? [] : [["move": horizontal]]
+        case .deleteToLineStart, .undoLineDeletion: []
+        }
+    }
+}
+
+extension EngineHost {
+    /// Points Vime's file locations at the app's folders before any session
+    /// starts: settings and learning under `data`, lexicons from `resources`.
+    public static func configure(data: URL, resources: URL, cache: URL) {
+        try? FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        // Foundation derives Application Support, UserDefaults and the
+        // temporary directory from these.
+        setenv("HOME", data.path, 1)
+        setenv("XDG_DATA_HOME", data.appendingPathComponent("share").path, 1)
+        setenv("XDG_CONFIG_HOME", data.appendingPathComponent("config").path, 1)
+        setenv("TMPDIR", cache.path, 1)
+        #if os(Android)
+        let container = data.appendingPathComponent("container", isDirectory: true)
+        try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        VimePlatform.containerURL = container
+        VimePlatform.resourcesURL = resources
+        #endif
+    }
+}
