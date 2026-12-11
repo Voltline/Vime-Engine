@@ -30,6 +30,7 @@ extension EngineHost {
             if let text = value as? String { defaults.set(text, forKey: key) }
         }
         for session in sessions.values { applyPreferences(to: session) }
+        warmUpLanguageModel()
         return state([])
     }
 

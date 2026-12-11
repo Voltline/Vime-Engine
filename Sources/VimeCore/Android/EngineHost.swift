@@ -42,14 +42,20 @@ public final class EngineHost {
         let nextLanguage = Language(rawValue: language) ?? .chinese
         let nextLayout = Layout(rawValue: layout) ?? .qwerty
         var edits: [KeyboardEdit] = []
-        if nextLanguage != self.language, let old = sessions[self.language], old.isComposing {
-            edits = old.confirmAll()
+        let languageChanged = nextLanguage != self.language
+        if languageChanged, let old = sessions[self.language] {
+            if old.isComposing { edits = old.confirmAll() }
+            old.releaseLanguageModels()
         }
         self.language = nextLanguage
         self.layout = nextLayout
         kanaToggle = nil
         if nextLanguage == .chinese, let chinese = sessions[.chinese] {
             chinese.setChineseLayout(nextLayout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
+        }
+        if languageChanged {
+            current().prepareForInput()
+            warmUpLanguageModel()
         }
         return state(edits)
     }
@@ -61,9 +67,53 @@ public final class EngineHost {
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
         kanaToggle = nil
+        _ = JapaneseCandidateWorker.LanguageModelStorage.shared.resumeAfterPressure()
         session.reset(preservingContext: false)
         session.prepareForInput()
+        warmUpLanguageModel()
         return state([])
+    }
+
+    /// Prewarms the active language's on-device model on the background model queue
+    /// so the very first keystroke can use neural ranking, generation, and next-word suggestions.
+    func warmUpLanguageModel() {
+        guard Self.languageModels else { return }
+        let preferences = KeyboardPreferences()
+        switch language {
+        case .chinese:
+            guard preferences.chineseLanguageModel else { return }
+            ChineseCandidateRanking.warmUp()
+        case .japanese:
+            guard preferences.candidateRanking == .languageModel else { return }
+            let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
+            guard !storage.isReady(for: .japanese), !storage.isSuspended else { return }
+            JapaneseCandidateWorker.modelQueue.async {
+                _ = storage.japaneseV6Model
+            }
+        }
+    }
+
+    /// Drops transient KV/prefix caches when the keyboard hides while keeping weights warm.
+    public func releaseModelTransientBuffers() {
+        ChineseCandidateRanking.forgetPrefix()
+        let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
+        JapaneseCandidateWorker.modelQueue.async {
+            if storage.isReady(for: .japanese) {
+                storage.japaneseV6Model?.batch.releaseTransientBuffers()
+            }
+            if storage.isReady(for: .chinese) {
+                storage.chineseModel?.batch.releaseTransientBuffers()
+            }
+        }
+    }
+
+    public func releaseInactiveResources() {
+        for session in sessions.values { session.releaseInactiveResources() }
+        releaseModelTransientBuffers()
+    }
+
+    public func handleMemoryPressure() {
+        for session in sessions.values { session.handleMemoryPressure() }
     }
 
     /// The field's text or caret changed outside the keyboard.
@@ -226,6 +276,11 @@ extension EngineHost {
         try? FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
         VimePlatform.containerURL = container
         VimePlatform.resourcesURL = resources
+        let resourceBundle = Bundle.keyboardResources
+        JapaneseCandidateWorker.LanguageModelStorage.testBundle = resourceBundle
+        let zhModel = resources.appendingPathComponent("TinyChineseV2KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
+        let jaModel = resources.appendingPathComponent("TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
+        Self.languageModels = FileManager.default.fileExists(atPath: zhModel) || FileManager.default.fileExists(atPath: jaModel)
         #endif
     }
 }

@@ -1,22 +1,33 @@
 import Foundation
 #if canImport(Android)
 import Android
+
+@_silgen_name("__android_log_write")
+private func android_log_write(_ prio: Int32, _ tag: UnsafePointer<CChar>, _ text: UnsafePointer<CChar>) -> Int32
 #endif
 
-/// os.Logger's interface over stderr. Interpolated values are written in full:
-/// privacy redaction only matters for the system log, which this is not.
+/// os.Logger's interface routed to Android logcat on Android (stderr elsewhere).
 public struct Logger: Sendable {
     let label: String
     public init(subsystem: String, category: String) { label = category }
     public func debug(_ message: OSLogMessage) {}
-    public func info(_ message: OSLogMessage) { write("I", message) }
-    public func notice(_ message: OSLogMessage) { write("N", message) }
-    public func warning(_ message: OSLogMessage) { write("W", message) }
-    public func error(_ message: OSLogMessage) { write("E", message) }
-    public func fault(_ message: OSLogMessage) { write("F", message) }
-    public func log(_ message: OSLogMessage) { write("I", message) }
-    private func write(_ level: String, _ message: OSLogMessage) {
+    public func info(_ message: OSLogMessage) { write(4, "I", message) }
+    public func notice(_ message: OSLogMessage) { write(4, "N", message) }
+    public func warning(_ message: OSLogMessage) { write(5, "W", message) }
+    public func error(_ message: OSLogMessage) { write(6, "E", message) }
+    public func fault(_ message: OSLogMessage) { write(7, "F", message) }
+    public func log(_ message: OSLogMessage) { write(4, "I", message) }
+    private func write(_ priority: Int32, _ level: String, _ message: OSLogMessage) {
+        #if canImport(Android)
+        let tag = "Vime.\(label)"
+        tag.withCString { cTag in
+            message.text.withCString { cMsg in
+                _ = android_log_write(priority, cTag, cMsg)
+            }
+        }
+        #else
         FileHandle.standardError.write(Data("\(level) Vime.\(label): \(message.text)\n".utf8))
+        #endif
     }
 }
 
