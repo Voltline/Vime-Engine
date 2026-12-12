@@ -1,0 +1,234 @@
+"""Compile source text into Vime language packs. Only --fetch accesses GitHub."""
+import argparse
+from collections import Counter
+from functools import lru_cache
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unicodedata
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+SOURCES = json.loads((DATA / "sources.json").read_text())
+FINALS = json.loads((DATA / "shuangpin.json").read_text())
+FINALS["sogou"] = FINALS["mspy"]
+DIGITS = str.maketrans("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999")
+ZH = ("zh", "nineKey", "shuangpin", "bopomofo")
+LAYOUTS = ZH + ("cangjie", "quick", "wubi", "jyutping")
+
+
+def checked(cache, name, fetch):
+    spec = SOURCES[name]
+    dest = cache / name
+    if not dest.is_file() and fetch:
+        cache.mkdir(parents=True, exist_ok=True)
+        endpoint = "repos/{repo}/contents/".format(**spec) + name + "?ref=" + spec["ref"]
+        with tempfile.NamedTemporaryFile(dir=cache) as f:
+            subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", endpoint],
+                           stdout=f, check=True)
+            f.seek(0)
+            content = f.read()
+        if hashlib.sha256(content).hexdigest() != spec["sha256"]:
+            raise ValueError(f"Unexpected download: {name}")
+        dest.write_bytes(content)
+    if hashlib.sha256(dest.read_bytes()).hexdigest() != spec["sha256"]:
+        raise ValueError(f"Checksum mismatch: {name}")
+    return dest
+
+
+def toneless(syllable):
+    nfd = unicodedata.normalize("NFD", syllable.lower()).replace("u\u0308", "v")
+    return "".join(c for c in nfd if "a" <= c <= "z")
+
+
+@lru_cache(None)
+def double_pinyin(syllable, scheme):
+    finals = FINALS[scheme]
+    if syllable[0] in "aeo":
+        if scheme in ("flypy", "ziranma"):
+            if len(syllable) < 3:
+                return syllable if len(syllable) == 2 else syllable * 2
+            terminal = finals.get(syllable[1:], finals.get(syllable))
+            return syllable[0] + terminal if terminal else ""
+        terminal = syllable if len(syllable) == 1 else finals.get(syllable)
+        return "o" + terminal if terminal else ""
+    initials = dict(zip(("zh", "ch", "sh"), {"abc": "aev", "pyjj": "vui"}.get(scheme, "viu")))
+    head = syllable[:2] if syllable[:2] in initials else syllable[:1]
+    tail = syllable[len(head):]
+    terminal = finals.get(tail, tail if len(tail) == 1 else "")
+    return initials.get(head, head) + terminal if terminal else ""
+
+
+@lru_cache(None)
+def zhuyin(s):
+    # 大千键位对应的符号，声调由输入端作为音节结束符处理。
+    initials = dict(zip("bpmfdtnlgkhjqxrzcs", "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄖㄗㄘㄙ"))
+    initials.update(zh="ㄓ", ch="ㄔ", sh="ㄕ")
+    initial = next((x for x in (s[:2], s[:1]) if x in initials), "")
+    onset = initials.get(initial, "")
+    final = s[len(initial):]
+    if s in ("zhi", "chi", "shi", "ri", "zi", "ci", "si"):
+        return onset
+    if s.startswith("y"):
+        tail = s[1:]
+        final = ("v" + tail[1:] if tail.startswith("u") else
+                 tail if tail.startswith("i") else "i" + tail)
+    if s.startswith("w"):
+        final = s[1:] if s.startswith("wu") else "u" + s[1:]
+    if initial in ("j", "q", "x") and final.startswith("u"):
+        final = "v" + final[1:]
+    final = {"iu": "iou", "ui": "uei", "un": "uen", "in": "ien", "ing": "ieng",
+             "vn": "ven", "ong": "ueng", "iong": "veng", "ue": "ve"}.get(final, final)
+    medial = ""
+    if final.startswith(("i", "u", "v")):
+        medial = {"i": "ㄧ", "u": "ㄨ", "v": "ㄩ"}[final[0]]
+        final = final[1:]
+    if medial and final == "e":
+        final = "eh"
+    endings = dict(zip(("a","o","e","eh","ai","ei","ao","ou","an","en","ang","eng","er"),
+                       "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦ"))
+    return onset + medial + endings.get(final, "") if final in endings or not final else ""
+
+
+def cost(frequency):
+    return max(1, round(1000 * math.log(100_000_000 / max(1, frequency))))
+
+
+def counts(path):
+    with path.open(encoding="utf-8") as f:
+        return {word: int(n) for word, n, *_ in (line.split() for line in f if line.strip())
+                if n.isdigit()}
+
+
+def mandarin(source):
+    frequencies = counts(source("essay-zh-hans.txt"))
+    readings = {}
+    variants = {}
+    for name in ("kMandarin_8105.txt", "kTGHZ2013.txt"):
+        for line in source(name).read_text().splitlines():
+            m = re.match(r"U\+([0-9A-F]+):\s+([^\s#]+)", line)
+            if not m:
+                continue
+            char = chr(int(m[1], 16))
+            spellings = [toneless(item) for item in m[2].split(",")]
+            if not all(spellings):
+                continue
+            readings.setdefault(char, spellings[0])
+            variants.setdefault(char, set()).update(spellings)
+    for char, pinyin in readings.items():
+        for variant in sorted(variants[char]):
+            yield char, (variant,), cost(frequencies.get(char, 1)) + (0 if variant == pinyin else 4500)
+    phrases = {}
+    for line in source("pinyin.txt").read_text().splitlines():
+        if line.startswith("#") or ": " not in line:
+            continue
+        word, value = line.split(": ", 1)
+        syllables = tuple(map(toneless, value.split()))
+        if len(syllables) == len(word) and all(syllables):
+            phrases.setdefault(word, syllables)
+    for word, n in frequencies.items():
+        if not 2 <= len(word) <= 8:
+            continue
+        syllables = phrases.get(word) or tuple(readings.get(c) for c in word)
+        if all(syllables):
+            yield word, syllables, cost(n)
+
+
+def table(path):
+    body = path.read_text(encoding="utf-8").partition("\n...\n")[2]
+    for line in body.splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[0].strip() == parts[0] and parts[0]:
+            yield parts[0], parts[1], parts[2] if len(parts) >= 3 else ""
+
+
+def records(layouts, source, scheme):
+    if layouts.intersection(ZH):
+        for text, syllables, weight in mandarin(source):
+            reading = " ".join(syllables)
+            if "zh" in layouts:
+                yield "zh", reading, text, weight, ""
+            if "nineKey" in layouts:
+                yield "nineKey", reading, text, weight, reading.translate(DIGITS)
+            if "shuangpin" in layouts:
+                keys = [double_pinyin(s, scheme) for s in syllables]
+                if all(keys):
+                    yield "shuangpin", reading, text, weight, " ".join(keys)
+            if "bopomofo" in layouts:
+                keys = [zhuyin(s) for s in syllables]
+                if all(keys):
+                    yield "bopomofo", reading, text, weight, " ".join(keys)
+    if layouts.intersection(("cangjie", "quick")):
+        freq = counts(source("essay.txt"))
+        for name in ("cangjie5.base.dict.yaml", "quick5.supplement.dict.yaml"):
+            for text, code, _ in table(source(name)):
+                if not re.fullmatch("[a-z]+", code):
+                    continue
+                weight = cost(freq.get(text, 1))
+                if "cangjie" in layouts and name.startswith("cangjie"):
+                    yield "cangjie", code, text, weight, ""
+                if "quick" in layouts:
+                    yield "quick", code, text, weight, code[0] + code[-1] if len(code) > 1 else code
+    if "wubi" in layouts:
+        for text, code, weight in table(source("wubi86.dict.yaml")):
+            if re.fullmatch("[a-z]+", code):
+                yield "wubi", code, text, cost(int(weight) / 100 if weight.isdigit() else 1), ""
+    if "jyutping" in layouts:
+        freq = counts(source("essay-cantonese.txt"))
+        chars = {}
+        for name in ("jyut6ping3.chars.dict.yaml", "jyut6ping3.words.dict.yaml"):
+            for text, reading, weight in table(source(name)):
+                if not re.fullmatch(r"[a-z]+[1-6]( [a-z]+[1-6])*", reading):
+                    continue
+                penalty = 0
+                if weight.endswith("%") and weight[:-1].isdigit():
+                    penalty = round(-1000 * math.log(max(int(weight[:-1]), 1) / 100))
+                if len(text) == 1:
+                    old = chars.get(text)
+                    if old is None or penalty < old[0]:
+                        chars[text] = (penalty, reading)
+                yield "jyutping", reading, text, cost(freq.get(text, 1)) + penalty, re.sub("[1-6]", "", reading)
+        for text, frequency in freq.items():
+            if 2 <= len(text) <= 6 and all(c in chars for c in text):
+                reading = " ".join(chars[c][1] for c in text)
+                yield "jyutping", reading, text, cost(frequency), re.sub("[1-6]", "", reading)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--fetch", action="store_true")
+    parser.add_argument("--layouts", nargs="+", choices=LAYOUTS, default=LAYOUTS)
+    parser.add_argument("--scheme", choices=FINALS, default="flypy")
+    parser.add_argument("--compiler", type=Path, required=True)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    stats = Counter()
+    sources = {}
+
+    def source(name):
+        sources[name] = SOURCES[name]
+        return checked(args.cache, name, args.fetch)
+
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8") as tmp:
+        for layout, reading, text, weight, keys in records(set(args.layouts), source, args.scheme):
+            if len(keys or reading) > 64 or len(text.encode()) > 255 or len(reading.encode()) > 255:
+                stats["too_long"] += 1
+                continue
+            tmp.write(f"{layout}\t{reading}\t{text}\t{weight}" + ("\t" + keys if keys else "") + "\n")
+            stats[layout] += 1
+        tmp.flush()
+        subprocess.run([args.compiler.resolve(), tmp.name, args.output], check=True)
+    manifest = dict(sources=sources, scheme=args.scheme, input_counts=dict(stats),
+                    sha256=hashlib.sha256(args.output.read_bytes()).hexdigest())
+    args.output.with_suffix(".json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    print(dict(stats), manifest["sha256"])
+
+
+if __name__ == "__main__":
+    main()

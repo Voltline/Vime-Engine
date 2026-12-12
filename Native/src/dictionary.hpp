@@ -1,50 +1,81 @@
 #pragma once
-
 #include "vime/vime.h"
+#include <algorithm>
 #include <compare>
-#include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace vime {
 
 constexpr size_t max_input = 128;
 constexpr size_t max_reading = 64;
-constexpr size_t max_bytes = 16 * 1024 * 1024;
-constexpr uint32_t max_words = 100000;
+constexpr size_t max_bytes = 256 * 1024 * 1024;
+constexpr uint32_t max_words = 4'000'000;
+constexpr uint32_t format_version = 2;
+constexpr std::string_view language_names[] = {
+    "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping"
+};
 
 bool decode(std::string_view bytes, std::u32string &out);
 bool is_key(uint32_t language, char32_t key);
+bool separator(uint32_t language, char32_t key);
 uint32_t checksum(std::span<const uint8_t> data);
 
 struct Word {
-    std::string reading;
-    std::string text;
+    uint32_t language;
+    std::string_view key;
+    std::string_view reading;
+    std::string_view text;
     uint32_t cost;
-    // Bit k marks a syllable break k keys from the end of this word.
     uint64_t breaks;
-};
-
-struct Node {
-    std::map<char32_t, uint32_t> children;
-    std::vector<Word> words;
-};
-
-// Reverse lookup lets each new key extend only the paths ending at this key.
-struct Dictionary {
-    std::vector<Node> nodes{2};
-    bool load(std::span<const uint8_t> data);
 };
 
 struct Entry {
     uint32_t language;
+    std::string key;
     std::string reading;
     std::string text;
     uint32_t cost;
+    uint64_t breaks;
+
     auto operator<=>(const Entry &) const = default;
+    bool prepare(std::string_view spelling);
 };
 
-bool validate(const Entry &entry, std::u32string &keys, uint64_t &breaks);
+// All views point into a validated immutable image. No pointer, native-size
+// integer or compiler-dependent struct layout is stored on disk.
+class Dictionary {
+    std::shared_ptr<const uint8_t> storage;
+    uint32_t count = 0;
+    const uint8_t *offsets = nullptr;
+    const uint8_t *reverse = nullptr;
+    const uint8_t *records = nullptr;
+
+    Word at(uint32_t i, bool surface) const;
+    bool validate(std::span<const uint8_t> bytes);
+public:
+    bool load(std::span<const uint8_t> data);
+    bool map_file(const char *file);
+    template<class F>
+    void lookup(uint32_t language, std::string_view query, bool surface, bool prefix, F visit) const {
+        auto value = [surface](const Word &word) { return surface ? word.text : word.key; };
+        uint32_t lo = 0, hi = count;
+        while (lo < hi) {
+            const uint32_t mid = lo + (hi - lo) / 2;
+            const Word word = at(mid, surface);
+            if (word.language < language || (word.language == language && value(word) < query)) lo = mid + 1;
+            else hi = mid;
+        }
+        for (; lo < count; ++lo) {
+            const Word word = at(lo, surface);
+            if (word.language != language || !(prefix ? value(word).starts_with(query) : value(word) == query))
+                break;
+            if (!visit(word)) break;
+        }
+    }
+};
 } // namespace vime

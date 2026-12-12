@@ -9,7 +9,10 @@ extern "C" {
 #endif
 
 #define VIME_ABI_VERSION 1
-enum { VIME_ZH = 1, VIME_JA = 2 };
+enum {
+    VIME_ZH = 1, VIME_JA = 2, VIME_NINE_KEY = 3, VIME_SHUANGPIN = 4,
+    VIME_BOPOMOFO = 5, VIME_CANGJIE = 6, VIME_QUICK = 7, VIME_WUBI = 8, VIME_JYUTPING = 9
+};
 typedef int32_t vime_status;
 enum {
     VIME_OK = 0, VIME_INVALID_ARGUMENT = 1, VIME_BAD_DICTIONARY = 2,
@@ -35,6 +38,13 @@ typedef struct {
 uint32_t vime_abi_version(void);
 /* The input bytes can be released after open. Sessions retain the dictionary. */
 vime_status vime_dictionary_open(const uint8_t *bytes, size_t size, vime_dictionary **out);
+/* Map a read-only pack. Replace files by rename; never modify a mapped file in place. */
+vime_status vime_dictionary_map(const char *path, vime_dictionary **out);
+/* Callbacks borrow strings for the duration of a call. Lookup returns the most
+   frequent readings for an exact surface or suffixes following a surface prefix. */
+typedef void (*vime_word_callback)(void *context, const char *text, const char *reading, uint32_t cost);
+vime_status vime_lookup(const vime_dictionary *dictionary, uint32_t language, const char *surface,
+                        int32_t continuations, uint32_t limit, vime_word_callback callback, void *context);
 void vime_dictionary_close(vime_dictionary *dictionary);
 vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t language,
                                 vime_session **out);
@@ -47,6 +57,11 @@ vime_status vime_type(vime_session *session, const char *keys, size_t length);
 vime_status vime_backspace(vime_session *session);
 /* Restrict to an exact prefix. Zero restores all lengths. Typing clears it. */
 vime_status vime_set_range(vime_session *session, uint32_t count);
+/* Leading pinyin choices for the current input. A lock does not commit text.
+   Backspace at the same position undoes the lock before removing any keys. */
+vime_status vime_syllables(const vime_session *session, vime_word_callback callback, void *context);
+vime_status vime_lock_syllable(vime_session *session, const char *reading);
+const char *vime_locked_syllable(const vime_session *session);
 uint32_t vime_candidate_count(const vime_session *session);
 vime_status vime_candidate_at(const vime_session *session, uint32_t index, vime_candidate *out);
 /* Submit the revision and index together. On success insert *commit once and

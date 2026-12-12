@@ -1,4 +1,4 @@
-#include "vime/vime.h"
+#include "dictionary.hpp"
 #include <charconv>
 #include <fstream>
 #include <iostream>
@@ -16,6 +16,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
     const auto pos = action.find('=');
     if (pos == action.npos) return VIME_INVALID_ARGUMENT;
     const auto command = action.substr(0, pos);
+    if (command == ":syllable") return vime_lock_syllable(s, action.data() + pos + 1);
     uint32_t value;
     auto end = action.data() + action.size();
     auto result = std::from_chars(action.data() + pos + 1, end, value);
@@ -33,16 +34,17 @@ int main(int argc, char **argv) {
         std::cerr << "usage: vime-replay file.vdict zh|ja KEY|:back|:reset|:range=N|:pick=N ...\n";
         return 2;
     }
-    std::ifstream file(argv[1], std::ios::binary);
-    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{file}, {});
     vime_dictionary *dictionary;
-    if (vime_dictionary_open(bytes.data(), bytes.size(), &dictionary) != VIME_OK) {
+    if (vime_dictionary_map(argv[1], &dictionary) != VIME_OK) {
         std::cerr << "Cannot read dictionary\n";
         return 1;
     }
     const std::string_view lang = argv[2];
     vime_session *s;
-    auto status = vime_session_create(dictionary, lang == "zh" ? VIME_ZH : lang == "ja" ? VIME_JA : 0, &s);
+    uint32_t layout = 0;
+    for (uint32_t i = 1; i < std::size(vime::language_names); ++i)
+        if (lang == vime::language_names[i]) layout = i;
+    auto status = vime_session_create(dictionary, layout, &s);
     vime_dictionary_close(dictionary);
     if (status != VIME_OK) return 1;
     std::unique_ptr<vime_session, decltype(&vime_session_destroy)> session(s, vime_session_destroy);
@@ -55,6 +57,11 @@ int main(int argc, char **argv) {
         }
         std::cout << argv[i] << "\tcommit=" << (commit ? commit : "")
                   << "\tpreedit=" << vime_preedit(s) << '\n';
+        std::cout << "  syllables=";
+        if (vime_syllables(s, [](void *, const char *, const char *reading, uint32_t) {
+                std::cout << ' ' << reading;
+            }, nullptr) != VIME_OK) return 1;
+        std::cout << '\n';
         const auto count = vime_candidate_count(s);
         for (uint32_t index = 0; index < count; ++index) {
             vime_candidate item{};

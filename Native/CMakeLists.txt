@@ -40,6 +40,7 @@ if(VIME_HOST_TOOLS)
         add_dependencies(vime-${tool} demo-dictionary)
     endforeach()
 
+    target_include_directories(vime-replay PRIVATE src)
     include(CTest)
     if(BUILD_TESTING)
         add_executable(vime-tests tests/session.cpp tests/abi.c)

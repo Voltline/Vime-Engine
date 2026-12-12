@@ -20,14 +20,15 @@ struct Path {
 };
 
 struct Frame {
-    char32_t key;
+    bool separator;
     size_t byte_end;
     std::vector<Path> paths;
 
     void offer(const Path &prefix, const Word &word) {
         const uint32_t cost = prefix.cost + word.cost;
         if (paths.size() == beam && paths.back().cost < cost) return;
-        Path path{cost, prefix.text + word.text, prefix.reading};
+        Path path{cost, prefix.text, prefix.reading};
+        path.text += word.text;
         if (!path.reading.empty()) path.reading += ' ';
         path.reading += word.reading;
         const auto same = std::find_if(paths.begin(), paths.end(), [&](const Path &p) {
@@ -44,38 +45,46 @@ struct Frame {
 
 struct Composition {
     std::string raw;
+    std::string locked;
+    size_t lock_position = 0;
     // Frame zero is the empty path. Each subsequent frame consumes one scalar.
     std::vector<Frame> frames{{0, 0, {{0, "", ""}}}};
 
     size_t size() const { return frames.size() - 1; }
     size_t before_separator(size_t n) const {
-        return n && frames[n].key == U'\'' ? n - 1 : n;
+        return n && frames[n].separator ? n - 1 : n;
     }
 
     void extend(const Dictionary &dictionary, uint32_t language, char32_t key) {
-        const size_t width = key < 128 ? 1 : 3; // ASCII or kana, validated before entry
-        frames.push_back({key, frames.back().byte_end + width, {}});
-        if (key == U'\'') return;
-        uint32_t node = language - 1;
+        const size_t width = key < 128 ? 1 : key < 0x800 ? 2 : key < 0x10000 ? 3 : 4;
+        frames.push_back({separator(language, key), frames.back().byte_end + width, {}});
+        if (frames.back().separator) return;
         uint64_t required = 0;
         size_t letters = 0;
+        char keys[4 * max_reading];
+        auto begin = std::end(keys);
         for (size_t i = size(); i > 0 && letters < max_reading; --i) {
-            const auto c = frames[i].key;
-            if (c == U'\'') {
+            if (frames[i].separator) {
                 required |= uint64_t{1} << letters;
                 continue;
             }
             ++letters;
-            const auto &children = dictionary.nodes[node].children;
-            const auto it = children.find(c);
-            if (it == children.end()) break;
-            node = it->second;
+            const auto bytes = frames[i].byte_end - frames[i - 1].byte_end;
+            begin -= bytes;
+            raw.copy(begin, bytes, frames[i - 1].byte_end);
             const auto &prefixes = frames[before_separator(i - 1)].paths;
             if (prefixes.empty()) continue;
-            for (const auto &word : dictionary.nodes[node].words) {
-                if ((required & word.breaks) != required) continue;
-                for (const auto &prefix : prefixes) frames.back().offer(prefix, word);
-            }
+            dictionary.lookup(language, {begin, size_t(std::end(keys) - begin)}, false, false,
+                              [&](const Word &word) {
+                auto &paths = frames.back().paths;
+                if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
+                    return false;
+                if (i == 1 && !locked.empty() &&
+                    word.reading.substr(0, word.reading.find(' ')) != locked) return true;
+                if ((required & word.breaks) == required)
+                    for (const auto &prefix : prefixes) frames.back().offer(prefix, word);
+                return true;
+            });
         }
     }
 
@@ -83,17 +92,19 @@ struct Composition {
         if (text.empty() || text.size() > 4 * max_input) return VIME_INVALID_INPUT;
         std::u32string keys;
         if (!decode(text, keys) || size() + keys.size() > max_input) return VIME_INVALID_INPUT;
-        auto previous = frames.back().key;
+        bool boundary = !size() || frames.back().separator;
         for (char32_t c : keys) {
-            const bool separator = language == VIME_ZH && c == U'\'' && previous && previous != U'\'';
-            if (!separator && !is_key(language, c)) return VIME_INVALID_INPUT;
-            previous = c;
+            const bool mark = separator(language, c);
+            if (mark ? boundary : !is_key(language, c)) return VIME_INVALID_INPUT;
+            boundary = mark;
         }
         const size_t old = frames.size();
+        const size_t length = raw.size();
         try {
-            for (auto key : keys) extend(dictionary, language, key);
             raw.append(text);
+            for (auto key : keys) extend(dictionary, language, key);
         } catch (...) {
+            raw.resize(length);
             frames.resize(old);
             throw;
         }
@@ -121,6 +132,33 @@ struct vime_session {
     uint32_t range = 0;
     std::string commit;
 
+    std::vector<std::string> syllables() const {
+        std::vector<std::string> result;
+        if (language != VIME_NINE_KEY && language != VIME_ZH) return result;
+        std::string_view input = composition.raw;
+        const size_t end = std::min<size_t>(6, input.substr(0, input.find("'")).size());
+        for (size_t n = end; n > 0; --n) {
+            dictionary->lookup(language, input.substr(0, n), false, false, [&](const Word &word) {
+                if (word.reading.find(' ') == word.reading.npos &&
+                    std::find(result.begin(), result.end(), word.reading) == result.end())
+                    result.emplace_back(word.reading);
+                return true;
+            });
+        }
+        return result;
+    }
+
+    vime_status lock(std::string_view reading) {
+        Composition next;
+        next.locked = reading;
+        next.lock_position = composition.size();
+        const auto status = next.append(*dictionary, language, composition.raw);
+        if (status != VIME_OK) return status;
+        composition = std::move(next);
+        changed();
+        return VIME_OK;
+    }
+
     void changed(uint32_t limit = 0) {
         revision = next_revision.fetch_add(1);
         range = limit;
@@ -132,7 +170,7 @@ struct vime_session {
         const size_t end = range ? range : composition.size();
         for (size_t i = composition.before_separator(end); i; --i) {
             const auto &paths = composition.frames[i].paths;
-            const bool separator = i < composition.size() && composition.frames[i + 1].key == U'\'';
+            const bool separator = i < composition.size() && composition.frames[i + 1].separator;
             if (!paths.empty() && callback(paths, uint32_t(i + separator))) return;
             if (range) return;
         }
@@ -168,13 +206,52 @@ vime_status vime_dictionary_open(const uint8_t *bytes, size_t size, vime_diction
     });
 }
 
+vime_status vime_dictionary_map(const char *path, vime_dictionary **out) {
+    if (!out) return VIME_INVALID_ARGUMENT;
+    *out = nullptr;
+    if (!path) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        auto dictionary = std::make_shared<vime::Dictionary>();
+        if (!dictionary->map_file(path)) return VIME_BAD_DICTIONARY;
+        *out = new vime_dictionary{std::move(dictionary)};
+        return VIME_OK;
+    });
+}
+
+vime_status vime_lookup(const vime_dictionary *dictionary, uint32_t language, const char *surface,
+                        int32_t continuations, uint32_t limit, vime_word_callback callback, void *context) {
+    if (!dictionary || !surface || !*surface || !callback || !language ||
+        language >= std::size(vime::language_names) || !limit || limit > 256) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        const std::string_view query(surface);
+        std::u32string decoded;
+        if (query.size() > 255 || !decode(query, decoded)) return VIME_INVALID_INPUT;
+        std::vector<Word> best;
+        dictionary->data->lookup(language, query, true, continuations, [&](const Word &word) {
+            if (continuations && word.text == query) return true;
+            const auto pos = std::upper_bound(best.begin(), best.end(), word.cost,
+                [](uint32_t cost, const Word &w) { return cost < w.cost; });
+            if (pos != best.end() || best.size() < limit) {
+                best.insert(pos, word);
+                if (best.size() > limit) best.pop_back();
+            }
+            return true;
+        });
+        for (const Word &word : best) {
+            const auto text = continuations ? word.text.substr(query.size()) : word.text;
+            callback(context, std::string(text).c_str(), std::string(word.reading).c_str(), word.cost);
+        }
+        return VIME_OK;
+    });
+}
+
 void vime_dictionary_close(vime_dictionary *dictionary) { delete dictionary; }
 
 vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t language,
                                 vime_session **out) {
     if (!out) return VIME_INVALID_ARGUMENT;
     *out = nullptr;
-    if (!dictionary || (language != VIME_ZH && language != VIME_JA)) return VIME_INVALID_ARGUMENT;
+    if (!dictionary || (!language || language >= std::size(vime::language_names))) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
         auto session = std::make_unique<vime_session>();
         session->dictionary = dictionary->data;
@@ -190,6 +267,7 @@ void vime_reset(vime_session *session) {
     if (!session) return;
     session->composition.frames.resize(1);
     session->composition.raw.clear();
+    session->composition.locked.clear();
     session->commit.clear();
     session->changed();
 }
@@ -211,6 +289,8 @@ vime_status vime_backspace(vime_session *session) {
     if (!session) return VIME_INVALID_ARGUMENT;
     auto &buffer = session->composition;
     if (!buffer.size()) return VIME_OUT_OF_RANGE;
+    if (!buffer.locked.empty() && buffer.size() == buffer.lock_position)
+        return guarded([&] { return session->lock({}); });
     buffer.frames.pop_back();
     buffer.raw.resize(buffer.frames.back().byte_end);
     session->changed();
@@ -222,6 +302,28 @@ vime_status vime_set_range(vime_session *session, uint32_t count) {
     if (count > session->composition.size()) return VIME_OUT_OF_RANGE;
     if (count != session->range) session->changed(count);
     return VIME_OK;
+}
+
+vime_status vime_syllables(const vime_session *session, vime_word_callback callback, void *context) {
+    if (!session || !callback) return VIME_INVALID_ARGUMENT;
+    return guarded([&] {
+        for (const auto &value : session->syllables()) callback(context, value.c_str(), value.c_str(), 0);
+        return VIME_OK;
+    });
+}
+
+vime_status vime_lock_syllable(vime_session *session, const char *reading) {
+    if (!session || !reading || !*reading) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        const auto options = session->syllables();
+        if (std::find(options.begin(), options.end(), reading) == options.end()) return VIME_INVALID_INPUT;
+        return session->lock(reading);
+    });
+}
+
+const char *vime_locked_syllable(const vime_session *session) {
+    if (!session || session->composition.locked.empty()) return nullptr;
+    return session->composition.locked.c_str();
 }
 
 uint32_t vime_candidate_count(const vime_session *session) {

@@ -22,3 +22,14 @@ ja	かんじ	漢字	2
 ja	かんじ	感じ	3
 ja	にほん	日本	2
 ja	ご	語	1
+nineKey	ni	你	2	64
+nineKey	mi	米	3	64
+nineKey	hao	好	3	426
+nineKey	ni hao	你好	1	64 426
+nineKey	mi hao	米号	6	64 426
+shuangpin	ni hao	你好	1	ni hc
+bopomofo	ni hao	你好	1	ㄋㄧ ㄏㄠ
+cangjie	onf	你	1
+quick	onf	你	1	of
+wubi	wqi	你	1
+jyutping	nei5 hou2	你好	1	nei hou

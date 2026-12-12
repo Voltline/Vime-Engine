@@ -1,0 +1,68 @@
+{
+  "kTGHZ2013.txt": {
+    "repo": "mozillazg/pinyin-data",
+    "ref": "fe29ad32bdf352b31a02b9936e537f575432e9a6",
+    "sha256": "83be5ecdfe0b8fcc1202ae45882a2f983c013db87ba68369d94a4dad775382bb",
+    "license": "MIT"
+  },
+  "kMandarin_8105.txt": {
+    "repo": "mozillazg/pinyin-data",
+    "ref": "fe29ad32bdf352b31a02b9936e537f575432e9a6",
+    "sha256": "3538219db8ef4809e8de51c82655aedabacbc54f92acbe6a0e6925156f845f76",
+    "license": "MIT"
+  },
+  "pinyin.txt": {
+    "repo": "mozillazg/phrase-pinyin-data",
+    "ref": "4afa3226ce53c9138b939e83c3bb294dbe0da511",
+    "sha256": "5d4d86b1337bb2fca95bc5135564a821bfdb40597481ee3e3871bf52d4668622",
+    "license": "MIT"
+  },
+  "essay-zh-hans.txt": {
+    "repo": "rime/rime-essay-simp",
+    "ref": "dc06d4c96ae72ad46b29e3aa824a5d1e8f721fd0",
+    "sha256": "93fc191743fc2b9b454a5cee0dde102afef1a566f4e7b32289f82580e4d8f3ac",
+    "license": "LGPL-3.0"
+  },
+  "cangjie5.base.dict.yaml": {
+    "repo": "rime/rime-cangjie",
+    "ref": "fcb3d7dd94ac1304663d575727d24d8107f6b082",
+    "sha256": "0b7a801720bbf04cea06c55577c159e2e67b9bbb763bf00026a8520497772799",
+    "license": "LGPL-3.0; GPL base table (chinesecj.com)"
+  },
+  "quick5.supplement.dict.yaml": {
+    "repo": "rime/rime-quick",
+    "ref": "207d1efcc0dc9574510b61be861544edcf993736",
+    "sha256": "c7e38622084f4be1c64a240f64e41ec5571da22563e60ea14028945e3f76a4b7",
+    "license": "LGPL-3.0"
+  },
+  "essay.txt": {
+    "repo": "rime/rime-essay",
+    "ref": "d95eeae056df429ecf993038c325a216f0b28c5b",
+    "sha256": "e7068093fad10a6d86b3a68f1067df474a01383b212bfa9836c6b99adac26ecb",
+    "license": "LGPL-3.0"
+  },
+  "wubi86.dict.yaml": {
+    "repo": "rime/rime-wubi",
+    "ref": "152a0d3f3efe40cae216d1e3b338242446848d07",
+    "sha256": "f833d86b72341fe82e069a425b6625f29ef85f1bc0f34f6fb7975fe514888b5a",
+    "license": "LGPL-3.0"
+  },
+  "jyut6ping3.chars.dict.yaml": {
+    "repo": "rime/rime-cantonese",
+    "ref": "259f0e48bba840c3a2e0d117539e96937f3d89bc",
+    "sha256": "9b053a594c80eae76545bcdd83239884a49b1ba48b89ca0ab9e8daac79f33013",
+    "license": "CC-BY-4.0"
+  },
+  "jyut6ping3.words.dict.yaml": {
+    "repo": "rime/rime-cantonese",
+    "ref": "259f0e48bba840c3a2e0d117539e96937f3d89bc",
+    "sha256": "54d174ad2bb997e4a678b7b076b84e4dc5914481b32467cdea3b43e88b7d5474",
+    "license": "CC-BY-4.0"
+  },
+  "essay-cantonese.txt": {
+    "repo": "rime/rime-cantonese",
+    "ref": "259f0e48bba840c3a2e0d117539e96937f3d89bc",
+    "sha256": "d08836175f598219f43c2f2f9e12e12711212dbefe08d57b2eddb7a9d9f22a5d",
+    "license": "CC-BY-4.0"
+  }
+}

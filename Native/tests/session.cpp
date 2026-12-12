@@ -182,6 +182,68 @@ static void replay(vime_session *s) {
     }
 }
 
+static void chinese_layouts(vime_dictionary *d) {
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_NINE_KEY, &s) == VIME_OK);
+    type(s, "64426");
+    auto first = get(s);
+    CHECK(first.text == "你好"sv);
+    CHECK(vime_lock_syllable(s, "ma") == VIME_INVALID_INPUT);
+    CHECK(get(s).revision == first.revision);
+    CHECK(vime_lock_syllable(s, "mi") == VIME_OK);
+    stale(s, first);
+    CHECK(get(s).text == "米号"sv && vime_locked_syllable(s) == "mi"sv);
+    type(s, "4");
+    CHECK(vime_backspace(s) == VIME_OK && get(s).text == "米号"sv);
+    CHECK(vime_backspace(s) == VIME_OK && !vime_locked_syllable(s));
+    CHECK(vime_preedit(s) == "64426"sv && get(s).text == "你好"sv);
+    CHECK(vime_lock_syllable(s, "ni") == VIME_OK);
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "你");
+    CHECK(!vime_locked_syllable(s) && vime_preedit(s) == "426"sv);
+    CHECK(select(s, get(s)) == "好");
+    vime_session_destroy(s);
+
+    struct Case { uint32_t language; const char *keys; const char *text; };
+    const Case layouts[] = {
+        {VIME_SHUANGPIN, "nihc", "你好"}, {VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "你好"},
+        {VIME_CANGJIE, "onf", "你"}, {VIME_QUICK, "of", "你"}, {VIME_WUBI, "wqi", "你"},
+        {VIME_JYUTPING, "neihou", "你好"}
+    };
+    for (const auto &example : layouts) {
+        CHECK(vime_session_create(d, example.language, &s) == VIME_OK);
+        type(s, example.keys);
+        CHECK(select(s, get(s)) == example.text);
+        CHECK(vime_preedit(s) == ""sv);
+        vime_session_destroy(s);
+    }
+
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    type(s, "xian");
+    CHECK(vime_lock_syllable(s, "xi") == VIME_OK && get(s).text == "西安"sv);
+    CHECK(vime_lock_syllable(s, "xian") == VIME_OK && get(s).text == "先"sv);
+    vime_session_destroy(s);
+
+    std::vector<std::string> found;
+    auto receive = [](void *context, const char *text, const char *reading, uint32_t) {
+        static_cast<std::vector<std::string> *>(context)->push_back(std::string(text) + "/" + reading);
+    };
+    CHECK(vime_lookup(d, VIME_ZH, "你", 0, 2, receive, &found) == VIME_OK);
+    CHECK(found.size() == 1 && found.front() == "你/ni");
+    found.clear();
+    CHECK(vime_lookup(d, VIME_ZH, "你", 1, 2, receive, &found) == VIME_OK);
+    CHECK(found.size() == 1 && found.front() == "好/ni hao");
+}
+
+static void invalid_index(std::vector<uint8_t> bytes, size_t offset) {
+    // Check structural validation even with a valid checksum.
+    bytes[offset] ^= 1;
+    uint32_t hash = 2166136261u;
+    for (size_t i = 16; i < bytes.size(); ++i) hash = (hash ^ bytes[i]) * 16777619u;
+    for (unsigned i = 0; i < 4; ++i) bytes[12 + i] = uint8_t(hash >> (8 * i));
+    vime_dictionary *d = nullptr;
+    CHECK(vime_dictionary_open(bytes.data(), bytes.size(), &d) == VIME_BAD_DICTIONARY && !d);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
     std::ifstream file(argv[1], std::ios::binary);
@@ -196,6 +258,14 @@ int main(int argc, char **argv) {
     }
     CHECK(vime_dictionary_open(bytes.data(), bytes.size(), &d) == VIME_OK);
     CHECK(c_api_smoke(d));
+    CHECK(bytes[9] == 0); // demo fixture has fewer than 256 records
+    invalid_index(bytes, 16);
+    invalid_index(bytes, 16 + 4 * bytes[8]);
+    invalid_index(bytes, 16 + 8 * bytes[8] + 1);
+    vime_dictionary *mapped = nullptr;
+    CHECK(vime_dictionary_map(argv[1], &mapped) == VIME_OK);
+    chinese_layouts(mapped);
+    vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);
     CHECK(vime_session_create(d, VIME_ZH, &zh) == VIME_OK);
