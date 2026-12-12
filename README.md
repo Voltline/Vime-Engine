@@ -8,7 +8,8 @@ Vime-Engine 是 [Vime iOS](https://github.com/Voltline/Vime) 和 [Vime Android](
 | --- | --- |
 | 一次按键怎样变成候选，选中前缀后为什么还能继续输入 | [输入流程与架构](Docs/Architecture.md) |
 | 怎样编译、接入 iOS 或 Android、准备资源、排查两端候选差异 | [宿主接入与验证](Docs/Integration.md) |
-| 如何独立实现转换、词典、排序和学习，逐步移除 Rime 与 azooKey | [自研引擎重写计划 · 待评审](Docs/Rewrite.md) |
+| 如何独立实现转换、词典、排序和学习，逐步移除 Rime 与 azooKey | [自研引擎重写计划](Docs/Rewrite.md) |
+| 如何编译并逐键回放 C++20 原型，验证 Swift 和 Kotlin 调用 | [Vime Native](Native/README.md) |
 
 ## 当前实现
 

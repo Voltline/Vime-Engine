@@ -1,0 +1,66 @@
+#include "vime/vime.h"
+#include <charconv>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string_view>
+#include <vector>
+
+static vime_status step(vime_session *s, std::string_view action, const char **commit) {
+    if (action == ":reset") {
+        vime_reset(s);
+        return VIME_OK;
+    }
+    if (action == ":back") return vime_backspace(s);
+    if (!action.starts_with(':')) return vime_type(s, action.data(), action.size());
+    const auto pos = action.find('=');
+    if (pos == action.npos) return VIME_INVALID_ARGUMENT;
+    const auto command = action.substr(0, pos);
+    uint32_t value;
+    auto end = action.data() + action.size();
+    auto result = std::from_chars(action.data() + pos + 1, end, value);
+    if (result.ec != std::errc{} || result.ptr != end) return VIME_INVALID_ARGUMENT;
+    if (command == ":range") return vime_set_range(s, value);
+    if (command != ":pick") return VIME_INVALID_ARGUMENT;
+    vime_candidate candidate{};
+    auto status = vime_candidate_at(s, value, &candidate);
+    if (status != VIME_OK) return status;
+    return vime_select(s, candidate.revision, candidate.index, commit);
+}
+
+int main(int argc, char **argv) {
+    if (argc < 4) {
+        std::cerr << "usage: vime-replay file.vdict zh|ja KEY|:back|:reset|:range=N|:pick=N ...\n";
+        return 2;
+    }
+    std::ifstream file(argv[1], std::ios::binary);
+    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{file}, {});
+    vime_dictionary *dictionary;
+    if (vime_dictionary_open(bytes.data(), bytes.size(), &dictionary) != VIME_OK) {
+        std::cerr << "Cannot read dictionary\n";
+        return 1;
+    }
+    const std::string_view lang = argv[2];
+    vime_session *s;
+    auto status = vime_session_create(dictionary, lang == "zh" ? VIME_ZH : lang == "ja" ? VIME_JA : 0, &s);
+    vime_dictionary_close(dictionary);
+    if (status != VIME_OK) return 1;
+    std::unique_ptr<vime_session, decltype(&vime_session_destroy)> session(s, vime_session_destroy);
+    for (int i = 3; i < argc; ++i) {
+        const char *commit = nullptr;
+        status = step(s, argv[i], &commit);
+        if (status != VIME_OK) {
+            std::cerr << "step " << i - 2 << " failed, status=" << status << '\n';
+            return 1;
+        }
+        std::cout << argv[i] << "\tcommit=" << (commit ? commit : "")
+                  << "\tpreedit=" << vime_preedit(s) << '\n';
+        const auto count = vime_candidate_count(s);
+        for (uint32_t index = 0; index < count; ++index) {
+            vime_candidate item{};
+            if (vime_candidate_at(s, index, &item) != VIME_OK) return 1;
+            std::cout << "  [" << index << "] " << item.text << " / " << item.reading
+                      << "  keys=" << item.consumed << " cost=" << item.cost << '\n';
+        }
+    }
+}

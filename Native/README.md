@@ -1,0 +1,95 @@
+# Vime Native
+
+C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖全拼与假名的词典匹配、组合路径搜索、分段选词和退格。现有 Swift 引擎继续服务客户端。
+
+## 构建和回放
+
+以下命令在仓库根目录运行，需要 CMake 3.22 以上和支持 C++20 的编译器。
+
+```sh
+cmake -S Native -B .build/native -DCMAKE_BUILD_TYPE=Release
+cmake --build .build/native -j 4
+ctest --test-dir .build/native --output-on-failure
+
+cd .build/native
+./vime-replay demo.vdict zh n i h a o :range=2 :pick=0 :pick=0
+./vime-replay demo.vdict zh xian :reset "xi'an"
+./vime-replay demo.vdict ja かな へんかん :range=2 :pick=0 :pick=0
+./vime-bench demo.vdict
+```
+
+每个参数是一条操作。普通文字追加输入，`:back` 退格，`:reset` 清空会话，`:range=N` 只看指定长度的前缀，`:range=0` 恢复全部范围，`:pick=N` 选择从零开始的第 N 项。输出中 `commit` 是本步插入的文本，`preedit` 是剩余输入，`keys` 表示将消费的原始输入单元数。
+
+- `nihao` 选择长度 2 的首项，提交“你”，留下 `hao`。再选首项提交“好”。
+- `xian` 可以查出“先”和“西安”。`xi'an` 只允许在指定位置断音，仍能匹配词典里的 `xi an`。
+- `かなへんかん` 限定前两个假名后选“仮名”，余下的 `へんかん` 可以继续选“変換”。
+
+## 编译词典
+
+```sh
+.build/native/vime-dictc Native/data/demo.tsv .build/native/custom.vdict
+```
+
+[示例词表](data/demo.tsv) 使用 UTF-8，按 Tab 分成语言、读音、表记、整数代价四列。`zh` 读音使用小写拼音，空格标记音节边界。`ja` 读音使用假名。输入与词表按原始码点精确匹配。代价取 0 至 1,000,000，越小越优先。相同语言、读音与表记的重复记录保留最小代价。编译器规范排序后输出，输入行顺序不影响二进制结果。
+
+`.vdict` v1 使用小端序。文件头为 `VDIC`、版本、词条数、正文 FNV-1a 32 位校验值。每项依次写入语言编号、代价、读音字节数、表记字节数，再写两段无结束符的 UTF-8。所有整数均为无符号 32 位。读取时校验长度、编码、字段值及文件结尾。现阶段限制为 16 MiB、10 万条记录、50 万个索引节点，每条读音最多 64 个码点，每个终点最多 512 条记录。
+
+## 解码与会话
+
+[公共 C 头文件](include/vime/vime.h) 定义 ABI 版本 1。词典打开后在内存中建立按语言分根的反向前缀树。调用方可释放文件缓冲。每个输入框创建单独的会话，多个会话共享只读词典。每个会话的调用由宿主串行执行。
+
+1. `vime_type` 校验整段输入后逐个追加。每个新位置向前查找能在这里结束的词条，与其起点处保留的路径组合。输入上限为 128 个 Unicode 标量，分隔符也占一个位置。
+2. 路径代价为各词条代价之和。每个终点按代价、表记、读音升序保留前 8 条，同表记同读音只保留代价最低的路径。展示时先给出覆盖最长的候选，再按消费长度递减列出前缀。
+3. `vime_backspace` 丢弃最后一帧，直接恢复上一步结果。`vime_set_range` 按原始输入位置限定前缀。选择前缀会一并消费紧随其后的拼音分隔符。
+4. `vime_candidate_at` 返回的 `revision` 与 `index` 必须配对传回 `vime_select`。更新输入、改变范围、选词或重置都会使旧选择失效。过期选择返回 `VIME_STALE`，不会产生第二次提交。
+5. 选词成功后插入一次返回的文字，用 `vime_preedit` 替换标记。提交后只重建剩余输入。所有返回字符串均由会话持有，宿主要在下一次修改前复制所需内容。
+
+## 平台验证
+
+以下示例从仓库根目录运行，使用相同的小词表。Swift 和 Kotlin 两个程序均校验中文和日语选词，预期输出为 `你 hao` 与 `仮名 へんかん`。
+
+### Swift / Apple
+
+```sh
+xcrun swiftc -I Native/include Native/examples/swift/main.swift .build/native/libvime.a -lc++ -o .build/native/swift-demo
+.build/native/swift-demo .build/native/demo.vdict
+
+cmake -S Native -B .build/native-ios -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 -DVIME_HOST_TOOLS=OFF
+cmake --build .build/native-ios
+```
+
+### Kotlin / JNI
+
+桌面示例需要 JDK、`JAVA_HOME` 和 Kotlin 编译器。[示例桥接](examples/kotlin/bridge.cpp) 通过 UTF-8 字节数组传递输入和结果，每次调用创建临时会话。真实客户端应在输入框生命周期内复用会话。
+
+```sh
+cmake -S Native -B .build/native -DVIME_JNI=ON
+cmake --build .build/native
+kotlinc Native/examples/kotlin/Demo.kt -include-runtime -d .build/native/demo.jar
+java -Xcheck:jni -Djava.library.path=.build/native -cp .build/native/demo.jar vime.Demo .build/native/demo.vdict
+```
+
+Android 使用 NDK 交叉编译，词典由主机工具事先生成。
+
+```sh
+cmake -S Native -B .build/native-android -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DVIME_JNI=ON -DVIME_HOST_TOOLS=OFF
+cmake --build .build/native-android
+```
+
+## 验证范围
+
+[会话测试](tests/session.cpp) 按每一步输入和退格与小词表穷举结果比对，另测分段选择、失效令牌、词典截断、位翻转和非法编码。[编译器测试](tests/compiler.cmake) 核对确定性、去重和错误输入。[基准程序](tools/bench.cpp) 预热 100 轮，再统计 1,000 轮逐键追加、候选计数与首次候选读取的 p50、p95、p99。单位为微秒，不含装载、跨语言调用、宿主绘制或模型耗时。
+
+当前词表是手工构造的功能样例。真实词库、九宫格、罗马字转假名、日语语法和连接代价、模型、学习、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
+
+## 与 Swift 接入分支并行开发
+
+Android 的 Swift 接入试验会对整个引擎目录计算指纹，新增的 C++ 文件也会计入。验证旧接入时可以继续使用独立的 `dev` 检出，或在本分支提交后从仓库根目录导出仅含原 Swift 包及其依赖的副本。
+
+```sh
+engine_path="$(mktemp -d)"
+git archive HEAD -- . ':!Native' | tar -x -C "$engine_path"
+export VIME_ENGINE_PATH="$engine_path"
+```
+
+这样可以沿用原有 Swift 源码锁。C++ 原型通过独立的 CMake 目标和 CTest 验证。

@@ -1,0 +1,214 @@
+#include "vime/vime.h"
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <vector>
+
+extern "C" int c_api_smoke(vime_dictionary *);
+
+#define CHECK(expr) do { if (!(expr)) { \
+    std::cerr << "line " << __LINE__ << ": " #expr "\n"; std::exit(1); \
+} } while (false)
+
+using namespace std::string_view_literals;
+
+static void type(vime_session *s, std::string_view text) {
+    CHECK(vime_type(s, text.data(), text.size()) == VIME_OK);
+}
+
+static vime_candidate get(vime_session *s, uint32_t index = 0) {
+    vime_candidate result{};
+    CHECK(vime_candidate_at(s, index, &result) == VIME_OK);
+    return result;
+}
+
+static std::string select(vime_session *s, vime_candidate candidate) {
+    const char *text = nullptr;
+    CHECK(vime_select(s, candidate.revision, candidate.index, &text) == VIME_OK);
+    CHECK(text);
+    return text;
+}
+
+static void stale(vime_session *s, vime_candidate candidate) {
+    const char *text = "unchanged";
+    CHECK(vime_select(s, candidate.revision, candidate.index, &text) == VIME_STALE);
+    CHECK(!text);
+}
+
+static void chinese(vime_session *s) {
+    type(s, "nihao");
+    CHECK(get(s).text == "你好"sv && get(s).cost == 1 && get(s).consumed == 5);
+    CHECK(get(s).reading == "ni hao"sv);
+    const auto old = get(s);
+    CHECK(vime_set_range(s, 2) == VIME_OK);
+    stale(s, old);
+    CHECK(get(s).consumed == 2 && vime_candidate_count(s) == 2);
+    auto ni = get(s);
+    CHECK(select(s, ni) == "你");
+    stale(s, ni);
+    CHECK(vime_preedit(s) == "hao"sv);
+    CHECK(select(s, get(s)) == "好" && vime_preedit(s) == ""sv);
+    CHECK(vime_backspace(s) == VIME_OUT_OF_RANGE);
+    type(s, "nihao");
+    CHECK(select(s, get(s)) == "你好" && vime_candidate_count(s) == 0);
+
+    type(s, "xian");
+    CHECK(get(s).text == "先"sv && get(s, 1).text == "西安"sv);
+    vime_reset(s);
+    type(s, "xi'an");
+    CHECK(get(s).text == "西安"sv && get(s).consumed == 5);
+    CHECK(vime_candidate_count(s) == 2);
+    CHECK(get(s, 1).consumed == 3);
+    CHECK(select(s, get(s, 1)) == "西" && vime_preedit(s) == "an"sv);
+    CHECK(select(s, get(s)) == "安");
+    type(s, "ni'hao");
+    CHECK(get(s).cost == 1 && get(s).consumed == 6);
+    vime_reset(s);
+    type(s, "n'ihao");
+    CHECK(vime_candidate_count(s) == 0);
+    vime_reset(s);
+    type(s, "ni");
+    auto saved = get(s);
+    type(s, "h");
+    stale(s, saved);
+    CHECK(vime_preedit(s) == "nih"sv);
+    CHECK(vime_backspace(s) == VIME_OK);
+    stale(s, saved);
+    saved = get(s);
+    vime_reset(s);
+    type(s, "ni");
+    stale(s, saved);
+    CHECK(vime_preedit(s) == "ni"sv);
+}
+
+static void japanese(vime_session *s) {
+    type(s, "かなへんかん");
+    CHECK(get(s).text == "仮名変換"sv && get(s).consumed == 6);
+    CHECK(vime_set_range(s, 7) == VIME_OUT_OF_RANGE);
+    CHECK(vime_set_range(s, 1) == VIME_OK && vime_candidate_count(s) == 0);
+    CHECK(vime_set_range(s, 2) == VIME_OK && get(s).text == "仮名"sv);
+    CHECK(vime_set_range(s, 0) == VIME_OK && get(s).text == "仮名変換"sv);
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "仮名");
+    CHECK(vime_preedit(s) == "へんかん"sv);
+    CHECK(select(s, get(s)) == "変換");
+    type(s, "きょうは");
+    CHECK(get(s).text == "今日は"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "きょう"sv);
+    CHECK(select(s, get(s, 1)) == "京");
+    type(s, "にほんご");
+    CHECK(select(s, get(s)) == "日本語");
+}
+
+static void invalid(vime_session *s) {
+    vime_reset(s);
+    type(s, "ni");
+    const auto saved = get(s);
+    for (auto text : {""sv, "h!"sv, "a\0b"sv, "''"sv, "あ"sv, "\x80"sv, "\xc1\x81"sv,
+                      "\xe0\x80\x80"sv, "\xed\xa0\x80"sv, "\xf4\x90\x80\x80"sv, "\xe3\x81"sv}) {
+        CHECK(vime_type(s, text.data(), text.size()) == VIME_INVALID_INPUT);
+        CHECK(vime_preedit(s) == "ni"sv && get(s).revision == saved.revision);
+    }
+    vime_candidate out{};
+    CHECK(vime_candidate_at(s, UINT32_MAX, &out) == VIME_OUT_OF_RANGE);
+    const char *commit;
+    CHECK(vime_select(s, saved.revision, UINT32_MAX, &commit) == VIME_OUT_OF_RANGE && !commit);
+    CHECK(select(s, saved) == "你");
+    type(s, std::string(128, 'i'));
+    CHECK(vime_type(s, "i", 1) == VIME_INVALID_INPUT);
+    for (int i = 0; i < 128; ++i) CHECK(vime_backspace(s) == VIME_OK);
+}
+
+// Independent, exhaustive segmentation for a subset of demo.tsv. No trie or beam.
+struct Result {
+    uint32_t cost;
+    std::string text;
+    std::string reading;
+    auto operator<=>(const Result &) const = default;
+};
+
+static void enumerate(std::string_view keys, const Result &path, std::vector<Result> &out) {
+    struct Word { std::string_view keys; const char *reading; const char *text; uint32_t cost; };
+    static const Word words[] = {
+        {"ni","ni","你",2}, {"ni","ni","尼",8}, {"hao","hao","好",3},
+        {"hao","hao","号",9}, {"nihao","ni hao","你好",1}
+    };
+    if (keys.empty()) { out.push_back(path); return; }
+    for (const auto &word : words) {
+        if (!keys.starts_with(word.keys)) continue;
+        enumerate(keys.substr(word.keys.size()), {path.cost + word.cost, path.text + word.text,
+                  path.reading + (path.reading.empty() ? "" : " ") + word.reading}, out);
+    }
+}
+
+static void compare(vime_session *s, const std::string &keys) {
+    CHECK(vime_preedit(s) == keys);
+    uint32_t index = 0;
+    for (size_t length = keys.size(); length; --length) {
+        std::vector<Result> all;
+        enumerate(std::string_view(keys).substr(0, length), {}, all);
+        std::sort(all.begin(), all.end());
+        std::vector<std::string> seen;
+        for (const auto &expected : all) {
+            if (std::find(seen.begin(), seen.end(), expected.text) != seen.end()) continue;
+            const auto candidate = get(s, index++);
+            CHECK(candidate.consumed == length && candidate.cost == expected.cost);
+            CHECK(candidate.text == expected.text && candidate.reading == expected.reading);
+            seen.push_back(expected.text);
+            if (seen.size() == 8) break;
+        }
+    }
+    CHECK(index == vime_candidate_count(s));
+}
+
+static void replay(vime_session *s) {
+    for (int mask = 0; mask < 32; ++mask) {
+        vime_reset(s);
+        std::string input, keys;
+        for (int i = 0; i < 5; ++i) input += (mask >> i) & 1 ? "ni" : "hao";
+        for (char c : input) {
+            type(s, {&c, 1});
+            keys += c;
+            compare(s, keys);
+        }
+        while (!keys.empty()) {
+            CHECK(vime_backspace(s) == VIME_OK);
+            keys.pop_back();
+            compare(s, keys);
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    CHECK(argc == 2);
+    std::ifstream file(argv[1], std::ios::binary);
+    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{file}, {});
+    CHECK(!bytes.empty());
+    vime_dictionary *d = nullptr;
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        CHECK(vime_dictionary_open(bytes.data(), i, &d) == VIME_BAD_DICTIONARY && !d);
+        bytes[i] ^= 1;
+        CHECK(vime_dictionary_open(bytes.data(), bytes.size(), &d) == VIME_BAD_DICTIONARY && !d);
+        bytes[i] ^= 1;
+    }
+    CHECK(vime_dictionary_open(bytes.data(), bytes.size(), &d) == VIME_OK);
+    CHECK(c_api_smoke(d));
+    vime_session *zh, *ja;
+    CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);
+    CHECK(vime_session_create(d, VIME_ZH, &zh) == VIME_OK);
+    CHECK(vime_session_create(d, VIME_JA, &ja) == VIME_OK);
+    vime_dictionary_close(d);
+    chinese(zh);
+    type(ja, "かな");
+    stale(ja, get(zh));
+    CHECK(vime_preedit(ja) == "かな"sv);
+    vime_reset(ja);
+    japanese(ja);
+    invalid(zh);
+    replay(zh);
+    vime_session_destroy(ja);
+    vime_session_destroy(zh);
+}
