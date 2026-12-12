@@ -38,8 +38,17 @@ extension EngineHost {
     public func englishWord(_ word: String) -> String {
         var value: [String: Any] = ["completions": Self.completions(for: word)]
         if let fixed = EnglishContractions.fix(word) { value["contraction"] = fixed }
-        value["emoji"] = KeyboardEmojiSearch.english(word, tones: KeyboardPreferences().emojiTones)
+        value["emoji"] = KeyboardEmojiSearch.english(word, tones: KeyboardPreferences().emojiTones).filter { !Self.isGloballyHidden($0) }
         return Self.json(value)
+    }
+
+    public func contraction(_ word: String) -> String {
+        EnglishContractions.fix(word) ?? ""
+    }
+
+    public func calculation(_ before: String) -> String {
+        guard let value = KeyboardCalculation.trailing(in: before) else { return "{}" }
+        return Self.json(["expression": value.expression, "result": value.result, "equation": value.equation])
     }
 
     /// GlideLexicon.shared looks in Bundle.main, which on Android is not
@@ -53,7 +62,7 @@ extension EngineHost {
         guard let first = letters.first.map(Int.init) else { return [] }
         var found: [GlideLexicon.Word] = []
         for last in 0..<26 {
-            found += glideLexicon.words(first: first, last: last).filter { $0.text.count > lower.count && $0.text.hasPrefix(lower) }
+            found += glideLexicon.words(first: first, last: last).filter { $0.text.hasPrefix(lower) && $0.text != lower }
         }
         return found.sorted { $0.logFrequency > $1.logFrequency }.prefix(3).map { value in
             if word.filter(\.isLetter).count >= 2, word.allSatisfy({ !$0.isLetter || $0.isUppercase }) { return value.text.uppercased() }

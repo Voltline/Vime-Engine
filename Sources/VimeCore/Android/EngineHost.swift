@@ -11,7 +11,7 @@ import Foundation
 ///   preedit     the marked text to show in the field
 ///   candidates  [{"text", "note"?}] the strip: candidates while composing,
 ///               next-word suggestions after a commit
-///   syllables   nine keys: the syllables the digits can start with
+///   syllables   leading readings supplied by the composing session
 ///               candidate items also carry "ruby" (a reading shown above
 ///               it), "suggestion" (a next-word suggestion), "correction"
 ///               (a respelled input) and "late" {"id", "changed"} (the lead
@@ -40,7 +40,28 @@ public final class EngineHost {
     var tokens: [CandidateSelectionToken] = []
     var expandedTokens: [CandidateSelectionToken] = []
     var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
-    private var leftContext = ""
+    var leftContext = ""
+    private(set) var privateInput = false
+
+    /// Learning policy is immutable for the lifetime of each session, so
+    /// queued operations cannot inherit the next editor's permissions.
+    public func setPrivateInput(_ enabled: Bool) {
+        guard enabled != privateInput else { return }
+        let outgoing = sessions
+        sessions.removeAll()
+        for old in outgoing.values {
+            old.onCandidatesChange = nil
+            old.onCommittedEdits = nil
+            old.reset(preservingContext: false)
+            old.releaseInactiveResources()
+        }
+        tokens = []
+        expandedTokens = []
+        leftContext = ""
+        privateInput = enabled
+        calibrationBackspace(bulk: true)
+        releaseModelTransientBuffers()
+    }
 
     public init() {}
 
@@ -86,6 +107,7 @@ public final class EngineHost {
     /// context for the next message, matching iOS's `KeyboardViewController`.
     /// `{"doc": String, "before": String, "after": String, "ownDeletion": Bool}`
     public func observeDocument(_ json: String) {
+        guard !privateInput else { return }
         guard let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
         let doc = obj["doc"] as? String ?? ""
@@ -99,6 +121,7 @@ public final class EngineHost {
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
         kanaToggle = nil
+        leftContext = ""
         syncExclusionPolicy()
         _ = JapaneseCandidateWorker.LanguageModelStorage.shared.resumeAfterPressure()
         session.reset(preservingContext: false)
@@ -107,9 +130,14 @@ public final class EngineHost {
         return state([])
     }
 
+    // Android has no StoreKit storefront. Use the same device-region fallback
+    // as the iOS keyboard before a storefront has been supplied.
+    static var region: String?
+
     func syncExclusionPolicy() {
         let store = KeyboardPreferences().store
-        store.set(language == .chinese ? "CHN" : "GLOBAL", forKey: LearningExclusionPolicy.storefrontKey)
+        let active = LearningExclusionPolicy.isActive(storefront: nil, region: Self.region)
+        store.set(active ? "CHN" : "GLOBAL", forKey: LearningExclusionPolicy.storefrontKey)
     }
 
     /// Prewarms the active language's on-device model on the background model queue
@@ -220,9 +248,11 @@ public final class EngineHost {
     private func current() -> any KeyboardInputSession {
         if let existing = sessions[language] { return existing }
         let made: any KeyboardInputSession = switch language {
-        case .chinese: Self.makeChineseSession() ?? KeyboardSession(asynchronousCandidates: true)
-        case .japanese: KeyboardSession(asynchronousCandidates: true)
-        case .korean: KoreanInputSession()
+        case .chinese: Self.makeChineseSession(learning: !privateInput) ?? KeyboardSession(asynchronousCandidates: true, permitsLearning: !privateInput)
+        case .japanese: KeyboardSession(asynchronousCandidates: true, permitsLearning: !privateInput)
+        case .korean: KoreanInputSession(learning: privateInput ? KoreanPersonalLearningStore(directory: nil) : .shared,
+                                         permitsLearning: !privateInput,
+                                         englishWords: KoreanEnglishWords(bundle: .keyboardResources))
         }
         bind(made, as: language)
         sessions[language] = made
@@ -231,7 +261,7 @@ public final class EngineHost {
 
     /// Creates the Chinese session with `ChineseLearnedWords.shared()` enabled on Android
     /// (matching the iOS keyboard extension's learned-word persistence).
-    private static func makeChineseSession() -> ChineseInputSession? {
+    private static func makeChineseSession(learning: Bool) -> ChineseInputSession? {
         #if os(Android)
         guard let data = RimeEngine.bundledData else { return nil }
         DispatchQueue.global(qos: .utility).async {
@@ -239,7 +269,7 @@ public final class EngineHost {
         }
         let learned = ChineseLearnedWords.shared()
         return ChineseInputSession(
-            engine: RimeEngine(data: data, userDirectory: learned.userDirectory, learnedWords: learned),
+            engine: RimeEngine(data: data, userDirectory: learned.userDirectory, learnedWords: learned, permitsLearning: learning),
             exclusionsApply: { true }
         )
         #else
@@ -273,11 +303,12 @@ public final class EngineHost {
     // MARK: State
 
     static func isGloballyHidden(_ text: String) -> Bool {
-        text.contains("\u{1F1F9}\u{1F1FC}")
+        KeyboardEmojiAvailability.isRegionallyHidden(text, excluded: KeyboardEmojiAvailability.excluded(in: region))
     }
 
     func state(_ edits: [KeyboardEdit]) -> String {
         let session = self.session
+        if !session.isComposing { session.endReconversion() }
         let strip = session.stripPresentations.filter { !Self.isGloballyHidden($0.text) }.prefix(60)
         tokens = strip.compactMap(\.selectionToken)
         var value: [String: Any] = [
@@ -286,7 +317,7 @@ public final class EngineHost {
             "preedit": session.markedText?.text ?? (session.isComposing ? session.composition : ""),
             "candidates": strip.map(Self.encode),
         ]
-        if isNineKey {
+        if session.isComposing, session.inputTraits.language == .chinese {
             value["syllables"] = session.leadingSyllables
             if let current = session.currentLeadingSyllable { value["syllable"] = current }
         }
@@ -303,6 +334,11 @@ public final class EngineHost {
         if let range = session.conversionRangeDescription { value["range"] = range }
         // What the keyboard's own keys need from the session (KeyboardView+Keys).
         if let prolonged = traits.prolongedInput { value["prolonged"] = prolonged }
+        if session.suppressesEnglishCompletions { value["suppressEnglish"] = true }
+        if traits.language == .japanese, let number = JapaneseNumberForms.digitString(session.markedText?.text ?? "") {
+            value["numberForms"] = [JapaneseNumberForms.positional(number), JapaneseNumberForms.digitwise(number),
+                                    JapaneseNumberForms.daiji(number)].compactMap { $0 }
+        }
         if traits.convertsNumbers { value["convertsNumbers"] = true }
         if !traits.compositionInputSymbols.isEmpty { value["compositionSymbols"] = traits.compositionInputSymbols.sorted() }
         value["alternate"] = traits.alternateLanguage.rawValue
@@ -359,6 +395,9 @@ extension EngineHost {
         VimePlatform.containerURL = container
         VimePlatform.resourcesURL = resources
         let resourceBundle = Bundle.keyboardResources
+        // GlideLexicon builds the word buckets lazily under a lock. Avoid
+        // parsing the entire dictionary on the first English keypress.
+        DispatchQueue.global(qos: .utility).async { _ = EngineHost.englishKeys.count }
         JapaneseCandidateWorker.LanguageModelStorage.testBundle = resourceBundle
         let zhModel = resources.appendingPathComponent("TinyChineseV2KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
         let jaModel = resources.appendingPathComponent("TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path

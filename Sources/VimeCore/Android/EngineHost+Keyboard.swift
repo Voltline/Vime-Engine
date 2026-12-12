@@ -1,4 +1,5 @@
 import Foundation
+import KanaKanjiConverterModule
 
 /// The rest of the iOS keyboard's controls for the Android keyboard: the
 /// language and script toggles, the candidate panel, and the data its keys
@@ -15,7 +16,49 @@ extension EngineHost {
     /// × on next-word suggestions.
     public func dismissSuggestions() -> String { session.dismissSuggestions(); return state([]) }
 
-    /// ↶ before suggestions: reopens the last conversion with its reading.
+    /// Resolve a selection while it is still selected. Do not consume it
+    /// until the host confirms the same selection when the chip is tapped.
+    public func selectionReading(_ json: String, begin: Bool) -> String {
+        guard !privateInput, !session.isComposing,
+              let input = try? JSONDecoder().decode([String: String].self, from: Data(json.utf8)),
+              let text = input["text"], (1...KeyboardReconversion.maximumLength).contains(text.count)
+        else { return "{}" }
+        let language = session.inputTraits.language
+        var reading = KeyboardReconversion.reading(for: text, language: language)
+        if language == .chinese, let lexicon = ChinesePinyinLexicon.bundled {
+            let simplified = input["simplified"] ?? text
+            let characters = Array(simplified.unicodeScalars)
+            guard characters.count == text.unicodeScalars.count,
+                  characters.allSatisfy({ lexicon.contains($0) }) else { return "{}" }
+            if let latin = input["pinyin"] {
+                reading = ChineseReconversion.split(ChineseReconversion.letters(of: latin), into: characters, lexicon: lexicon)
+            }
+            if reading == nil {
+                let syllables = characters.compactMap { scalar -> String? in
+                    let choices = lexicon.readings[scalar] ?? []
+                    return choices.count == 1 ? choices.first : nil
+                }
+                if syllables.count == characters.count { reading = syllables }
+            }
+        }
+        if language == .japanese, reading == nil, let kana = input["kana"] {
+            reading = KeyboardReconversion.reading(for: kana, language: .japanese)
+        }
+        guard let reading, !reading.isEmpty else { return "{}" }
+        if !begin { return Self.json(["reading": reading.joined(separator: " ")]) }
+        let edits = session.reconvert(reading, chineseLayout: chineseLayout, shuangpin: KeyboardPreferences().shuangpinScheme)
+        guard session.isComposing else { return "{}" }
+        return run(edits)
+    }
+
+    public func restoreSelection(_ original: String) -> String {
+        guard session.isComposing, !original.isEmpty else { return state([]) }
+        session.invalidateLearningFeedback()
+        session.reset(preservingContext: true)
+        session.endReconversion()
+        return run([.insert(original)])
+    }
+
     public func reconvertCommit() -> String { kanaToggle = nil; return run(session.reconvertCommit()) }
 
     public func setLiveConversion(_ enabled: Bool) -> String {
@@ -83,13 +126,23 @@ extension EngineHost {
 
     /// What the keys show for the current language: each letter's swipe-up
     /// symbol, a held letter's options, and the number page's punctuation.
-    public func keyInfo() -> String {
+    public func keyInfo(_ json: String) -> String {
+        let options = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+        let custom = options?["swipes"] as? [String: String] ?? [:]
+        let address = options?["address"] as? Bool == true
+        let preferences = KeyboardPreferences()
         let traits = session.inputTraits
         let language = traits.language
         var swipes: [String: String] = [:]
         var holds: [String: [String]] = [:]
         for letter in KeyboardKeyLayout.letters {
-            if let symbol = KeyboardKeyLayout.defaultSwipeSymbols[letter] { swipes[letter] = Self.localized(symbol, language) }
+            if let symbol = custom[letter] ?? KeyboardKeyLayout.defaultSwipeSymbols[letter], !symbol.isEmpty {
+                if !address && custom[letter] != nil && (language == .english || language == .korean) {
+                    swipes[letter] = symbol
+                } else {
+                    swipes[letter] = Self.localized(symbol, address ? .english : language, preferences)
+                }
+            }
             let character = Character(letter)
             let options = language == .english ? LatinAccents.options(for: character, uppercase: false)
                 : (language == .chinese && chineseLayout == .fullPinyin) ? PinyinTones.options(for: character, uppercase: false) : []
@@ -158,17 +211,21 @@ extension EngineHost {
 
     /// Emoji whose Japanese reading or English name starts with `query`.
     public func emojiSearch(_ query: String) -> String {
-        let results = KeyboardEmojiSearch.results(reading: query, typed: query).filter { !Self.isGloballyHidden($0) }
-        return Self.json(["results": results])
+        var composing = ComposingText()
+        let typed = String(query.prefix(64))
+        RomajiConverter.insert(typed.lowercased(), into: &composing)
+        let reading = composing.convertTarget
+        let results = KeyboardEmojiSearch.results(reading: reading, typed: typed).filter { !Self.isGloballyHidden($0) }
+        return Self.json(["results": results, "reading": reading])
     }
 
-    static func localized(_ ascii: String, _ language: KeyboardInputLanguage) -> String {
+    static func localized(_ ascii: String, _ language: KeyboardInputLanguage, _ preferences: KeyboardPreferences) -> String {
         let chinese: [String: String] = [":": "：", ";": "；", "(": "（", ")": "）", "~": "～", "?": "？", "!": "！", "…": "……"]
         let japanese: [String: String] = ["-": "－", "/": "／", ":": "：", ";": "；", "(": "（", ")": "）", "~": "〜", "@": "＠", "#": "＃", "?": "？", "!": "！", "·": "・"]
         let ascii2: [String: String] = ["“": "\"", "”": "'", "·": "&", "…": "*"]
         switch language {
-        case .chinese: return chinese[ascii] ?? ascii
-        case .japanese: return japanese[ascii] ?? ascii
+        case .chinese: return preferences.chinesePunctuation ? (chinese[ascii] ?? ascii) : ascii
+        case .japanese: return preferences.japaneseFullWidthSymbols ? (japanese[ascii] ?? ascii) : ascii
         case .korean, .english: return ascii2[ascii] ?? ascii
         }
     }

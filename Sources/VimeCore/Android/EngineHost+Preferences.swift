@@ -11,7 +11,7 @@ extension EngineHost {
         "vime.japaneseFullWidthSymbols", "vime.liveConversion", "vime.fuzzyRetroflex", "vime.fuzzyNasal",
         "vime.fuzzyInitials", "vime.correctionSpellingHints", "vime.chineseRadicalLookup",
         "vime.chinesePunctuation", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts",
-        "vime.japaneseNumberForms",
+        "vime.japaneseNumberForms", "vime.katakanaEnglish", "vime.koreanEnglish",
     ]
     static let stringPreferences: Set<String> = [
         "vime.candidateRanking", "vime.japanesePunctuation", "vime.shuangpinScheme",
@@ -26,7 +26,14 @@ extension EngineHost {
     public func setPreferences(_ json: String) -> String {
         guard let data = json.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return state([]) }
+        if let id = object["zoneID"] as? String, let offset = object["offsetSeconds"] as? NSNumber {
+            AndroidConversionZone.shared.update(id: id, offset: offset.intValue)
+        }
+        Self.region = (object["region"] as? String)?.uppercased()
+        syncExclusionPolicy()
         let defaults = KeyboardPreferences().store
+        let retry = (object["retry"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if let retry { defaults.set(retry, forKey: "vime.neuralRetryID") }
         for (key, value) in object["bool"] as? [String: Any] ?? [:] where Self.boolPreferences.contains(key) {
             if let flag = (value as? NSNumber)?.boolValue ?? (value as? Bool) { defaults.set(flag, forKey: key) }
         }
@@ -41,13 +48,16 @@ extension EngineHost {
     func applyPreferences(to session: any KeyboardInputSession) {
         let preferences = KeyboardPreferences()
         let models = Self.languageModels
+        if let retry = preferences.neuralRetryID { session.retryLanguageModel(requestID: retry) }
         session.updateIntelligence(ranking: models ? preferences.candidateRanking : .engine,
-                                   suggestionsEnabled: preferences.phraseSuggestions)
+                                   suggestionsEnabled: !privateInput && preferences.phraseSuggestions)
         session.setUndoesCommitOnBackspace(preferences.undoConversionOnBackspace)
         session.setFullWidthSpace(preferences.fullWidthSpace)
         session.setLiveConversion(preferences.liveConversion)
         session.setJapanesePunctuation(preferences.japanesePunctuation)
         session.setPinyinLookupEnabled(preferences.pinyinLookupInJapanese)
+        session.setKatakanaEnglishEnabled(preferences.katakanaEnglish)
+        session.setKoreanEnglishEnabled(preferences.koreanEnglish)
         session.setTraditionalChinese(preferences.traditionalChinese)
         session.setChineseLanguageModel(models && preferences.chineseLanguageModel)
         session.setFuzzyPinyin(preferences.fuzzyPinyin)
