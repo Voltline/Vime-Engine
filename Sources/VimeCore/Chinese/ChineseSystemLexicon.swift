@@ -6,7 +6,7 @@ import Foundation
 ///   names (placed after the 2nd candidate so contacts never displace normal lead words)
 ///
 /// Held only for the current process; never persisted or exported.
-nonisolated enum ChineseSystemLexicon {
+public nonisolated enum ChineseSystemLexicon {
     private struct Storage {
         var replacementsByCode: [String: [String]] = [:]
         var contactsByCode: [String: [String]] = [:]
@@ -50,7 +50,7 @@ nonisolated enum ChineseSystemLexicon {
         "召": "shao",
     ]
 
-    static func update(replacements: [(shortcut: String, phrase: String)], contacts: [String]) {
+    public static func update(replacements: [(shortcut: String, phrase: String)], contacts: [String]) {
         var repMap: [String: [String]] = [:]
         var seenRep = Set<String>()
         var repCount = 0

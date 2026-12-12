@@ -1,7 +1,7 @@
 import Foundation
 
 /// The feel of a key press. The intensity slider scales every preset the same way.
-nonisolated enum HapticPreset: String, CaseIterable, Sendable {
+public nonisolated enum HapticPreset: String, CaseIterable, Sendable {
     /// Rigid snap with a heavy body underneath (the original scheme).
     case standard
     /// A sharp, thin click.
@@ -15,7 +15,7 @@ nonisolated enum HapticPreset: String, CaseIterable, Sendable {
     /// A press and a lighter release, like a mechanical switch.
     case double
 
-    var title: String {
+    public var title: String {
         switch self {
         case .standard: String(localized: "默认")
         case .crisp: String(localized: "清脆")

@@ -16,19 +16,19 @@ enum InputMode: String, CaseIterable {
 /// Owns conversion state independently of the host's marked-text range.
 /// Only confirmation or literal input emits committed document edits.
 @MainActor
-final class KeyboardSession: KeyboardInputSession {
+public final class KeyboardSession: KeyboardInputSession {
     private let engine: JapaneseCandidateEngine?
     private let worker: JapaneseCandidateWorker?
     private(set) var revision = 0
-    private(set) var hostEpoch = 0
+    public private(set) var hostEpoch = 0
     private let presentationSessionID = UUID()
     private let selectionLog = Logger(subsystem: "com.Voltline.Vime", category: "CandidateSelection")
     private var candidateListGeneration = 0
     private(set) var candidateRequestCount = 0
     private(set) var inputStartedAt: TimeInterval?
-    private(set) var candidateResultReadyAt: TimeInterval?
+    public private(set) var candidateResultReadyAt: TimeInterval?
     private var candidateRequestStartedAt: TimeInterval?
-    private(set) var candidateInitialRequestStartedAt: TimeInterval?
+    public private(set) var candidateInitialRequestStartedAt: TimeInterval?
     private var candidatesPending = false
     private var pendingSpaces = 0
     // This query already resolves the trailing n. Further spaces advance the
@@ -40,11 +40,11 @@ final class KeyboardSession: KeyboardInputSession {
     private var pendingConfirm = false
     private var pendingConfirmTask: Task<Void, Never>?
     static let pendingConfirmTimeout: Duration = .milliseconds(350)
-    var onCandidatesChange: (() -> Void)?
-    var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
+    public var onCandidatesChange: (() -> Void)?
+    public var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
     /// Host supplies the actual left context excluding its owned marked range.
-    var leftContextProvider: (() -> String?)?
-    var learningContextProvider: (() -> KeyboardLearningContext?)?
+    public var leftContextProvider: (() -> String?)?
+    public var learningContextProvider: (() -> KeyboardLearningContext?)?
     private var pendingFeedback: PendingCandidateFeedback?
     private var feedbackTask: Task<Void, Never>?
     private var committedLeftContext = ""
@@ -53,20 +53,20 @@ final class KeyboardSession: KeyboardInputSession {
     /// host change, forgets it.
     private var undoableCommit: (text: String, reading: ComposingText)?
     private(set) var undoesCommitOnBackspace = false
-    func setUndoesCommitOnBackspace(_ enabled: Bool) {
+    public func setUndoesCommitOnBackspace(_ enabled: Bool) {
         undoesCommitOnBackspace = enabled
     }
     private(set) var fullWidthSpace = false
-    func setFullWidthSpace(_ enabled: Bool) {
+    public func setFullWidthSpace(_ enabled: Bool) {
         fullWidthSpace = enabled
     }
     /// Live conversion (ライブ変換): the hiragana preedit shows the best
     /// conversion, and confirming commits exactly the text it shows.
     private(set) var liveConversion = false
     private(set) var punctuationStyle = JapanesePunctuationStyle.touten
-    func setJapanesePunctuation(_ style: JapanesePunctuationStyle) { punctuationStyle = style }
+    public func setJapanesePunctuation(_ style: JapanesePunctuationStyle) { punctuationStyle = style }
 
-    func setLiveConversion(_ enabled: Bool) {
+    public func setLiveConversion(_ enabled: Bool) {
         guard enabled != liveConversion else { return }
         flushPendingConfirm()
         liveConversion = enabled
@@ -90,7 +90,7 @@ final class KeyboardSession: KeyboardInputSession {
             refresh(); onCandidatesChange?()
         }
     }
-    func setPinyinLookupEnabled(_ enabled: Bool) { pinyinLookupEnabled = enabled }
+    public func setPinyinLookupEnabled(_ enabled: Bool) { pinyinLookupEnabled = enabled }
     /// Katakana loanwords show their English source word, and English typed
     /// whole offers the katakana (EnglishKatakanaCandidates). Off until the
     /// view sets it from KeyboardPreferences.katakanaEnglish, like pinyin.
@@ -102,33 +102,33 @@ final class KeyboardSession: KeyboardInputSession {
             refresh(); onCandidatesChange?()
         }
     }
-    func setKatakanaEnglishEnabled(_ enabled: Bool) { katakanaEnglishEnabled = enabled }
+    public func setKatakanaEnglishEnabled(_ enabled: Bool) { katakanaEnglishEnabled = enabled }
     /// The bundled table unless a test supplies another, read on first use.
     lazy var katakanaEnglish: KatakanaEnglish? = KatakanaEnglish.shared
     /// The bundled table unless a test supplies another.
     var pinyinLookup: PinyinKanjiLookup? = PinyinKanjiLookup.shared
-    var reconvertibleCommit: (text: String, reading: String)? {
+    public var reconvertibleCommit: (text: String, reading: String)? {
         guard !isComposing, let commit = undoableCommit else { return nil }
         return (commit.text, PreeditPresentation.kana(for: commit.reading, mode: mode))
     }
-    func reconvertCommit() -> [KeyboardEdit] { undoCommit() ?? [] }
+    public func reconvertCommit() -> [KeyboardEdit] { undoCommit() ?? [] }
     private var lastPublishedInput = ""
     private var composing = ComposingText()
     private var conversionLength: Int?
     private var expandedCandidates = false
-    func setExpandedCandidates(_ enabled: Bool) {
+    public func setExpandedCandidates(_ enabled: Bool) {
         guard enabled != expandedCandidates else { return }
         expandedCandidates = enabled
         // Closing a panel must not invalidate a candidate the user is touching.
         if enabled && isComposing { refresh(); onCandidatesChange?() }
     }
-    var conversionRangeDescription: String? {
+    public var conversionRangeDescription: String? {
         guard isComposing else { return nil }
         let reading = composition
         let length = conversionLength ?? reading.count
         return String(reading.prefix(length)) + "｜" + String(reading.dropFirst(length))
     }
-    func adjustConversionRange(by delta: Int) {
+    public func adjustConversionRange(by delta: Int) {
         flushPendingConfirm()
         guard isComposing else { return }
         if conversionLength == nil, delta == -1,
@@ -142,42 +142,42 @@ final class KeyboardSession: KeyboardInputSession {
         refresh()
         onCandidatesChange?()
     }
-    func resetConversionRange() {
+    public func resetConversionRange() {
         flushPendingConfirm()
         conversionLength = nil
         if isComposing { refresh(); onCandidatesChange?() }
     }
-    var raw: String { composing.input.compactMap { if case .character(let c) = $0.piece { return String(c) }; return nil }.joined() }
+    public var raw: String { composing.input.compactMap { if case .character(let c) = $0.piece { return String(c) }; return nil }.joined() }
     private(set) var mode: InputMode = .hiragana
     private(set) var candidateSnapshots: [CandidateSnapshot] = []
     var candidates: [String] { candidateSnapshots.map(\.text) }
-    var candidateCount: Int { candidateSnapshots.count }
-    func candidatePage(offset: Int, limit: Int) -> [CandidatePresentation] {
+    public var candidateCount: Int { candidateSnapshots.count }
+    public func candidatePage(offset: Int, limit: Int) -> [CandidatePresentation] {
         let start = min(candidateSnapshots.count, max(0, offset))
         let end = min(candidateSnapshots.count, start + max(0, limit))
         return (start..<end).map { presentation(candidateSnapshots[$0].presentation, index: $0, kind: .composition) }
     }
-    var candidatePresentations: [CandidatePresentation] {
+    public var candidatePresentations: [CandidatePresentation] {
         candidatePage(offset: 0, limit: candidateSnapshots.count)
     }
-    var candidatesAreCurrent: Bool { !candidatesPending }
-    private(set) var selectedIndex: Int?
+    public var candidatesAreCurrent: Bool { !candidatesPending }
+    public private(set) var selectedIndex: Int?
     private var previousJapaneseMode: InputMode = .hiragana
     /// Set by the view from KeyboardPreferences.
     var candidateRanking: CandidateRankingMode = .languageModel
-    var neuralModeSuspendedForMemoryPressure: Bool {
+    public var neuralModeSuspendedForMemoryPressure: Bool {
         candidateRanking == .languageModel && worker != nil
             && JapaneseCandidateWorker.isLanguageModelSuspendedForMemoryPressure
     }
     var phraseSuggestions = false
-    func retryLanguageModel(requestID: String) {
+    public func retryLanguageModel(requestID: String) {
         guard candidateRanking == .languageModel,
               worker?.allowLanguageModel(requestID: requestID) == true else { return }
         // Keep the displayed list and its selection stable. The next request
         // can use the model; retrying is not a new composition revision.
         onCandidatesChange?()
     }
-    func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
+    public func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
         guard ranking != candidateRanking || suggestionsEnabled != phraseSuggestions else { return }
         // Next-word neural work uses this same ranking gate; engine mode keeps
         // native next-word suggestions but must release the neural model
@@ -195,29 +195,29 @@ final class KeyboardSession: KeyboardInputSession {
     private var suggestionAnchor: KeyboardLearningContext?
     var suggestions: [String] { suggestionSnapshots.map(\.text) }
     private var suggestionGeneration = 0
-    var stripPresentations: [CandidatePresentation] {
+    public var stripPresentations: [CandidatePresentation] {
         isComposing ? candidatePage(offset: 0, limit: max(20, (selectedIndex ?? 0) + 1)) : suggestionSnapshots.enumerated().map {
             presentation($0.element.presentation, index: $0.offset, kind: .suggestion)
         }
     }
-    var showsStrip: Bool { isComposing || !suggestionSnapshots.isEmpty || undoableCommit != nil }
+    public var showsStrip: Bool { isComposing || !suggestionSnapshots.isEmpty || undoableCommit != nil }
 
     // Synchronous mode is used by deterministic conversion tests only.
-    init(asynchronousCandidates: Bool = false, memoryDirectoryURL: URL? = nil) {
+    public init(asynchronousCandidates: Bool = false, memoryDirectoryURL: URL? = nil, permitsLearning: Bool = true) {
         engine = asynchronousCandidates ? nil : JapaneseCandidateEngine(memoryDirectoryURL: memoryDirectoryURL,
-            learningEnabled: memoryDirectoryURL != nil)
-        worker = asynchronousCandidates ? JapaneseCandidateWorker(memoryDirectoryURL: memoryDirectoryURL) : nil
+            learningEnabled: permitsLearning && memoryDirectoryURL != nil)
+        worker = asynchronousCandidates ? JapaneseCandidateWorker(memoryDirectoryURL: memoryDirectoryURL, permitsLearning: permitsLearning) : nil
     }
 
     private var compositionMode: InputMode { mode == .english ? previousJapaneseMode : mode }
-    private(set) var suppressesEnglishCompletions = false
+    public private(set) var suppressesEnglishCompletions = false
 
     private static func isEnglishWordText(_ text: String) -> Bool {
         !text.isEmpty && text.allSatisfy { $0.isLetter || $0.isNumber || $0 == "'" }
     }
 
-    var isComposing: Bool { !composing.isEmpty }
-    var composition: String { PreeditPresentation.kana(for: composing, mode: compositionMode) }
+    public var isComposing: Bool { !composing.isEmpty }
+    public var composition: String { PreeditPresentation.kana(for: composing, mode: compositionMode) }
     var preedit: String? {
         if let live = livePreedit { return live }
         let selection = selectedIndex.map { index -> String in
@@ -290,8 +290,8 @@ final class KeyboardSession: KeyboardInputSession {
         if liveSurfaces.count >= 128 { liveSurfaces = [:] }
         liveSurfaces[composing.convertTarget] = live.text
     }
-    var markedText: KeyboardPreedit? { preedit.map { KeyboardPreedit(text: $0) } }
-    var inputTraits: KeyboardInputTraits {
+    public var markedText: KeyboardPreedit? { preedit.map { KeyboardPreedit(text: $0) } }
+    public var inputTraits: KeyboardInputTraits {
         var symbols: Set<String> = ["'", "-", "ー", "@"]
         if raw.hasPrefix("u") { symbols.insert("+") }
         if raw.contains("@") { symbols.insert(".") }
@@ -316,7 +316,7 @@ final class KeyboardSession: KeyboardInputSession {
         return value
     }
 
-    func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
+    public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
         guard token.sessionID == presentationSessionID, token.generation == candidateListGeneration,
               candidatesAreCurrent, token.kind == (isComposing ? .composition : .suggestion) else { return [] }
         return chooseStrip(token.index)
@@ -334,24 +334,24 @@ final class KeyboardSession: KeyboardInputSession {
         return snapshot
     }
 
-    func forgettableCandidate(_ token: CandidateSelectionToken) -> String? { learnedSnapshot(token)?.text }
+    public func forgettableCandidate(_ token: CandidateSelectionToken) -> String? { learnedSnapshot(token)?.text }
 
-    func forgetCandidate(_ token: CandidateSelectionToken) {
+    public func forgetCandidate(_ token: CandidateSelectionToken) {
         guard let snapshot = learnedSnapshot(token) else { return }
         engine?.forget(snapshot); worker?.forget(snapshot)
         liveSurfaces = [:]
         refresh(); onCandidatesChange?()
     }
 
-    func activateEnglish() -> [KeyboardEdit] { setMode(.english) }
-    func togglePrimaryVariant() -> [KeyboardEdit] { mode == .english ? toggleEnglish() : toggleKana() }
+    public func activateEnglish() -> [KeyboardEdit] { setMode(.english) }
+    public func togglePrimaryVariant() -> [KeyboardEdit] { mode == .english ? toggleEnglish() : toggleKana() }
 
-    func takeInputTiming() -> TimeInterval? {
+    public func takeInputTiming() -> TimeInterval? {
         defer { inputStartedAt = nil }
         return inputStartedAt
     }
 
-    func type(_ text: String) -> [KeyboardEdit] {
+    public func type(_ text: String) -> [KeyboardEdit] {
         inputStartedAt = KeyboardPerformance.start()
         clearSuggestions()
         if mode == .english {
@@ -376,7 +376,7 @@ final class KeyboardSession: KeyboardInputSession {
         return edits
     }
 
-    func replaceLastKana(_ transform: (Character) -> Character?) -> [KeyboardEdit]? {
+    public func replaceLastKana(_ transform: (Character) -> Character?) -> [KeyboardEdit]? {
         // A selected candidate or queued conversion owns the preedit; the
         // next tap starts a new character there instead.
         guard mode != .english, selectedIndex == nil, pendingSpaces == 0, !pendingConfirm,
@@ -390,7 +390,7 @@ final class KeyboardSession: KeyboardInputSession {
         return []
     }
 
-    func backspace() -> [KeyboardEdit] {
+    public func backspace() -> [KeyboardEdit] {
         // Keys apply in order: a waiting Return commits before this deletes.
         if pendingConfirm { return confirm() + backspace() }
         if undoesCommitOnBackspace, let undo = undoCommit() { return undo }
@@ -426,9 +426,9 @@ final class KeyboardSession: KeyboardInputSession {
         return []
     }
 
-    func space() -> [KeyboardEdit] { space(alternateWidth: false) }
+    public func space() -> [KeyboardEdit] { space(alternateWidth: false) }
 
-    func space(alternateWidth: Bool) -> [KeyboardEdit] {
+    public func space(alternateWidth: Bool) -> [KeyboardEdit] {
         if pendingConfirm { return confirm() + space(alternateWidth: alternateWidth) }
         guard isComposing else {
             undoableCommit = nil; finishLearningFeedback(); clearSuggestions()
@@ -458,7 +458,7 @@ final class KeyboardSession: KeyboardInputSession {
         return []
     }
 
-    func enter() -> [KeyboardEdit] {
+    public func enter() -> [KeyboardEdit] {
         guard isComposing else {
             undoableCommit = nil; finishLearningFeedback(); clearSuggestions()
             suppressesEnglishCompletions = false
@@ -616,7 +616,7 @@ final class KeyboardSession: KeyboardInputSession {
         return Array(repeating: .deleteBackward, count: commit.text.count)
     }
 
-    func confirm() -> [KeyboardEdit] {
+    public func confirm() -> [KeyboardEdit] {
         clearPendingConfirm()
         guard isComposing else { return [] }
         if let selectedIndex { return choose(selectedIndex, feedbackKind: .conversionConfirmation) }
@@ -672,7 +672,7 @@ final class KeyboardSession: KeyboardInputSession {
 
     /// `text` as given: the keys already type the punctuation style's
     /// marks, and a 、 or 。 picked from the symbol panel stays as picked.
-    func insertLiteral(_ text: String) -> [KeyboardEdit] {
+    public func insertLiteral(_ text: String) -> [KeyboardEdit] {
         finishLearningFeedback()
         let edits = confirmAll()
         committedLeftContext = String((committedLeftContext + text).suffix(96))
@@ -683,7 +683,7 @@ final class KeyboardSession: KeyboardInputSession {
         return edits + [.insert(text)]
     }
 
-    func confirmAll() -> [KeyboardEdit] {
+    public func confirmAll() -> [KeyboardEdit] {
         var edits = confirm()
         if isComposing { edits += confirm() }
         return edits
@@ -712,7 +712,7 @@ final class KeyboardSession: KeyboardInputSession {
         return edits
     }
 
-    func toggleEnglish() -> [KeyboardEdit] {
+    public func toggleEnglish() -> [KeyboardEdit] {
         if mode != .english {
             guard isComposing else { return setMode(.english) }
             undoableCommit = nil
@@ -734,7 +734,7 @@ final class KeyboardSession: KeyboardInputSession {
         setMode(mode == .katakana ? .hiragana : .katakana)
     }
 
-    func reset(preservingContext: Bool = false) {
+    public func reset(preservingContext: Bool = false) {
         undoableCommit = nil
         candidateRequestStartedAt = nil
         candidateInitialRequestStartedAt = nil
@@ -759,12 +759,12 @@ final class KeyboardSession: KeyboardInputSession {
         selectedIndex = nil
     }
 
-    func prepareForInput() { worker?.prepareForInput() }
-    func setCandidatePresentationPreparation(_ prepare: @escaping @Sendable (CandidatePresentation, Bool) -> Void) {
+    public func prepareForInput() { worker?.prepareForInput() }
+    public func setCandidatePresentationPreparation(_ prepare: @escaping @Sendable (CandidatePresentation, Bool) -> Void) {
         worker?.prepareCandidatePresentation = prepare
     }
 
-    func releaseInactiveResources() {
+    public func releaseInactiveResources() {
         reset()
         worker?.releaseInactiveResources()
     }
@@ -775,9 +775,9 @@ final class KeyboardSession: KeyboardInputSession {
         engine?.clearLearning(); worker?.clearLearning()
     }
 
-    func releaseLanguageModels() { worker?.disableLanguageModel() }
+    public func releaseLanguageModels() { worker?.disableLanguageModel() }
 
-    func handleMemoryPressure() {
+    public func handleMemoryPressure() {
         worker?.handleMemoryPressure()
         engine?.discardTransientCaches()
         if candidatesPending && isComposing {
@@ -814,7 +814,7 @@ final class KeyboardSession: KeyboardInputSession {
     }
 
     /// Called after the host has applied edits and updated its owned marked range.
-    func didApplyEdits(_ edits: [KeyboardEdit] = []) {
+    public func didApplyEdits(_ edits: [KeyboardEdit] = []) {
         guard var pending = pendingFeedback else { return }
         if !pending.editsSubmitted, let insertion = edits.firstIndex(of: .insert(pending.text)) {
             for edit in edits.dropFirst(insertion + 1) {
@@ -833,7 +833,7 @@ final class KeyboardSession: KeyboardInputSession {
     /// Retention timer or the next committed action closes this feedback window.
     /// Own deletions cancel feedback. Sending, navigation and field changes do
     /// not undo an already verified commit; missing receipts still never teach.
-    func finishLearningFeedback() {
+    public func finishLearningFeedback() {
         didApplyEdits()
         guard let pending = pendingFeedback else { return }
         let accepted = pending.receiptVerified && pending.remaining == pending.text.count
@@ -842,14 +842,14 @@ final class KeyboardSession: KeyboardInputSession {
         worker?.resolveFeedback(pending.event.id, accepted: accepted)
     }
 
-    func invalidateLearningFeedback() {
+    public func invalidateLearningFeedback() {
         guard let pending = pendingFeedback else { return }
         feedbackTask?.cancel(); feedbackTask = nil; pendingFeedback = nil
         engine?.resolveFeedback(pending.event.id, accepted: false)
         worker?.resolveFeedback(pending.event.id, accepted: false)
     }
 
-    func dismissSuggestions() {
+    public func dismissSuggestions() {
         undoableCommit = nil
         guard !isComposing, !suggestionSnapshots.isEmpty else { return }
         clearSuggestions()

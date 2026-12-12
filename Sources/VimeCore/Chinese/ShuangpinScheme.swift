@@ -7,7 +7,7 @@
 /// 微软 and 搜狗 type ing on the semicolon key.
 /// One key reads as the initial alone. Scripts/generate_pinyin_algebra.py
 /// builds the Rime schemas (vime_shuangpin_<scheme>) from the same tables.
-nonisolated enum ShuangpinScheme: String, CaseIterable, Sendable {
+public nonisolated enum ShuangpinScheme: String, CaseIterable, Sendable {
     /// 小鹤双拼
     case flypy
     /// 自然码
@@ -93,7 +93,7 @@ nonisolated enum ShuangpinScheme: String, CaseIterable, Sendable {
     }
 
     /// Whether a final is on the semicolon key (ing in 微软 and 搜狗).
-    var usesSemicolon: Bool { finals.values.contains(";") }
+    public var usesSemicolon: Bool { finals.values.contains(";") }
 
     /// The two keys that type `syllable`, or nil for one the scheme lacks.
     func code(for syllable: String) -> String? { code(for: syllable, finals: finals) }
@@ -253,7 +253,7 @@ nonisolated enum ShuangpinScheme: String, CaseIterable, Sendable {
 
     /// What each letter key shows under its letter: the initial it types,
     /// then its finals.
-    var keyHints: [Character: String] {
+    public var keyHints: [Character: String] {
         var hints: [Character: [String]] = [:]
         for (initial, key) in initialKeys { hints[key, default: []].append(initial) }
         // ü's own finals share their keys with u's, so they need no label.

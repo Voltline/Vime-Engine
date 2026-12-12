@@ -2,13 +2,13 @@ import Foundation
 
 /// Reconversion (再変換): selected text returns to its reading, which
 /// replaces the selection as marked text and is converted again.
-enum KeyboardReconversion {
+public enum KeyboardReconversion {
     static let maximumLength = 30
 
     /// What types `text` back in `language`: one hiragana reading for
     /// Japanese, toneless pinyin syllables for Chinese; nil when the text is
     /// not short enough or has characters the reading cannot spell.
-    static func reading(for text: String, language: KeyboardInputLanguage) -> [String]? {
+    public static func reading(for text: String, language: KeyboardInputLanguage) -> [String]? {
         guard (1...maximumLength).contains(text.count) else { return nil }
         switch language {
         case .japanese: return reading(for: text).map { [$0] }

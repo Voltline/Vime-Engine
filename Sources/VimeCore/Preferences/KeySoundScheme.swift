@@ -1,7 +1,7 @@
 import Foundation
 
 /// What a key press sounds like when key sounds are on.
-nonisolated enum KeySoundScheme: String, CaseIterable, Sendable {
+public nonisolated enum KeySoundScheme: String, CaseIterable, Sendable {
     /// The system keyboard's click.
     case system
     case mechanical
@@ -10,7 +10,7 @@ nonisolated enum KeySoundScheme: String, CaseIterable, Sendable {
     case bubble
     case soft
 
-    var title: String {
+    public var title: String {
         switch self {
         case .system: String(localized: "系统")
         case .mechanical: String(localized: "机械")

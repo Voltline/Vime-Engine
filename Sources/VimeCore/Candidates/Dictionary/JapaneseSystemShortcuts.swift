@@ -3,14 +3,14 @@ import KanaKanjiConverterModule
 
 /// iOS text replacements with a kana shortcut, held for this process only.
 /// The keyboard supplies them; they are never saved or exported.
-nonisolated enum JapaneseSystemShortcuts {
+public nonisolated enum JapaneseSystemShortcuts {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var current: [DicdataElement] = []
 
     static var entries: [DicdataElement] { lock.withLock { current } }
 
     /// Pairs whose shortcut is not kana belong to English input and are skipped.
-    static func update(_ pairs: [(shortcut: String, phrase: String)]) {
+    public static func update(_ pairs: [(shortcut: String, phrase: String)]) {
         var seen = Set<String>()
         let values = pairs.compactMap { pair -> DicdataElement? in
             let reading = pair.shortcut.applyingTransform(.hiraganaToKatakana, reverse: false) ?? pair.shortcut

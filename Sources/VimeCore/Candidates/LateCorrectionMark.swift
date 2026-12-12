@@ -3,11 +3,11 @@ import Foundation
 /// A lead the model replaced after a pause (sentence correction or whole-
 /// sentence generation). The strip shows the changed characters in brand blue
 /// and plays the Vime mark once per correction.
-nonisolated struct LateCorrectionMark: Equatable, Sendable {
+public nonisolated struct LateCorrectionMark: Equatable, Sendable {
     /// Tells one correction from the next, so the mark plays once for each.
-    let id: Int
+    public let id: Int
     /// Offsets, in characters of the new lead, of the characters it changed.
-    let changed: [Int]
+    public let changed: [Int]
 
     /// Smaller corrections change the lead without the mark.
     static let minimumChanges = 2

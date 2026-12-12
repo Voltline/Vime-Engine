@@ -8,6 +8,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__ANDROID__)
+#include "VimeReading.h"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

@@ -13,15 +13,18 @@ import os
 /// returned edits for commands that wait (confirming, literals). Letters show
 /// at once as an echo after the last preedit until Rime has processed them.
 @MainActor
-final class ChineseInputSession: KeyboardInputSession {
+public final class ChineseInputSession: KeyboardInputSession {
     static let collapsedCandidateLimit = RimeEngine.candidateLimit
     static let expandedCandidateLimit = 300
     static let suggestionLimit = 12
 
     private let engine: RimeEngine
+    private var learningCache: ChinesePersonalRankingCache? {
+        engine.permitsLearning ? .shared : nil
+    }
     private let inbox = RimeResultInbox()
     private let sessionID = UUID()
-    private(set) var hostEpoch = 0
+    public private(set) var hostEpoch = 0
     private var english = false
     private var state = RimeState()
     /// Letters typed but not yet processed by Rime.
@@ -153,18 +156,18 @@ final class ChineseInputSession: KeyboardInputSession {
     private var inputStartedAt: TimeInterval?
     private var typedAt: TimeInterval?
     private var rankingStartedAt: TimeInterval?
-    private(set) var candidateInitialRequestStartedAt: TimeInterval?
+    public private(set) var candidateInitialRequestStartedAt: TimeInterval?
 
-    var onCandidatesChange: (() -> Void)?
-    var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
-    var leftContextProvider: (() -> String?)?
+    public var onCandidatesChange: (() -> Void)?
+    public var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
+    public var leftContextProvider: (() -> String?)?
     /// The message just sent from this field (KeyboardSentMessage), which the
     /// first sentence of the next message is generated after.
     var sentMessageProvider: () -> String? = { KeyboardSentMessage.shared.text() }
     /// The skin tone last chosen for each emoji (KeyboardPreferences.emojiTones),
     /// which the word's emoji show in, as the emoji panel does.
-    var emojiTonesProvider: () -> [String: String] = { [:] }
-    var learningContextProvider: (() -> KeyboardLearningContext?)?
+    public var emojiTonesProvider: () -> [String: String] = { [:] }
+    public var learningContextProvider: (() -> KeyboardLearningContext?)?
 
     init(engine: RimeEngine, exclusions: LearningExclusionList = .shared,
          exclusionsApply: @escaping () -> Bool = { LearningExclusionPolicy.isActive() },
@@ -180,7 +183,7 @@ final class ChineseInputSession: KeyboardInputSession {
 
     /// The bundled pinyin data with the user dictionary in the App Group, or
     /// nil when this build carries no Rime data.
-    static func bundled() -> ChineseInputSession? {
+    public static func bundled() -> ChineseInputSession? {
         guard let data = RimeEngine.bundledData else { return nil }
         // Read the emoji tables off the main thread before the first word needs them.
         DispatchQueue.global(qos: .utility).async { _ = (ChineseEmoji.simplified.count, ChineseEmoji.traditional.count, ChineseEmoji.pinyin.count) }
@@ -212,7 +215,7 @@ final class ChineseInputSession: KeyboardInputSession {
 
     // MARK: State
 
-    var inputTraits: KeyboardInputTraits {
+    public var inputTraits: KeyboardInputTraits {
         KeyboardInputTraits(language: english ? .english : .chinese, modeLabel: traditional ? "繁" : "简",
             alternateLanguage: english ? .chinese : .english,
             supportsPrimaryVariant: !english, traditionalChinese: traditional,
@@ -222,10 +225,10 @@ final class ChineseInputSession: KeyboardInputSession {
             comma: english ? "," : "，", period: english ? "." : "。",
             compositionSpaceTitle: english ? KeyboardInputTraits.Titles.confirm : nil)
     }
-    var isComposing: Bool { literalBuffer != nil || !vBuffer.isEmpty || state.isComposing || !echo.isEmpty }
-    private(set) var suppressesEnglishCompletions = false
-    var composition: String { markedText?.text ?? "" }
-    var raw: String {
+    public var isComposing: Bool { literalBuffer != nil || !vBuffer.isEmpty || state.isComposing || !echo.isEmpty }
+    public private(set) var suppressesEnglishCompletions = false
+    public var composition: String { markedText?.text ?? "" }
+    public var raw: String {
         if let text = literalText { return text }
         return !vBuffer.isEmpty ? vBuffer : (isComposing ? state.input + echo : "")
     }
@@ -233,7 +236,7 @@ final class ChineseInputSession: KeyboardInputSession {
     /// between words, so the preedit shows a narrow one instead.
     static let syllableGap = "\u{2006}"
 
-    var markedText: KeyboardPreedit? {
+    public var markedText: KeyboardPreedit? {
         if let text = literalText { return KeyboardPreedit(text: text) }
         if !vBuffer.isEmpty { return KeyboardPreedit(text: vBuffer) }
         guard isComposing else { return nil }
@@ -252,14 +255,14 @@ final class ChineseInputSession: KeyboardInputSession {
         let text = Self.recased(state.preedit.isEmpty || isRadicalLookup ? state.input : state.preedit, as: casedInput)
         return KeyboardPreedit(text: text.replacingOccurrences(of: " ", with: Self.syllableGap) + echo)
     }
-    var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
-    var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
-    var showsStrip: Bool { !stripPresentations.isEmpty }
+    public var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
+    public var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
+    public var showsStrip: Bool { !stripPresentations.isEmpty }
     var suggestionTexts: [String] { isComposing ? [] : suggestionPresentations.map(\.text) }
     /// Old candidates stay visible while commands run but cannot be chosen.
-    var candidatesAreCurrent: Bool { literalBuffer != nil || !vBuffer.isEmpty || (received == sent && round == nil) }
-    var selectedIndex: Int? { nil }
-    var candidateResultReadyAt: TimeInterval? { nil }
+    public var candidatesAreCurrent: Bool { literalBuffer != nil || !vBuffer.isEmpty || (received == sent && round == nil) }
+    public var selectedIndex: Int? { nil }
+    public var candidateResultReadyAt: TimeInterval? { nil }
 
     // MARK: Commands
 
@@ -277,7 +280,7 @@ final class ChineseInputSession: KeyboardInputSession {
         }
     }
 
-    func acceptsCompositionSymbol(_ text: String) -> Bool {
+    public func acceptsCompositionSymbol(_ text: String) -> Bool {
         guard !english else { return false }
         // In 双拼 v types zh, and in 注音 ㄒ.
         let candidateBuffer = !vBuffer.isEmpty ? vBuffer : (raw == "v" && keyed == nil ? "v" : "")
@@ -289,7 +292,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return Self.isASCIIDigits(text)
     }
 
-    func type(_ text: String) -> [KeyboardEdit] {
+    public func type(_ text: String) -> [KeyboardEdit] {
         if let edits = typeEndingReconversion(text) { return edits }
         clearSuggestions()
         if english {
@@ -380,7 +383,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return edits
     }
 
-    func backspace() -> [KeyboardEdit] {
+    public func backspace() -> [KeyboardEdit] {
         clearSuggestions()
         spaceWaits = false
         if !vBuffer.isEmpty {
@@ -415,7 +418,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return edits + [.deleteBackward]
     }
 
-    func noteDeletedBackward(count: Int) {
+    public func noteDeletedBackward(count: Int) {
         guard count > 0, !english, !isComposing else { return }
         if commitIsForgettable { enqueue(.backspace) }
         noteCommitUndoBackspace(count: count)
@@ -423,7 +426,7 @@ final class ChineseInputSession: KeyboardInputSession {
         pendingCommitInput = ""
     }
 
-    func space() -> [KeyboardEdit] {
+    public func space() -> [KeyboardEdit] {
         clearSuggestions()
         lastCommitUndo = nil
         if literalBuffer != nil { return commitLiteralBuffer() }
@@ -441,7 +444,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return settle() + [.insert(" ")]
     }
 
-    func enter() -> [KeyboardEdit] {
+    public func enter() -> [KeyboardEdit] {
         clearSuggestions()
         lastCommitUndo = nil
         spaceWaits = false
@@ -456,18 +459,18 @@ final class ChineseInputSession: KeyboardInputSession {
         return settle() + [.returnKey]
     }
 
-    func confirm() -> [KeyboardEdit] { confirmAll() }
+    public func confirm() -> [KeyboardEdit] { confirmAll() }
 
-    func confirmAll() -> [KeyboardEdit] {
+    public func confirmAll() -> [KeyboardEdit] {
         spaceWaits = false
         if literalBuffer != nil { return commitLiteralBuffer() }
         if !vBuffer.isEmpty { return commitVBuffer(lead: false) }
         return isComposing ? run(.commitComposition) : settle()
     }
 
-    func dismissSuggestions() { clearSuggestions() }
+    public func dismissSuggestions() { clearSuggestions() }
 
-    func insertLiteral(_ text: String) -> [KeyboardEdit] {
+    public func insertLiteral(_ text: String) -> [KeyboardEdit] {
         let edits = confirmAll()
         clearSuggestions()
         commitIsForgettable = false
@@ -477,7 +480,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return edits + [.insert(text)]
     }
 
-    func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
+    public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
         if token.kind == .suggestion { return chooseSuggestion(token) }
         if literalBuffer != nil {
             guard token.sessionID == sessionID, token.generation == generation,
@@ -492,7 +495,7 @@ final class ChineseInputSession: KeyboardInputSession {
            let leadText = fullInputCandidateText(at: 0),
            let chosenText = chosenFull,
            leadText != chosenText {
-            ChinesePersonalRankingCache.shared.recordNegative(
+            learningCache?.recordNegative(
                 prevText: personalContext,
                 input: inputSnapshot,
                 rejected: leadText,
@@ -517,7 +520,7 @@ final class ChineseInputSession: KeyboardInputSession {
 
     /// 以词定字: a word that covers the whole input offers each of its
     /// characters; choosing one types it alone and ends the input.
-    func candidateCharacters(_ token: CandidateSelectionToken) -> [String]? {
+    public func candidateCharacters(_ token: CandidateSelectionToken) -> [String]? {
         guard token.sessionID == sessionID, token.generation == generation, token.kind == .composition,
               literalBuffer == nil, vBuffer.isEmpty, candidatesAreCurrent, isComposing,
               let text = fullInputCandidateText(at: token.index), (2...8).contains(text.count),
@@ -525,7 +528,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return text.map(String.init)
     }
 
-    func chooseCharacter(_ token: CandidateSelectionToken, at offset: Int) -> [KeyboardEdit] {
+    public func chooseCharacter(_ token: CandidateSelectionToken, at offset: Int) -> [KeyboardEdit] {
         guard let characters = candidateCharacters(token), characters.indices.contains(offset) else { return [] }
         return commitInstead(characters[offset])
     }
@@ -576,7 +579,7 @@ final class ChineseInputSession: KeyboardInputSession {
         guard let undo = lastCommitUndo else { return }
         lastCommitUndo = nil
         if undo.deletes == 0 {
-            ChinesePersonalRankingCache.shared.clearPenalty(
+            learningCache?.clearPenalty(
                 prevText: undo.prevText,
                 input: undo.input,
                 candidate: undo.text
@@ -586,7 +589,7 @@ final class ChineseInputSession: KeyboardInputSession {
         guard allowNegative,
               ProcessInfo.processInfo.systemUptime - undo.at <= ChinesePersonalRankingCache.Policy.undoWindowSeconds,
               undo.deletes == undo.text.count else { return }
-        ChinesePersonalRankingCache.shared.recordNegative(
+        learningCache?.recordNegative(
             prevText: undo.prevText,
             input: undo.input,
             rejected: undo.text,
@@ -659,7 +662,7 @@ final class ChineseInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    func activateEnglish() -> [KeyboardEdit] {
+    public func activateEnglish() -> [KeyboardEdit] {
         guard !english else { return [] }
         let edits = confirmAll()
         clearSuggestions()
@@ -669,7 +672,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return edits
     }
 
-    func toggleEnglish() -> [KeyboardEdit] {
+    public func toggleEnglish() -> [KeyboardEdit] {
         spaceWaits = false
         if !english {
             clearSuggestions()
@@ -689,19 +692,19 @@ final class ChineseInputSession: KeyboardInputSession {
     }
 
     /// The 简/繁 button, where Japanese has the kana toggle.
-    func togglePrimaryVariant() -> [KeyboardEdit] {
+    public func togglePrimaryVariant() -> [KeyboardEdit] {
         guard !english else { return [] }
         setTraditionalChinese(!traditional)
         return []
     }
     /// Japanese ranking is ignored: Chinese has its own switch,
     /// setChineseLanguageModel. Next-word suggestions follow the shared one.
-    func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
+    public func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
         self.suggestionsEnabled = suggestionsEnabled
         if !suggestionsEnabled { clearSuggestions() }
     }
 
-    func setChineseLanguageModel(_ enabled: Bool) {
+    public func setChineseLanguageModel(_ enabled: Bool) {
         let wasRanking = usesModel
         chineseModelEnabled = enabled
         modelRankingChanged(from: wasRanking)
@@ -723,7 +726,7 @@ final class ChineseInputSession: KeyboardInputSession {
     private var isRadicalLookup: Bool { isRadicalLookup(state.input) }
     private func isRadicalLookup(_ input: String) -> Bool { !nineKey && keyed == nil && input.hasPrefix("u") }
     private var radicalLookupEnabled = true
-    var neuralModeSuspendedForMemoryPressure: Bool {
+    public var neuralModeSuspendedForMemoryPressure: Bool {
         usesModel && JapaneseCandidateWorker.LanguageModelStorage.shared.isSuspended
     }
 
@@ -733,48 +736,48 @@ final class ChineseInputSession: KeyboardInputSession {
         else { settleRound(); ChineseCandidateRanking.release() }
     }
 
-    func retryLanguageModel(requestID: String) {
+    public func retryLanguageModel(requestID: String) {
         guard usesModel, JapaneseCandidateWorker.LanguageModelStorage.shared.retry(requestID: requestID) else { return }
         onCandidatesChange?()
     }
 
-    func handleMemoryPressure() {
+    public func handleMemoryPressure() {
         settleRound()
         JapaneseCandidateWorker.LanguageModelStorage.shared.setSuspended(true)
         ChineseCandidateRanking.release()
     }
 
     /// The reranking model, the sentence scoring package and the score cache.
-    func releaseLanguageModels() {
+    public func releaseLanguageModels() {
         settleRound()
         ChineseCandidateRanking.release()
     }
 
     /// The model stays loaded while hidden, as Japanese's does, but its cached
     /// prefix KV is dropped so it does not linger in memory.
-    func releaseInactiveResources() {
+    public func releaseInactiveResources() {
         settleRound()
         ChineseCandidateRanking.forgetPrefix()
     }
 
-    func setTraditionalChinese(_ enabled: Bool) {
+    public func setTraditionalChinese(_ enabled: Bool) {
         guard enabled != traditional else { return }
         traditional = enabled
         clearGeneration()
         enqueue(.setTraditional(enabled))
     }
 
-    func setFuzzyPinyin(_ groups: FuzzyPinyin) {
+    public func setFuzzyPinyin(_ groups: FuzzyPinyin) {
         guard groups != fuzzyPinyin else { return }
         fuzzyPinyin = groups
         enqueue(.setFuzzy(groups))
     }
 
-    func setCorrectionSpellingHints(_ enabled: Bool) { spellingHints = enabled }
+    public func setCorrectionSpellingHints(_ enabled: Bool) { spellingHints = enabled }
 
-    func setRadicalLookup(_ enabled: Bool) { radicalLookupEnabled = enabled }
+    public func setRadicalLookup(_ enabled: Bool) { radicalLookupEnabled = enabled }
 
-    func setChineseLayout(_ layout: ChineseKeyboardLayout, shuangpin scheme: ShuangpinScheme = .flypy) {
+    public func setChineseLayout(_ layout: ChineseKeyboardLayout, shuangpin scheme: ShuangpinScheme = .flypy) {
         let nextNineKey = layout == .nineKey
         let nextKeyed: (any ChineseKeyedLayout)? = switch layout {
         case .shuangpin: scheme
@@ -792,18 +795,18 @@ final class ChineseInputSession: KeyboardInputSession {
         modelRankingChanged(from: wasRanking)
     }
 
-    func setSpecialConversionFormats(date: ChineseSpecialConversions.DateFormat, time: ChineseSpecialConversions.TimeFormat) {
+    public func setSpecialConversionFormats(date: ChineseSpecialConversions.DateFormat, time: ChineseSpecialConversions.TimeFormat) {
         specialDateFormat = date
         specialTimeFormat = time
     }
 
-    func setExpandedCandidates(_ enabled: Bool) {
+    public func setExpandedCandidates(_ enabled: Bool) {
         guard enabled != expanded else { return }
         expanded = enabled
         if enabled { enqueue(.setCandidateLimit(Self.expandedCandidateLimit)) }
     }
 
-    func reset(preservingContext: Bool) {
+    public func reset(preservingContext: Bool) {
         let preservedUndo = shouldPreserveCommitUndoOnReset() ? lastCommitUndo : nil
         if !preservingContext { hostEpoch += 1; suppressesEnglishCompletions = false }
         era += 1
@@ -825,10 +828,10 @@ final class ChineseInputSession: KeyboardInputSession {
         if !expanded { enqueue(.setCandidateLimit(Self.collapsedCandidateLimit)) }
     }
 
-    func didApplyEdits(_ edits: [KeyboardEdit]) {}
-    func finishLearningFeedback() { resolvePendingCommitUndo(allowNegative: false) }
-    func invalidateLearningFeedback() { lastCommitUndo = nil }
-    func takeInputTiming() -> TimeInterval? {
+    public func didApplyEdits(_ edits: [KeyboardEdit]) {}
+    public func finishLearningFeedback() { resolvePendingCommitUndo(allowNegative: false) }
+    public func invalidateLearningFeedback() { lastCommitUndo = nil }
+    public func takeInputTiming() -> TimeInterval? {
         defer { inputStartedAt = nil }
         return inputStartedAt
     }
@@ -1029,7 +1032,7 @@ final class ChineseInputSession: KeyboardInputSession {
                     let inputForCommit = pendingCommitInput
                     pendingCommitInput = ""
                     let trackUndo = !result.isComposing && !inputForCommit.isEmpty
-                    ChinesePersonalRankingCache.shared.record(
+                    learningCache?.record(
                         prevText: prevText,
                         committed: commit,
                         input: inputForCommit,
@@ -1872,12 +1875,12 @@ final class ChineseInputSession: KeyboardInputSession {
         return (exact, PinyinLeadingSyllable.alternatives(to: anchor, excluding: Set(exact)), anchor)
     }
 
-    var leadingSyllables: [String] {
+    public var leadingSyllables: [String] {
         let column = leadingColumn
         return column.exact + column.corrections
     }
 
-    var correctedLeadingSyllables: Set<String> { Set(leadingColumn.corrections) }
+    public var correctedLeadingSyllables: Set<String> { Set(leadingColumn.corrections) }
 
     /// The syllable Rime reads the first digits of the open input as.
     private var nineKeyNatural: String? {
@@ -1887,7 +1890,7 @@ final class ChineseInputSession: KeyboardInputSession {
         return reading.indices.contains(picked) ? reading[picked] : nil
     }
 
-    var currentLeadingSyllable: String? {
+    public var currentLeadingSyllable: String? {
         guard isComposing else { return nil }
         if nineKey { return nineKeyNatural }
         if keyed != nil { return nil }
@@ -1900,7 +1903,7 @@ final class ChineseInputSession: KeyboardInputSession {
     /// what starts with it; a correction respells the syllable in use.
     /// Text chosen before it is committed first, since Rime takes a new input
     /// whole.
-    func chooseLeadingSyllable(_ syllable: String) -> [KeyboardEdit] {
+    public func chooseLeadingSyllable(_ syllable: String) -> [KeyboardEdit] {
         if nineKey { return chooseNineKeySyllable(syllable) }
         let column = leadingColumn
         guard candidatesAreCurrent, let anchor = column.anchor,
@@ -2295,7 +2298,7 @@ final class ChineseInputSession: KeyboardInputSession {
         let edits = commitInstead(text)
         if !english, !committed.isEmpty {
             let trackUndo = !inputForCommit.isEmpty
-            ChinesePersonalRankingCache.shared.record(
+            learningCache?.record(
                 prevText: prevText,
                 committed: committed,
                 input: inputForCommit,

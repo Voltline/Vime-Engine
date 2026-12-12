@@ -44,12 +44,15 @@ nonisolated final class KoreanEnglishWords: @unchecked Sendable {
     }
 
     /// Loads the words on a background queue, once.
-    func prewarm() {
+    func prewarm(onLoad: (@Sendable () -> Void)? = nil) {
         lock.lock()
         guard loaded == nil, !loading else { lock.unlock(); return }
         loading = true
         lock.unlock()
-        DispatchQueue.global(qos: .utility).async { _ = self.entries() }
+        DispatchQueue.global(qos: .utility).async {
+            _ = self.entries()
+            onLoad?()
+        }
     }
 
     /// Frees the words; the next prewarm loads them again.

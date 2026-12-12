@@ -1,7 +1,7 @@
 import Foundation
 
 /// A bounded decimal parser; never evaluates code or uses NSExpression/KVC.
-nonisolated struct KeyboardCalculation: Equatable, Sendable {
+public nonisolated struct KeyboardCalculation: Equatable, Sendable {
     static let maximumCharacters = 128
     /// Default full-keyboard number strip symbols (CJK full-width punctuation).
     static let symbols = ["+", "−", "×", "÷", "%", "=", "@", "¥", "€", "$", "…", "〜", "#", "（", "）", "「", "」", "[", "]"]
@@ -9,7 +9,7 @@ nonisolated struct KeyboardCalculation: Equatable, Sendable {
     /// Top-strip shortcut symbols for the number page, tailored to layout (nine-key pad
     /// vs full keyboard) and active language (full-width punctuation for Chinese/Japanese,
     /// half-width for English; `「」「」` placed within the visible range on Japanese nine-key).
-    static func symbols(nineKey: Bool, language: KeyboardInputLanguage) -> [String] {
+    public static func symbols(nineKey: Bool, language: KeyboardInputLanguage) -> [String] {
         if nineKey {
             switch language {
             case .chinese:
@@ -27,13 +27,13 @@ nonisolated struct KeyboardCalculation: Equatable, Sendable {
             return ["+", "−", "×", "÷", "%", "=", "@", "¥", "€", "$", "…", "~", "#", "(", ")", "[", "]"]
         }
     }
-    let expression: String
-    let result: String
-    var equation: String { expression.hasSuffix("=") || expression.hasSuffix("＝") ? expression + result : expression + "=" + result }
+    public let expression: String
+    public let result: String
+    public var equation: String { expression.hasSuffix("=") || expression.hasSuffix("＝") ? expression + result : expression + "=" + result }
 
     /// Take the complete arithmetic run before the caret, never a valid tail
     /// carved out of a malformed/overlong expression or an existing equation.
-    static func trailing(in text: String) -> Self? {
+    public static func trailing(in text: String) -> Self? {
         let tail = String(text.suffix(maximumCharacters + 1))
         let run = String(tail.reversed().prefix { isExpressionCharacter($0) }.reversed())
         let expression = run.trimmingCharacters(in: .whitespaces)
@@ -199,12 +199,21 @@ nonisolated struct KeyboardCalculation: Equatable, Sendable {
 
 /// Carries the entire host/mark snapshot so a held result cannot delete text
 /// after a field change, selection change or new input.
-nonisolated struct KeyboardTextReplacement: Equatable, Sendable {
-    let anchor: KeyboardLearningContext
-    let markedText: String?
-    let committedSuffix: String
-    let text: String
+public nonisolated struct KeyboardTextReplacement: Equatable, Sendable {
+
+    public init(anchor: KeyboardLearningContext, markedText: String?, committedSuffix: String, text: String, kind: Kind = .calculation) {
+        self.anchor = anchor
+        self.markedText = markedText
+        self.committedSuffix = committedSuffix
+        self.text = text
+        self.kind = kind
+    }
+
+    public let anchor: KeyboardLearningContext
+    public let markedText: String?
+    public let committedSuffix: String
+    public let text: String
     /// What the replacement is, for VoiceOver: a calculation result or a word.
-    enum Kind: Equatable, Sendable { case calculation, word }
-    var kind = Kind.calculation
+    public enum Kind: Equatable, Sendable { case calculation, word }
+    public var kind = Kind.calculation
 }

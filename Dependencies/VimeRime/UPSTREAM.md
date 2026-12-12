@@ -18,7 +18,7 @@ candidate (`patch_lookup_words_order`).
 | [marisa-trie](https://github.com/s-yata/marisa-trie) | `3e87d53b78e15f2f43783d5e376561a8c9722051 2025-07-20` | BSD-2-Clause or LGPL-2.1+ |
 | [mirtlecn/rime-radical-pinyin](https://github.com/mirtlecn/rime-radical-pinyin) `radical_pinyin.dict.yaml` | `87e73d7182916f3db9dbc0b6a4d18a78a775b298 2026-06-18` | GPL-3.0 | 拆字: characters by their components' pinyin, typed after `u` (`vime_radical`) |
 | [OpenCC](https://github.com/BYVoid/OpenCC) | `025f371dc76b598d77384fbdab90c937471844d8 2026-08-22` | Apache-2.0 |
-| [Boost](https://www.boost.org) headers (1025 files) | 1.90 | BSL-1.0 |
+| [Boost](https://www.boost.org) headers (1026 files) | 1.90 | BSL-1.0 |
 
 ## Dictionary data
 

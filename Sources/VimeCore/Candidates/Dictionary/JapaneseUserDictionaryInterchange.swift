@@ -2,10 +2,10 @@ import Foundation
 
 /// Reads the user dictionaries other Japanese input methods export, and writes
 /// one Google 日本語入力 and Mozc read back. Vime JSON stays the lossless format.
-nonisolated enum JapaneseUserDictionaryInterchange {
+public nonisolated enum JapaneseUserDictionaryInterchange {
     /// Text exports run larger than Vime JSON: UTF-16 doubles them, and they
     /// carry entries Vime skips.
-    static let maximumBytes = 4 * 1024 * 1024
+    public static let maximumBytes = 4 * 1024 * 1024
     /// Part-of-speech names that mean a phrase only offered for its full reading.
     private static let shortcutParts: Set<String> = ["短縮よみ", "短縮読み"]
     /// Entries that hide a conversion instead of adding one.
@@ -26,7 +26,7 @@ nonisolated enum JapaneseUserDictionaryInterchange {
     }
 
     /// Google 日本語入力 / Mozc import format: hiragana reading, word, part of speech, comment.
-    static func mozcText(_ entries: [JapaneseUserDictionaryEntry]) -> Data {
+    public static func mozcText(_ entries: [JapaneseUserDictionaryEntry]) -> Data {
         let lines = entries.map { entry in
             [RomajiConverter.hiragana(entry.reading), entry.surface, entry.kind == .shortcut ? "短縮よみ" : "固有名詞", ""].joined(separator: "\t")
         }

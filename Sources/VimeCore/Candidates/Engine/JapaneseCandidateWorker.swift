@@ -5,7 +5,7 @@ import KanaKanjiConverterModule
 /// Converter state stays on candidateQueue; the shared model and tokenizer stay
 /// on modelQueue. Only immutable request snapshots cross between the two.
 @MainActor
-final class JapaneseCandidateWorker {
+public final class JapaneseCandidateWorker {
     static var isLanguageModelSuspendedForMemoryPressure: Bool { LanguageModelStorage.shared.isSuspended }
     // Neural ranking can participate before the first display, but never hold
     // dictionary candidates behind a cold model or an unbounded scoring request.
@@ -32,9 +32,9 @@ final class JapaneseCandidateWorker {
     /// The keyboard's one language model. The extension cannot hold the
     /// Japanese and Chinese models together, so asking for the other language
     /// releases the loaded one first.
-    nonisolated final class LanguageModelStorage: @unchecked Sendable {
+    public nonisolated final class LanguageModelStorage: @unchecked Sendable {
         enum Language: Sendable { case japanese, chinese }
-        static let shared = LanguageModelStorage()
+        public static let shared = LanguageModelStorage()
         /// Overridden by `VimeTestEnvironment` so unit tests load keyboard-extension-only
         /// model packages from the test bundle instead of the host app's `Bundle.main`.
         nonisolated(unsafe) static var testBundle: Bundle?
@@ -73,7 +73,7 @@ final class JapaneseCandidateWorker {
         /// extension must also have `resumeMemory` left before the model
         /// comes back, so a phone that stays short does not reload it into
         /// the next warning.
-        static let resumeDelays: [TimeInterval] = [15, 30, 60, 120, 300]
+        public static let resumeDelays: [TimeInterval] = [15, 30, 60, 120, 300]
         static let pressureWindow: TimeInterval = 600
         static let resumeMemory = 96 << 20
         /// The wait for the current pause.
@@ -82,7 +82,7 @@ final class JapaneseCandidateWorker {
             return Self.resumeDelays[min(max(pressureStreak, 1), Self.resumeDelays.count) - 1]
         }
         /// Seconds until the current pause may lift; nil when there is none.
-        func resumeWait(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
+        public func resumeWait(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> TimeInterval? {
             let delay = resumeDelay
             lock.lock(); defer { lock.unlock() }
             guard suspended, let since = suspendedAt else { return nil }
@@ -93,6 +93,8 @@ final class JapaneseCandidateWorker {
         /// `resumeMemory`. The model then loads with the next request, with
         /// no notice: the dictionary covered the gap. True when it lifted.
         @discardableResult
+        public func resumeAfterPressure() -> Bool { resumeAfterPressure(available: ProcessMemory.available()) }
+
         func resumeAfterPressure(now: TimeInterval = ProcessInfo.processInfo.systemUptime,
                                  available: Int = ProcessMemory.available()) -> Bool {
             let delay = resumeDelay
@@ -251,7 +253,9 @@ final class JapaneseCandidateWorker {
             cachedEngine = nil
         }
         let memoryDirectoryURL: URL?
-        init(memoryDirectoryURL: URL?, resetRequests: KeyboardLearningResetRequests?) {
+        let permitsLearning: Bool
+        init(memoryDirectoryURL: URL?, resetRequests: KeyboardLearningResetRequests?, permitsLearning: Bool) {
+            self.permitsLearning = permitsLearning
             self.memoryDirectoryURL = memoryDirectoryURL
             self.resetRequests = resetRequests
             observedResetID = resetRequests.map { [$0.requestID, $0.japanese.requestID].map { $0 ?? "" }.joined(separator: "|") }
@@ -274,7 +278,7 @@ final class JapaneseCandidateWorker {
                     cachedEngine = fresh
                 }
             }
-            let engine = cachedEngine ?? JapaneseCandidateEngine(memoryDirectoryURL: memoryDirectoryURL, learningEnabled: true)
+            let engine = cachedEngine ?? JapaneseCandidateEngine(memoryDirectoryURL: memoryDirectoryURL, learningEnabled: permitsLearning)
             cachedEngine = engine
             if let resetRequests {
                 let forgets = resetRequests.japaneseForgets
@@ -380,9 +384,10 @@ final class JapaneseCandidateWorker {
     // work, instead of relying on the long-lived queue's inherited pool policy
     private let queue = JapaneseCandidateWorker.candidateQueue
     private let storage: Storage
-    init(memoryDirectoryURL: URL? = nil, resetRequests: KeyboardLearningResetRequests? = nil) {
+    init(memoryDirectoryURL: URL? = nil, resetRequests: KeyboardLearningResetRequests? = nil, permitsLearning: Bool = true) {
+        let requests = resetRequests ?? (memoryDirectoryURL == nil ? KeyboardLearningResetRequests() : nil)
         storage = Storage(memoryDirectoryURL: memoryDirectoryURL,
-            resetRequests: resetRequests ?? (memoryDirectoryURL == nil ? KeyboardLearningResetRequests() : nil))
+            resetRequests: permitsLearning ? requests : nil, permitsLearning: permitsLearning)
     }
     private var pending: Request?
     private var preparation: Request?

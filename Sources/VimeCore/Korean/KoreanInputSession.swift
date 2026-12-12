@@ -6,18 +6,19 @@ import Foundation
 /// expansion, and jamo-level typo correction. Commits on Space, punctuation, Return,
 /// or candidate selection, and unmaps Korean lexicon/learning resources on language switch.
 @MainActor
-final class KoreanInputSession: KeyboardInputSession {
+public final class KoreanInputSession: KeyboardInputSession {
     static let completionLimit = 12
     static let suggestionLimit = 10
 
     private let lexicon: KoreanLexicon
+    private let permitsLearning: Bool
     private let learning: KoreanPersonalLearningStore
     private let exclusions: LearningExclusionList
     private let exclusionsApply: () -> Bool
     private let blocklist: LearningExclusionList
 
     private let sessionID = UUID()
-    private(set) var hostEpoch = 0
+    public private(set) var hostEpoch = 0
     private var english = false
     private var composer = HangulComposer()
     /// The 천지인 pad's strokes; while there are any, `composer` is what they spell.
@@ -58,14 +59,17 @@ final class KoreanInputSession: KeyboardInputSession {
     private var suggestionPresentations: [CandidatePresentation] = []
     private var inputStartedAt: TimeInterval?
 
-    var onCandidatesChange: (() -> Void)?
-    var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
-    var leftContextProvider: (() -> String?)?
-    var learningContextProvider: (() -> KeyboardLearningContext?)?
+    public var onCandidatesChange: (() -> Void)?
+    public var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
+    public var leftContextProvider: (() -> String?)?
+    public var learningContextProvider: (() -> KeyboardLearningContext?)?
+
+    public convenience init() { self.init(lexicon: .shared) }
 
     init(
         lexicon: KoreanLexicon = .shared,
         learning: KoreanPersonalLearningStore = .shared,
+        permitsLearning: Bool = true,
         exclusions: LearningExclusionList = .shared,
         exclusionsApply: @escaping () -> Bool = { LearningExclusionPolicy.isActive() },
         blocklist: LearningExclusionList = PredictionBlocklist.korean,
@@ -73,6 +77,7 @@ final class KoreanInputSession: KeyboardInputSession {
     ) {
         self.englishWords = englishWords
         self.lexicon = lexicon
+        self.permitsLearning = permitsLearning
         self.learning = learning
         self.exclusions = exclusions
         self.exclusionsApply = exclusionsApply
@@ -82,7 +87,7 @@ final class KoreanInputSession: KeyboardInputSession {
 
     // MARK: - KeyboardInputSession State
 
-    var inputTraits: KeyboardInputTraits {
+    public var inputTraits: KeyboardInputTraits {
         KeyboardInputTraits(
             language: english ? .english : .korean,
             modeLabel: "한",
@@ -95,29 +100,29 @@ final class KoreanInputSession: KeyboardInputSession {
         )
     }
 
-    var isComposing: Bool { !composer.isEmpty || !cheonjiin.isEmpty }
-    var composition: String { composer.text + cheonjiin.pendingStrokes }
-    var raw: String { String(composer.jamos) }
-    var activeSyllableState: HangulComposer.ActiveSyllable? { composer.activeState }
+    public var isComposing: Bool { !composer.isEmpty || !cheonjiin.isEmpty }
+    public var composition: String { composer.text + cheonjiin.pendingStrokes }
+    public var raw: String { String(composer.jamos) }
+    public var activeSyllableState: HangulComposer.ActiveSyllable? { composer.activeState }
 
-    var markedText: KeyboardPreedit? {
+    public var markedText: KeyboardPreedit? {
         guard isComposing else { return nil }
         return KeyboardPreedit(text: composition)
     }
 
-    var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
-    var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
-    var showsStrip: Bool { !stripPresentations.isEmpty }
-    var candidatesAreCurrent: Bool { true }
-    var selectedIndex: Int? { nil }
-    var candidateResultReadyAt: TimeInterval? { nil }
+    public var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
+    public var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
+    public var showsStrip: Bool { !stripPresentations.isEmpty }
+    public var candidatesAreCurrent: Bool { true }
+    public var selectedIndex: Int? { nil }
+    public var candidateResultReadyAt: TimeInterval? { nil }
 
     // MARK: - Commands
 
     /// Candidates are worked out inside each call, so the change is announced there too.
-    var publishesCandidatesSynchronously: Bool { true }
+    public var publishesCandidatesSynchronously: Bool { true }
 
-    func type(_ text: String) -> [KeyboardEdit] {
+    public func type(_ text: String) -> [KeyboardEdit] {
         punctuationCycle = nil
         clearSuggestions()
         lastRecordedCommit = nil
@@ -140,7 +145,7 @@ final class KoreanInputSession: KeyboardInputSession {
 
     /// A tap on the 천지인 pad: a vowel stroke (ㅣ ㆍ ㅡ) or a consonant key
     /// named by its first consonant.
-    func typeCheonjiin(_ key: Character) -> [KeyboardEdit] {
+    public func typeCheonjiin(_ key: Character) -> [KeyboardEdit] {
         punctuationCycle = nil
         guard !english else { return type(String(key)) }
         clearSuggestions()
@@ -166,7 +171,7 @@ final class KoreanInputSession: KeyboardInputSession {
 
     /// The 천지인 next-character key: ends a consonant's cycle so the same
     /// key starts a new consonant. False when there was none to end.
-    func endCheonjiinCycle() -> Bool {
+    public func endCheonjiinCycle() -> Bool {
         let punctuation = punctuationCycle != nil
         punctuationCycle = nil
         return cheonjiin.endCycle() || punctuation
@@ -174,7 +179,7 @@ final class KoreanInputSession: KeyboardInputSession {
 
     /// A tap on the 천지인 punctuation key: `.` first, and taps within the
     /// consonant cycle window replace it with the next of `. , ? !`.
-    func typeCheonjiinPunctuation() -> [KeyboardEdit] {
+    public func typeCheonjiinPunctuation() -> [KeyboardEdit] {
         let marks = CheonjiinComposer.punctuationCycle
         let now = clock()
         if let last = punctuationCycle, now - last.at < CheonjiinComposer.cycleInterval {
@@ -187,7 +192,7 @@ final class KoreanInputSession: KeyboardInputSession {
         return edits
     }
 
-    func backspace() -> [KeyboardEdit] {
+    public func backspace() -> [KeyboardEdit] {
         punctuationCycle = nil
         clearSuggestions()
         if cheonjiin.backspace() {
@@ -206,7 +211,7 @@ final class KoreanInputSession: KeyboardInputSession {
         return [.deleteBackward]
     }
 
-    func noteDeletedBackward(count: Int) {
+    public func noteDeletedBackward(count: Int) {
         guard count > 0, !english, !isComposing, var commit = lastRecordedCommit else { return }
         commit.remainingChars -= count
         if commit.remainingChars <= 0 {
@@ -216,7 +221,7 @@ final class KoreanInputSession: KeyboardInputSession {
         }
     }
 
-    func space() -> [KeyboardEdit] {
+    public func space() -> [KeyboardEdit] {
         punctuationCycle = nil
         clearSuggestions()
         if composer.isEmpty { clearComposer() }  // only ㆍ strokes: nothing to commit
@@ -232,7 +237,7 @@ final class KoreanInputSession: KeyboardInputSession {
         return [.insert(" ")]
     }
 
-    func enter() -> [KeyboardEdit] {
+    public func enter() -> [KeyboardEdit] {
         punctuationCycle = nil
         clearSuggestions()
         if composer.isEmpty { clearComposer() }
@@ -252,18 +257,18 @@ final class KoreanInputSession: KeyboardInputSession {
         return [.returnKey]
     }
 
-    func confirm() -> [KeyboardEdit] { confirmAll() }
+    public func confirm() -> [KeyboardEdit] { confirmAll() }
 
-    func confirmAll() -> [KeyboardEdit] {
+    public func confirmAll() -> [KeyboardEdit] {
         commitComposition(recordLearning: true)
     }
 
-    func dismissSuggestions() {
+    public func dismissSuggestions() {
         clearSuggestions()
         onCandidatesChange?()
     }
 
-    func insertLiteral(_ text: String) -> [KeyboardEdit] {
+    public func insertLiteral(_ text: String) -> [KeyboardEdit] {
         punctuationCycle = nil
         let edits = commitComposition(recordLearning: true)
         clearSuggestions()
@@ -276,7 +281,7 @@ final class KoreanInputSession: KeyboardInputSession {
         return edits + [.insert(text)]
     }
 
-    func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
+    public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
         punctuationCycle = nil
         guard token.sessionID == sessionID, token.generation == generation else { return [] }
         switch token.kind {
@@ -309,7 +314,7 @@ final class KoreanInputSession: KeyboardInputSession {
         }
     }
 
-    func activateEnglish() -> [KeyboardEdit] {
+    public func activateEnglish() -> [KeyboardEdit] {
         guard !english else { return [] }
         let edits = confirmAll()
         clearSuggestions()
@@ -319,7 +324,7 @@ final class KoreanInputSession: KeyboardInputSession {
         return edits
     }
 
-    func toggleEnglish() -> [KeyboardEdit] {
+    public func toggleEnglish() -> [KeyboardEdit] {
         let edits = confirmAll()
         clearSuggestions()
         english.toggle()
@@ -328,9 +333,9 @@ final class KoreanInputSession: KeyboardInputSession {
         return edits
     }
 
-    func togglePrimaryVariant() -> [KeyboardEdit] { [] }
+    public func togglePrimaryVariant() -> [KeyboardEdit] { [] }
 
-    func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
+    public func updateIntelligence(ranking: CandidateRankingMode, suggestionsEnabled: Bool) {
         self.suggestionsEnabled = suggestionsEnabled
         if !suggestionsEnabled {
             clearSuggestions()
@@ -338,7 +343,7 @@ final class KoreanInputSession: KeyboardInputSession {
         }
     }
 
-    func forgettableCandidate(_ token: CandidateSelectionToken) -> String? {
+    public func forgettableCandidate(_ token: CandidateSelectionToken) -> String? {
         guard token.sessionID == sessionID, token.generation == generation else { return nil }
         switch token.kind {
         case .composition:
@@ -350,7 +355,7 @@ final class KoreanInputSession: KeyboardInputSession {
         }
     }
 
-    func forgetCandidate(_ token: CandidateSelectionToken) {
+    public func forgetCandidate(_ token: CandidateSelectionToken) {
         guard let word = forgettableCandidate(token) else { return }
         learning.forget(word: word)
         if isComposing {
@@ -361,7 +366,7 @@ final class KoreanInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    func reset(preservingContext: Bool) {
+    public func reset(preservingContext: Bool) {
         if !preservingContext {
             hostEpoch += 1
             previousWord = nil
@@ -376,34 +381,47 @@ final class KoreanInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    func prepareForInput() {
+    public func prepareForInput() {
         learning.reloadIfModified()
-        if mixedEnglishEnabled { englishWords.prewarm() }
+        if mixedEnglishEnabled { warmEnglish() }
     }
 
-    func setKoreanEnglishEnabled(_ enabled: Bool) {
+    // The user can finish a word before the first asynchronous load completes.
+    // Refresh the current composition on the main actor, never a saved candidate.
+    private func warmEnglish() {
+        englishWords.prewarm { [weak self] in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isComposing, self.mixedEnglishEnabled,
+                      !self.wordFromCheonjiin, self.englishWords.isLoaded else { return }
+                self.refreshCandidates()
+                self.onCandidatesChange?()
+            }
+        }
+    }
+
+    public func setKoreanEnglishEnabled(_ enabled: Bool) {
         guard enabled != mixedEnglishEnabled else { return }
         mixedEnglishEnabled = enabled
-        if enabled { englishWords.prewarm() } else { englishWords.release() }
+        if enabled { warmEnglish() } else { englishWords.release() }
         if isComposing { refreshCandidates(); onCandidatesChange?() }
     }
 
-    func handleMemoryPressure() {
+    public func handleMemoryPressure() {
         releaseInactiveResources()
     }
 
-    func releaseInactiveResources() {
+    public func releaseInactiveResources() {
         lexicon.release()
         learning.release()
         englishWords.release()
     }
 
-    func releaseLanguageModels() {
+    public func releaseLanguageModels() {
         lexicon.release()
         learning.release()
     }
 
-    func didApplyEdits(_ edits: [KeyboardEdit]) {
+    public func didApplyEdits(_ edits: [KeyboardEdit]) {
         if edits.contains(.deleteToLineStart) {
             revertLastRecordedCommit()
             if let pending = pendingDeletionUndo {
@@ -416,14 +434,14 @@ final class KoreanInputSession: KeyboardInputSession {
         }
     }
 
-    func invalidateLearningFeedback() {
+    public func invalidateLearningFeedback() {
         if let commit = lastRecordedCommit {
             pendingDeletionUndo = commit
             lastRecordedCommit = nil
         }
     }
 
-    func takeInputTiming() -> TimeInterval? {
+    public func takeInputTiming() -> TimeInterval? {
         defer { inputStartedAt = nil }
         return inputStartedAt
     }
@@ -453,6 +471,7 @@ final class KoreanInputSession: KeyboardInputSession {
     }
 
     private func recordWord(_ word: String, insertedLength: Int, trackForUndo: Bool = true) {
+        guard permitsLearning else { return }
         let prev = previousWord
         let recorded = learning.record(
             word: word,

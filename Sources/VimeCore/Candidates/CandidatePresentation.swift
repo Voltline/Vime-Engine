@@ -38,7 +38,7 @@ nonisolated struct CorrectionSoundEdit: Equatable, Codable, Sendable {
     let replacement: String
 }
 
-nonisolated struct CorrectionSuggestion: Equatable, Sendable {
+public nonisolated struct CorrectionSuggestion: Equatable, Sendable {
     enum Unit: Equatable, Sendable { case romanInput, kanaReading }
     let originalReading: String
     let suggestedReading: String
@@ -60,20 +60,20 @@ nonisolated struct CorrectionSuggestion: Equatable, Sendable {
 }
 
 /// UI equality includes all visible and accessible metadata, not just text.
-nonisolated struct CandidatePresentation: Equatable, Sendable {
-    let text: String
+public nonisolated struct CandidatePresentation: Equatable, Sendable {
+    public let text: String
     let source: CandidateSource
-    let consumedInputCount: Int
-    let correction: CorrectionSuggestion?
-    var selectionToken: CandidateSelectionToken? = nil
+    public let consumedInputCount: Int
+    public let correction: CorrectionSuggestion?
+    public var selectionToken: CandidateSelectionToken? = nil
     var detailAnnotation: String? = nil
     /// The word's hiragana reading, shown small above the text like furigana.
     /// Only words found by their Mandarin reading have one.
-    var rubyReading: String? = nil
+    public var rubyReading: String? = nil
     /// Set on a lead the model replaced after a pause.
-    var lateCorrection: LateCorrectionMark? = nil
-    var annotation: String? { detailAnnotation ?? correction.map { String(localized: "\($0.suggestedReading) · 建议") } }
-    var accessibilityLabel: String {
+    public var lateCorrection: LateCorrectionMark? = nil
+    public var annotation: String? { detailAnnotation ?? correction.map { String(localized: "\($0.suggestedReading) · 建议") } }
+    public var accessibilityLabel: String {
         if let rubyReading {
             return String(localized: "候选词：\(text)，读音：\(rubyReading)")
         }

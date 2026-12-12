@@ -5,7 +5,7 @@ import os
 #if DEBUG || VIME_EXTENSION_AUDIT
 /// Bounded opt-in measurement in the actual keyboard extension. Enabled only
 /// by an explicit App Group sentinel; records timings and resources, never text.
-nonisolated final class VimeExtensionAudit: @unchecked Sendable {
+public nonisolated final class VimeExtensionAudit: @unchecked Sendable {
     struct Configuration: Equatable, Sendable {
         let durationSeconds: Int
         let sampleMilliseconds: Int
@@ -60,7 +60,7 @@ nonisolated final class VimeExtensionAudit: @unchecked Sendable {
     }
 
     /// Closed set prevents accidental input text from entering diagnostics.
-    enum LifecycleEvent: String, Sendable {
+    public enum LifecycleEvent: String, Sendable {
         case viewDidLoad = "view_did_load"
         case viewWillAppear = "view_will_appear"
         case viewDidAppear = "view_did_appear"
@@ -80,11 +80,11 @@ nonisolated final class VimeExtensionAudit: @unchecked Sendable {
         return VimeExtensionAudit(group: group, configuration: Configuration(sentinel: flag))
     }()
 
-    static func start() { _ = active }
+    public static func start() { _ = active }
 
     /// The main app owns configuration because XCTest may have an isolated App
     /// Group container. Export does not require enabling sampling.
-    static func configureFromLaunchArguments() {
+    public static func configureFromLaunchArguments() {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--v21-extension-audit-export"),
            let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup),
@@ -125,7 +125,7 @@ nonisolated final class VimeExtensionAudit: @unchecked Sendable {
                             "seconds": ProcessInfo.processInfo.systemUptime - audit.started])
     }
 
-    static func recordLifecycle(event: LifecycleEvent) {
+    public static func recordLifecycle(event: LifecycleEvent) {
         active?.record(event)
     }
 
@@ -331,14 +331,14 @@ nonisolated final class VimeExtensionAudit: @unchecked Sendable {
 
 #else
 /// Distribution builds cannot enable auditing through a leftover sentinel.
-nonisolated enum VimeExtensionAudit {
-    enum LifecycleEvent: String, Sendable {
+public nonisolated enum VimeExtensionAudit {
+    public enum LifecycleEvent: String, Sendable {
         case viewDidLoad, viewWillAppear, viewDidAppear, viewWillDisappear, viewDidDisappear
         case memoryWarning, auditStarted, auditStopped
     }
-    static func start() {}
-    static func configureFromLaunchArguments() {}
+    public static func start() {}
+    public static func configureFromLaunchArguments() {}
     static func recordModelLoad(version: String, milliseconds: Int) {}
-    static func recordLifecycle(event: LifecycleEvent) {}
+    public static func recordLifecycle(event: LifecycleEvent) {}
 }
 #endif

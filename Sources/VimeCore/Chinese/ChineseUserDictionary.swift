@@ -2,11 +2,18 @@ import Foundation
 
 /// A phrase the user added for pinyin input: it shows first when the whole
 /// input spells it, in full or by the initials of its syllables.
-nonisolated struct ChineseUserPhrase: Codable, Identifiable, Equatable, Sendable {
-    var id = UUID()
+public nonisolated struct ChineseUserPhrase: Codable, Identifiable, Equatable, Sendable {
+
+    public init(id: UUID = UUID(), pinyin: String, text: String) {
+        self.id = id
+        self.pinyin = pinyin
+        self.text = text
+    }
+
+    public var id = UUID()
     /// Syllables separated by single spaces, such as "wei mai".
-    var pinyin: String
-    var text: String
+    public var pinyin: String
+    public var text: String
 
     var syllables: [Substring] { pinyin.split(separator: " ") }
     /// What the input must be: every letter, or the initials of two or more syllables.
@@ -19,7 +26,7 @@ nonisolated struct ChineseUserPhrase: Codable, Identifiable, Equatable, Sendable
 
 /// The app writes the file atomically and bumps a shared revision; the
 /// keyboard reads the file again only when the revision changed.
-nonisolated final class ChineseUserDictionaryStore {
+public nonisolated final class ChineseUserDictionaryStore {
     enum Failure: LocalizedError {
         case invalidPinyin, invalidText, tooLarge, invalidArchive
         var errorDescription: String? {
@@ -34,7 +41,7 @@ nonisolated final class ChineseUserDictionaryStore {
     struct Archive: Codable { var version = 1; var entries: [ChineseUserPhrase] }
     static let maximumEntries = 1024
     static let maximumBytes = 1024 * 1024
-    static let maximumImportBytes = 4 * 1024 * 1024
+    public static let maximumImportBytes = 4 * 1024 * 1024
     static let revisionKey = "vime.chineseUserDictionaryRevision"
     private let defaults: UserDefaults
     private let url: URL
@@ -43,7 +50,7 @@ nonisolated final class ChineseUserDictionaryStore {
     private var cached: [ChineseUserPhrase] = []
     private var index: [String: [ChineseUserPhrase]] = [:]
 
-    init(directory: URL? = nil, defaults: UserDefaults? = nil) {
+    public init(directory: URL? = nil, defaults: UserDefaults? = nil) {
         let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)
         let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         url = (directory ?? (shared ?? local).appendingPathComponent("Vime", isDirectory: true))
@@ -51,7 +58,7 @@ nonisolated final class ChineseUserDictionaryStore {
         self.defaults = defaults ?? (shared == nil ? .standard : UserDefaults(suiteName: KeyboardPreferences.appGroup) ?? .standard)
     }
 
-    func entries() throws -> [ChineseUserPhrase] {
+    public func entries() throws -> [ChineseUserPhrase] {
         let current = defaults.string(forKey: Self.revisionKey)
         if loaded && current == revision { return cached }
         let values: [ChineseUserPhrase]
@@ -115,7 +122,7 @@ nonisolated final class ChineseUserDictionaryStore {
         return letters.isEmpty ? nil : best[letters.count]
     }
 
-    static func normalized(_ entry: ChineseUserPhrase) throws -> ChineseUserPhrase {
+    public static func normalized(_ entry: ChineseUserPhrase) throws -> ChineseUserPhrase {
         var entry = entry
         guard entry.pinyin.utf8.count <= 512, let syllables = syllables(entry.pinyin) else { throw Failure.invalidPinyin }
         entry.pinyin = syllables.joined(separator: " ")
@@ -147,7 +154,7 @@ nonisolated final class ChineseUserDictionaryStore {
         return result
     }
 
-    func save(_ values: [ChineseUserPhrase]) throws {
+    public func save(_ values: [ChineseUserPhrase]) throws {
         let values = try Self.validated(values)
         let data = try JSONEncoder().encode(Archive(entries: values))
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
@@ -161,7 +168,7 @@ nonisolated final class ChineseUserDictionaryStore {
     /// Vime JSON, or text with a phrase and its pinyin on each line
     /// separated by a tab (Rime's dictionary lines; a third column is
     /// ignored). Lines Vime cannot use are skipped; the merge is all or nothing.
-    func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
+    public func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
         let prepared = try prepareImport(data)
         try save(prepared.merged)
         return (prepared.added, prepared.skipped)
@@ -200,13 +207,13 @@ nonisolated final class ChineseUserDictionaryStore {
         return (merged, merged.count - current.count, parsed.skipped)
     }
 
-    func exportData() throws -> Data {
+    public func exportData() throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try encoder.encode(Archive(entries: try entries()))
     }
 
     /// "phrase<TAB>pin yin" lines, which Rime and Vime both read.
-    func exportText() throws -> Data {
+    public func exportText() throws -> Data {
         Data(try entries().map { $0.text + "\t" + $0.pinyin + "\n" }.joined().utf8)
     }
 }

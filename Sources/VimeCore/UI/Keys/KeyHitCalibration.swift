@@ -13,8 +13,8 @@ import Foundation
 ///   key, so a bucket's statistics are kept apart for rows with and without it.
 /// - Only per-key statistics are stored (`Calibration/state.json` in the App
 ///   Group container), never typed text or individual taps.
-nonisolated final class KeyHitCalibration: @unchecked Sendable {
-    enum LayoutBucket: String, Codable, CaseIterable, Sendable {
+public nonisolated final class KeyHitCalibration: @unchecked Sendable {
+    public enum LayoutBucket: String, Codable, CaseIterable, Sendable {
         case portrait
         case oneHandedLeft
         case oneHandedRight
@@ -69,13 +69,23 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
         }
     }
 
-    struct EffectiveModel: Equatable, Sendable {
-        let dx: Double
-        let dy: Double
-        let varX: Double
-        let varY: Double
-        let weight: Double
-        let count: Int
+    public struct EffectiveModel: Equatable, Sendable {
+
+        public init(dx: Double, dy: Double, varX: Double, varY: Double, weight: Double, count: Int) {
+            self.dx = dx
+            self.dy = dy
+            self.varX = varX
+            self.varY = varY
+            self.weight = weight
+            self.count = count
+        }
+
+        public let dx: Double
+        public let dy: Double
+        public let varX: Double
+        public let varY: Double
+        public let weight: Double
+        public let count: Int
     }
 
     struct Summary: Codable, Equatable, Sendable {
@@ -140,8 +150,8 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     /// Stronger EMA learning rate for explicit neighbor-backspace self-corrections.
     static let neighborFixAlpha = 0.14
     /// Default normalized variances (sdX ≈ 0.21, sdY ≈ 0.18, empirically matching thumb typing).
-    static let defaultVarX = 0.044
-    static let defaultVarY = 0.032
+    public static let defaultVarX = 0.044
+    public static let defaultVarY = 0.032
     /// Keep per-key variance within a tight band so a very consistent key never loses territory to a noisier neighbor.
     static let minVarianceX = 0.034
     static let maxVarianceX = 0.060
@@ -159,12 +169,12 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     /// Log-likelihood lead (about 2.7×) a neighbour needs to take a tap that
     /// landed on the touched key's painted body. With the stored statistics
     /// of a real keyboard this puts the i/o boundary back near the keycap edge.
-    static let bodySwitchMargin = 1.0
+    public static let bodySwitchMargin = 1.0
 
     /// The keyboard's stored calibration. The unit tests swap in an in-memory
     /// one before any keyboard is built, so taps learned in one run never
     /// shift the keys of the next.
-    nonisolated(unsafe) static var shared = KeyHitCalibration(directory: KeyHitCalibration.defaultDirectory())
+    public nonisolated(unsafe) static var shared = KeyHitCalibration(directory: KeyHitCalibration.defaultDirectory())
 
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(label: "com.Voltline.Vime.KeyHitCalibration.io", qos: .utility)
@@ -197,7 +207,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     // MARK: - Query
 
     /// Effective per-key anisotropic 2D Gaussian parameters after single-key shrinkage toward `(0, 0)`.
-    func effectiveModel(for letter: Character, in bucket: LayoutBucket, prolongedRow: Bool = false, korean: Bool = false) -> EffectiveModel {
+    public func effectiveModel(for letter: Character, in bucket: LayoutBucket, prolongedRow: Bool = false, korean: Bool = false) -> EffectiveModel {
         let key = String(letter).lowercased()
         lock.lock()
         let stats = snapshot.buckets[bucket.storageKey(prolongedRow: prolongedRow, korean: korean)]?[key]
@@ -216,7 +226,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     }
 
     /// Joint anisotropic 2D Gaussian spatial log-likelihood + optional language prior score.
-    static func spatialLogLikelihood(point: CGPoint, body: CGRect, model: EffectiveModel) -> Double {
+    public static func spatialLogLikelihood(point: CGPoint, body: CGRect, model: EffectiveModel) -> Double {
         guard body.width > 0, body.height > 0 else { return -.infinity }
         let cx = body.midX + CGFloat(model.dx) * body.width
         let cy = body.midY + CGFloat(model.dy) * body.height
@@ -226,7 +236,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     }
 
     /// Whether `point` lies inside the inner anchor zone of the raw painted keycap.
-    static func isInRawKeyAnchorZone(point: CGPoint, body: CGRect) -> Bool {
+    public static func isInRawKeyAnchorZone(point: CGPoint, body: CGRect) -> Bool {
         guard body.width > 0, body.height > 0 else { return false }
         let nx = abs(Double((point.x - body.midX) / body.width))
         let ny = abs(Double((point.y - body.midY) / body.height))
@@ -242,7 +252,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     // MARK: - Recording & Learning
 
     /// Counts how often calibration or the language prior changed a tap's key.
-    func recordTapOutcome(calibrationSwitched: Bool, languageCorrected: Bool) {
+    public func recordTapOutcome(calibrationSwitched: Bool, languageCorrected: Bool) {
         lock.lock()
         snapshot.summary.totalTaps += 1
         if calibrationSwitched { snapshot.summary.calibrationSwitches += 1 }
@@ -255,7 +265,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     }
 
     @discardableResult
-    func learnCommittedTap(
+    public func learnCommittedTap(
         letter: Character,
         point: CGPoint,
         body: CGRect,
@@ -269,7 +279,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
     }
 
     @discardableResult
-    func learnNeighborCorrection(
+    public func learnNeighborCorrection(
         intendedLetter: Character,
         mistypedLetter: Character,
         mistypedPoint: CGPoint,
@@ -358,7 +368,7 @@ nonisolated final class KeyHitCalibration: @unchecked Sendable {
 
     // MARK: - Persistence
 
-    func flushAsync() {
+    public func flushAsync() {
         guard let directory else { return }
         lock.lock()
         guard dirty else { lock.unlock(); return }

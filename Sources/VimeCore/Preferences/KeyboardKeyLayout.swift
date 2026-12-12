@@ -4,24 +4,24 @@ import Foundation
 /// key types on a swipe up, and the keys of the bottom row between 123 and
 /// return. Stored as versioned JSON; anything missing or invalid falls back to
 /// the default, so later versions can add whole custom keys alongside.
-struct KeyboardKeyLayout: Codable, Equatable {
+public struct KeyboardKeyLayout: Codable, Equatable {
     static let currentVersion = 1
     static let letters = Array("qwertyuiopasdfghjklzxcvbnm").map(String.init)
-    static let defaultSwipeSymbols: [String: String] = Dictionary(uniqueKeysWithValues: zip(letters,
+    public static let defaultSwipeSymbols: [String: String] = Dictionary(uniqueKeysWithValues: zip(letters,
         ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "/", ":", ";", "(", ")", "~", "“", "”", "@", "·", "#", "`", "?", "!", "…"]))
     static let maximumSymbolLength = 4
-    static let maximumSymbolKeys = 2
+    public static let maximumSymbolKeys = 2
 
     /// A key of the bottom row. 123 always leads and return always ends it,
     /// so neither is listed; space and the language key cannot be removed.
-    enum BottomKey: Hashable, Codable {
+    public enum BottomKey: Hashable, Codable {
         case emoji, punctuation, space, language
         /// Types its text, like a key of the symbol page.
         case symbol(String)
 
-        var isRequired: Bool { self == .space || self == .language }
+        public var isRequired: Bool { self == .space || self == .language }
 
-        init(from decoder: Decoder) throws {
+        public init(from decoder: Decoder) throws {
             let value = try decoder.singleValueContainer().decode(String.self)
             switch value {
             case "emoji": self = .emoji
@@ -36,7 +36,7 @@ struct KeyboardKeyLayout: Codable, Equatable {
             }
         }
 
-        func encode(to encoder: Encoder) throws {
+        public func encode(to encoder: Encoder) throws {
             var container = encoder.singleValueContainer()
             switch self {
             case .emoji: try container.encode("emoji")
@@ -47,16 +47,16 @@ struct KeyboardKeyLayout: Codable, Equatable {
             }
         }
     }
-    static let defaultBottomRow: [BottomKey] = [.emoji, .punctuation, .space, .language]
+    public static let defaultBottomRow: [BottomKey] = [.emoji, .punctuation, .space, .language]
 
     var version = currentVersion
     /// Only the letters changed from the default; "" means no swipe symbol.
-    var swipeSymbols: [String: String] = [:]
-    var bottomRow: [BottomKey] = defaultBottomRow
+    public var swipeSymbols: [String: String] = [:]
+    public var bottomRow: [BottomKey] = defaultBottomRow
 
-    var isDefault: Bool { normalized == KeyboardKeyLayout() }
+    public var isDefault: Bool { normalized == KeyboardKeyLayout() }
 
-    func swipeSymbol(for letter: String) -> String? {
+    public func swipeSymbol(for letter: String) -> String? {
         let value = swipeSymbols[letter] ?? Self.defaultSwipeSymbols[letter]
         return value?.isEmpty == false ? value : nil
     }
@@ -64,7 +64,7 @@ struct KeyboardKeyLayout: Codable, Equatable {
     /// Every value the keyboard can use as it is: known letters, short
     /// printable symbols, overrides that differ from the default, a bottom row
     /// that keeps space and the language key once each, and at most two symbol keys.
-    var normalized: KeyboardKeyLayout {
+    public var normalized: KeyboardKeyLayout {
         var result = KeyboardKeyLayout()
         for (letter, value) in swipeSymbols where Self.defaultSwipeSymbols[letter] != nil {
             let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +87,7 @@ struct KeyboardKeyLayout: Codable, Equatable {
         return result
     }
 
-    static func isValidSymbol(_ text: String) -> Bool {
+    public static func isValidSymbol(_ text: String) -> Bool {
         !text.isEmpty && text.count <= maximumSymbolLength && text == text.trimmingCharacters(in: .whitespacesAndNewlines)
             && !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
@@ -115,4 +115,6 @@ struct KeyboardKeyLayout: Codable, Equatable {
         let swipeSymbols: [String: String]?
         let bottomRow: [Key]?
     }
+
+    public init() {}
 }

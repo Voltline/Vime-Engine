@@ -2,8 +2,8 @@ import CRime
 import Foundation
 import Synchronization
 
-nonisolated struct RimeCandidate: Sendable, Equatable {
-    let text: String
+public nonisolated struct RimeCandidate: Sendable, Equatable {
+    public let text: String
     let comment: String?
     /// The text before the simplifier: simplified even while traditional
     /// characters show.
@@ -42,26 +42,39 @@ nonisolated struct RimeContinuation: Sendable, Equatable {
 
 /// What the engine shows after a command. `commit` is text for the host; the
 /// engine hands it out once.
-nonisolated struct RimeState: Sendable, Equatable {
+public nonisolated struct RimeState: Sendable, Equatable {
     var input = ""
-    var preedit = ""
-    var commit: String?
+    public var preedit = ""
+    public var commit: String?
     /// The last dictionary word of `commit` (simplified) and its syllable
     /// code, when the commit ended with one.
     var commitWord: String?
     var commitCode: String?
-    var candidates: [RimeCandidate] = []
+    public var candidates: [RimeCandidate] = []
     /// Time the engine spent on the command, including a cold start.
-    var duration: Duration = .zero
+    public var duration: Duration = .zero
 
-    var isComposing: Bool { !input.isEmpty }
+    public var isComposing: Bool { !input.isEmpty }
+
+    public init() {}
+
+    init(input: String = "", preedit: String = "", commit: String? = nil, commitWord: String? = nil,
+         commitCode: String? = nil, candidates: [RimeCandidate] = [], duration: Duration = .zero) {
+        self.input = input
+        self.preedit = preedit
+        self.commit = commit
+        self.commitWord = commitWord
+        self.commitCode = commitCode
+        self.candidates = candidates
+        self.duration = duration
+    }
 }
 
 /// librime for Chinese input. Rime keeps state, so every command runs on one
 /// serial queue in the order it was sent; none is skipped for a newer one.
 /// One engine owns one Rime session; Rime itself starts once per process.
-nonisolated final class RimeEngine: @unchecked Sendable {
-    enum Command: Sendable, Equatable {
+public nonisolated final class RimeEngine: @unchecked Sendable {
+    public enum Command: Sendable, Equatable {
         /// A key the user pressed, which only a showing keyboard sends.
         var isKeystroke: Bool {
             switch self {
@@ -104,7 +117,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
 
     static let candidateLimit = 60
     static let nineKeySchema = "vime_t9"
-    static var bundledData: URL? { Bundle.keyboardResources.url(forResource: "RimeData", withExtension: "bundle") }
+    public static var bundledData: URL? { Bundle.keyboardResources.url(forResource: "RimeData", withExtension: "bundle") }
 
     private static let startLock = NSLock()
     /// Whether Rime may learn a commit. Tests put their own list in its place.
@@ -128,6 +141,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
     private static let keystrokesWaiting = Atomic<Int>(0)
     private var queue: DispatchQueue { Self.queue }
     private let data: URL
+    let permitsLearning: Bool
     private let userDirectory: URL
     private let resetRequests: KeyboardLearningResetRequests
     /// Changes the app left for the learned words, merged before Rime opens them.
@@ -153,7 +167,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
     /// Converts `text` using the given OpenCC config under the bundled data's
     /// `opencc/` directory, with or without a running engine (the editing
     /// panel converts in any language); nil if conversion fails. Safe off `queue`.
-    static func convertOpenCC(_ text: String, config: String) -> String? {
+    public static func convertOpenCC(_ text: String, config: String) -> String? {
         _ = openCCData
         guard let raw = vime_rime_opencc_convert(config, text) else { return nil }
         defer { vime_rime_string_free(raw) }
@@ -196,8 +210,13 @@ nonisolated final class RimeEngine: @unchecked Sendable {
     /// process decides it; Rime cannot switch directories while running.
     /// A pending request in `resetRequests`, or in its `chinese` requests,
     /// deletes what was learned there.
+    public convenience init(data: URL, userDirectory: URL) {
+        self.init(data: data, userDirectory: userDirectory, resetRequests: KeyboardLearningResetRequests())
+    }
+
     init(data: URL, userDirectory: URL, resetRequests: KeyboardLearningResetRequests = KeyboardLearningResetRequests(),
-         learnedWords: ChineseLearnedWords? = nil) {
+         learnedWords: ChineseLearnedWords? = nil, permitsLearning: Bool = true) {
+        self.permitsLearning = permitsLearning
         self.learnedWords = learnedWords
         self.data = data
         self.userDirectory = userDirectory
@@ -224,7 +243,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
     /// and iOS kills a suspended extension holding one (0xdead10cc). The next
     /// command opens them again, typing an open composition back in. Waits for
     /// the commands sent before; call it off the engine's queue.
-    static func closeUserDictionaries() {
+    public static func closeUserDictionaries() {
         queue.sync {
             startLock.lock(); defer { startLock.unlock() }
             guard startedUserDirectory != nil else { return }
@@ -238,7 +257,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
 
     /// Opens the sessions closed by `closeUserDictionaries` again ahead of
     /// the next key.
-    static func reopenUserDictionaries() {
+    public static func reopenUserDictionaries() {
         queue.async {
             heldClosed = false
             for engine in engines.allObjects where engine.reopens { _ = engine.prepare(checkingReset: false) }
@@ -276,7 +295,7 @@ nonisolated final class RimeEngine: @unchecked Sendable {
 
     /// Runs `command` after every command sent before it and reports the
     /// state on the main queue.
-    func send(_ command: Command, completion: @escaping @Sendable (RimeState) -> Void) {
+    public func send(_ command: Command, completion: @escaping @Sendable (RimeState) -> Void) {
         Self.willSend(command)
         queue.async { [self] in
             Self.willRun(command)
@@ -428,6 +447,11 @@ nonisolated final class RimeEngine: @unchecked Sendable {
         }
         // The keyboard clears on every show, a cheap moment to look for a reset.
         guard prepare(checkingReset: command == .clear) else { return RimeState(duration: clock.now - start) }
+        // The filter is process-wide, but Rime executes these commands on one
+        // serial queue. Scope it to this session's command, including queued
+        // commits that arrive after the user has already changed fields.
+        if !permitsLearning { vime_rime_set_learning_filter { _ in false } }
+        defer { if !permitsLearning { Self.installLearningFilter() } }
         switch command {
         case .type(let text):
             let wubi = layoutSchema == ChineseShapeLayout.wubiSchema
@@ -605,13 +629,17 @@ nonisolated final class RimeEngine: @unchecked Sendable {
         }
         try? FileManager.default.createDirectory(at: userDirectory, withIntermediateDirectories: true)
         guard vime_rime_start(data.path, userDirectory.path) else { return nil }
+        installLearningFilter()
+        startedUserDirectory = userDirectory
+        startCount += 1
+        return startCount
+    }
+
+    private static func installLearningFilter() {
         vime_rime_set_learning_filter { text in
             guard let text else { return true }
             return RimeEngine.allowsLearning(String(cString: text))
         }
-        startedUserDirectory = userDirectory
-        startCount += 1
-        return startCount
     }
 
     private static func deleteUserDictionaries(in directory: URL) -> Bool {

@@ -3,7 +3,7 @@ import Foundation
 /// Japanese written forms of a typed integer (百二十三, 一二三, 壱百弐拾参) and
 /// unit symbols for kana unit readings (きろ → km, kg). Pure functions; the
 /// engine turns them into special conversions.
-nonisolated enum JapaneseNumberForms {
+public nonisolated enum JapaneseNumberForms {
     /// Up to 9999京: twenty digits, the largest unit in everyday use.
     static let maximumDigits = 20
 
@@ -11,7 +11,7 @@ nonisolated enum JapaneseNumberForms {
     private static let groupUnits = ["", "万", "億", "兆", "京"]
 
     /// The ASCII digits of a reading made only of half- or full-width digits.
-    static func digitString(_ reading: String) -> String? {
+    public static func digitString(_ reading: String) -> String? {
         guard !reading.isEmpty, reading.count <= maximumDigits else { return nil }
         var result = ""
         for scalar in reading.unicodeScalars {
@@ -25,21 +25,21 @@ nonisolated enum JapaneseNumberForms {
     }
 
     /// Each digit as a kanji numeral: 2026 → 二〇二六, 007 → 〇〇七.
-    static func digitwise(_ number: String) -> String? {
+    public static func digitwise(_ number: String) -> String? {
         guard let ascii = digitString(number) else { return nil }
         return String(ascii.map { digits[Int(String($0))!] })
     }
 
     /// Positional kanji numerals: 123 → 百二十三, 10005 → 一万五, 0 → 〇.
     /// Nil for a leading zero (007), which has no positional reading.
-    static func positional(_ number: String) -> String? {
+    public static func positional(_ number: String) -> String? {
         grouped(number, ones: digits.map(String.init), tens: ["十", "百", "千"],
                 groups: groupUnits, explicitOne: false, zero: "〇")
     }
 
     /// 大字 for receipts and formal documents: 123 → 壱百弐拾参, 10000 → 壱萬.
     /// Every place keeps its 壱 so no digit can be added later.
-    static func daiji(_ number: String) -> String? {
+    public static func daiji(_ number: String) -> String? {
         grouped(number, ones: ["零", "壱", "弐", "参", "四", "五", "六", "七", "八", "九"],
                 tens: ["拾", "百", "千"], groups: ["", "萬", "億", "兆", "京"], explicitOne: true, zero: "零")
     }

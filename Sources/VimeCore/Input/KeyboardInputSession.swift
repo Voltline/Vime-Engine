@@ -1,11 +1,11 @@
 import Foundation
 
-nonisolated enum KeyboardInputLanguage: String, Sendable {
+public nonisolated enum KeyboardInputLanguage: String, Sendable {
     case japanese, chinese, korean, english
-    var glyph: String {
+    public var glyph: String {
         switch self { case .japanese: "あ"; case .chinese: "中"; case .korean: "한"; case .english: "A" }
     }
-    var accessibilityName: String {
+    public var accessibilityName: String {
         switch self {
         case .japanese: String(localized: "日语")
         case .chinese: String(localized: "中文")
@@ -16,24 +16,24 @@ nonisolated enum KeyboardInputLanguage: String, Sendable {
 }
 
 /// Presentation policy supplied by the active backend, not inferred from kana.
-nonisolated struct KeyboardInputTraits: Equatable, Sendable {
-    let language: KeyboardInputLanguage
-    let modeLabel: String
-    var alternateLanguage: KeyboardInputLanguage = .english
-    var supportsPrimaryVariant = false
+public nonisolated struct KeyboardInputTraits: Equatable, Sendable {
+    public let language: KeyboardInputLanguage
+    public let modeLabel: String
+    public var alternateLanguage: KeyboardInputLanguage = .english
+    public var supportsPrimaryVariant = false
     /// Chinese input currently shows traditional characters.
-    var traditionalChinese = false
-    var primaryVariantAccessibilityLabel = Titles.switchInput
-    var prolongedInput: String? = nil
-    var compositionInputSymbols: Set<String> = []
-    var convertsNumbers = false
-    var comma = ","
-    var period = "."
+    public var traditionalChinese = false
+    public var primaryVariantAccessibilityLabel = Titles.switchInput
+    public var prolongedInput: String? = nil
+    public var compositionInputSymbols: Set<String> = []
+    public var convertsNumbers = false
+    public var comma = ","
+    public var period = "."
     /// nil keeps the space bar as it is while composing (Chinese, as the
     /// system pinyin keyboard does); the return key still says 确认.
-    var compositionSpaceTitle: String? = Titles.confirm
-    var compositionReturnTitle = Titles.confirm
-    var isEnglish: Bool { language == .english }
+    public var compositionSpaceTitle: String? = Titles.confirm
+    public var compositionReturnTitle = Titles.confirm
+    public var isEnglish: Bool { language == .english }
     /// Sessions build traits many times a key, and each lookup costs a few
     /// microseconds; the app language cannot change while a process runs.
     enum Titles {
@@ -47,12 +47,12 @@ nonisolated struct KeyboardInputTraits: Equatable, Sendable {
         static let nextCandidate = String(localized: "次候補")
         static let commit = String(localized: "確定")
     }
-    var languageSwitchAccessibilityLabel: String {
+    public var languageSwitchAccessibilityLabel: String {
         String(localized: "\((isEnglish ? alternateLanguage : language).accessibilityName)英文切换")
     }
 }
 
-nonisolated enum KeyboardEdit: Equatable, Sendable {
+public nonisolated enum KeyboardEdit: Equatable, Sendable {
     case insert(String), deleteBackward, returnKey
     case insertPair(opening: String, closing: String)
     case moveCursor(horizontal: Int, vertical: Int)
@@ -61,23 +61,23 @@ nonisolated enum KeyboardEdit: Equatable, Sendable {
 
 /// Commands/commits remain ordered; only replaceable candidate snapshots use
 /// latest-wins. A backend returns edits OR emits a batch, never both for one commit.
-nonisolated struct KeyboardCommitBatch: Sendable {
-    let hostEpoch: Int
-    let edits: [KeyboardEdit]
+public nonisolated struct KeyboardCommitBatch: Sendable {
+    public let hostEpoch: Int
+    public let edits: [KeyboardEdit]
 }
 
 /// Tokens identify one published list. The backend resolves its own native
 /// candidate; UI order is never treated as an engine pointer/selection identity.
-nonisolated struct CandidateSelectionToken: Equatable, Sendable {
-    enum Kind: Equatable, Sendable { case composition, suggestion }
+public nonisolated struct CandidateSelectionToken: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable { case composition, suggestion }
     let sessionID: UUID
     let generation: Int
     let index: Int
-    let kind: Kind
+    public let kind: Kind
 }
 
 @MainActor
-protocol KeyboardInputSession: AnyObject {
+public protocol KeyboardInputSession: AnyObject {
     var conversionRangeDescription: String? { get }
     func adjustConversionRange(by delta: Int)
     func resetConversionRange()
@@ -202,7 +202,7 @@ protocol KeyboardInputSession: AnyObject {
     func takeInputTiming() -> TimeInterval?
 }
 
-extension KeyboardInputSession {
+public extension KeyboardInputSession {
     var publishesCandidatesSynchronously: Bool { false }
     func retryLanguageModel(requestID: String) {}
     func noteDeletedBackward(count: Int) {}

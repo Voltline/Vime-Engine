@@ -2,8 +2,8 @@ import Foundation
 
 /// Opt-in, bounded in-process timing. Stores durations only, never key values or
 /// host text; disabled in normal operation. Converter measurements are thread safe.
-nonisolated enum KeyboardPerformance {
-    enum Stage: String, CaseIterable, Sendable {
+public nonisolated enum KeyboardPerformance {
+    public enum Stage: String, CaseIterable, Sendable {
         case emojiDecode, emojiVisibleDecode, symbolCellConfiguration, symbolHeaderUpdate
         case nativeNextWords
         case touchDownToVisual, touchUpToType, typeToMarked
@@ -68,14 +68,14 @@ nonisolated enum KeyboardPerformance {
         }
     }
 
-    static func start() -> TimeInterval? {
+    public static func start() -> TimeInterval? {
         storage.lock.lock()
         let enabled = storage.enabled
         storage.lock.unlock()
         return enabled ? ProcessInfo.processInfo.systemUptime : nil
     }
 
-    static func record(_ stage: Stage, since start: TimeInterval?) {
+    public static func record(_ stage: Stage, since start: TimeInterval?) {
         guard let start else { return }
         let milliseconds = (ProcessInfo.processInfo.systemUptime - start) * 1000
         storage.lock.lock(); defer { storage.lock.unlock() }

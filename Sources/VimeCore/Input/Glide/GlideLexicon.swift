@@ -4,7 +4,7 @@ import Foundation
 /// last letter. Built from `EnglishGlideLexicon.txt` (see
 /// `Scripts/build_glide_lexicon.py`): one word per line, a tab, and its
 /// frequency in centibels below one per word, most frequent first.
-nonisolated final class GlideLexicon: @unchecked Sendable {
+public nonisolated final class GlideLexicon: @unchecked Sendable {
     struct Word: Sendable {
         /// The spelling to insert, with the word list's case and apostrophes.
         let text: String
@@ -16,7 +16,7 @@ nonisolated final class GlideLexicon: @unchecked Sendable {
 
     /// The keyboard extension's list; under tests, the test bundle's, as
     /// their host app does not carry it.
-    static let shared = GlideLexicon(bundle: ([Bundle.main] + Bundle.allBundles).first {
+    public static let shared = GlideLexicon(bundle: ([Bundle.main] + Bundle.allBundles).first {
         $0.url(forResource: "EnglishGlideLexicon", withExtension: "txt") != nil
     } ?? .main)
 
@@ -35,7 +35,7 @@ nonisolated final class GlideLexicon: @unchecked Sendable {
         self.source = text
     }
 
-    var isLoaded: Bool {
+    public var isLoaded: Bool {
         lock.lock(); defer { lock.unlock() }
         return loaded != nil
     }
@@ -45,10 +45,10 @@ nonisolated final class GlideLexicon: @unchecked Sendable {
         buckets()[first * 26 + last]
     }
 
-    var count: Int { buckets().reduce(0) { $0 + $1.count } }
+    public var count: Int { buckets().reduce(0) { $0 + $1.count } }
 
     /// Frees the words; the next glide loads them again.
-    func release() {
+    public func release() {
         lock.lock(); defer { lock.unlock() }
         if bundle != nil { loaded = nil }
     }

@@ -13,11 +13,11 @@ import Foundation
 ///   after a pause via `scored`, merged and re-ranked with AzooKey's list.
 ///
 /// Confined to `JapaneseCandidateWorker.modelQueue`.
-nonisolated final class JapaneseLanguageModelV6 {
-    enum Version: String, CaseIterable, Sendable {
+public nonisolated final class JapaneseLanguageModelV6 {
+    public enum Version: String, CaseIterable, Sendable {
         case v6
 
-        var displayVersion: String { "6" }
+        public var displayVersion: String { "6" }
     }
 
     struct KanaIndex: Sendable {
@@ -106,7 +106,7 @@ nonisolated final class JapaneseLanguageModelV6 {
 
     static let defaultVersion: Version = .v6
     static let versionPreferenceKey = "vime.japaneseModelVersion"
-    static var configuredVersion: Version { .v6 }
+    public static var configuredVersion: Version { .v6 }
 
     let batch: VimeKVBatchLanguageModel
     let tokenizer: VimeSentenceTokenizer

@@ -24,10 +24,15 @@ extension ShuangpinScheme: ChineseKeyedLayout {
 
 /// A shape code layout (仓颉, 速成, 五笔): letter keys in, the schema's own
 /// characters out, and no pinyin behind them.
-nonisolated struct ChineseShapeLayout: ChineseKeyedLayout, Equatable {
+public nonisolated struct ChineseShapeLayout: ChineseKeyedLayout, Equatable {
+
+    public init(schema: String) {
+        self.schema = schema
+    }
+
     static let wubiSchema = "vime_wubi86"
 
-    let schema: String
+    public let schema: String
 
     /// 仓颉 and 速成 show typed codes as the radicals their keys stand for.
     /// A 五笔 key holds several roots, so its codes stay letters, as 五笔
@@ -35,7 +40,7 @@ nonisolated struct ChineseShapeLayout: ChineseKeyedLayout, Equatable {
     var showsRadicals: Bool { schema != Self.wubiSchema }
 
     /// The keys' roots shown on the letter keys.
-    var keyRoots: [Character: String] { showsRadicals ? CangjieRadicals.mapping : WubiRoots.mapping }
+    public var keyRoots: [Character: String] { showsRadicals ? CangjieRadicals.mapping : WubiRoots.mapping }
 
     func rimeKeys(for text: String) -> String? {
         text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) } ? text : nil

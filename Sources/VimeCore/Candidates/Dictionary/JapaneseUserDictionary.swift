@@ -1,17 +1,25 @@
 import Foundation
 import KanaKanjiConverterModule
 
-nonisolated struct JapaneseUserDictionaryEntry: Codable, Identifiable, Equatable, Sendable {
-    enum Kind: String, Codable, CaseIterable, Sendable { case word, shortcut }
-    var id = UUID()
-    var reading: String
-    var surface: String
-    var kind: Kind = .word
+public nonisolated struct JapaneseUserDictionaryEntry: Codable, Identifiable, Equatable, Sendable {
+
+    public init(id: UUID = UUID(), reading: String, surface: String, kind: Kind = .word) {
+        self.id = id
+        self.reading = reading
+        self.surface = surface
+        self.kind = kind
+    }
+
+    public enum Kind: String, Codable, CaseIterable, Sendable { case word, shortcut }
+    public var id = UUID()
+    public var reading: String
+    public var surface: String
+    public var kind: Kind = .word
 }
 
 /// App writes atomically; each worker caches a snapshot until the shared revision changes.
 /// No disk reads or writes on the unchanged keystroke path.
-nonisolated final class JapaneseUserDictionaryStore {
+public nonisolated final class JapaneseUserDictionaryStore {
     enum Failure: LocalizedError {
         case invalidReading, invalidSurface, tooLarge, invalidArchive
         var errorDescription: String? {
@@ -41,7 +49,7 @@ nonisolated final class JapaneseUserDictionaryStore {
     /// variables. Such a word is right only now, so it is never learned.
     private(set) var filledInKeys: Set<String> = []
 
-    init(directory: URL? = nil, defaults: UserDefaults? = nil) {
+    public init(directory: URL? = nil, defaults: UserDefaults? = nil) {
         let shared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)
         let local = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         url = (directory ?? (shared ?? local).appendingPathComponent("Vime", isDirectory: true))
@@ -49,7 +57,7 @@ nonisolated final class JapaneseUserDictionaryStore {
         self.defaults = defaults ?? (shared == nil ? .standard : UserDefaults(suiteName: KeyboardPreferences.appGroup) ?? .standard)
     }
 
-    func entries() throws -> [JapaneseUserDictionaryEntry] {
+    public func entries() throws -> [JapaneseUserDictionaryEntry] {
         let current = defaults.string(forKey: Self.revisionKey)
         if loaded && current == revision { return cached }
         let values: [JapaneseUserDictionaryEntry]
@@ -62,7 +70,7 @@ nonisolated final class JapaneseUserDictionaryStore {
         return values
     }
 
-    static func normalized(_ entry: JapaneseUserDictionaryEntry) throws -> JapaneseUserDictionaryEntry {
+    public static func normalized(_ entry: JapaneseUserDictionaryEntry) throws -> JapaneseUserDictionaryEntry {
         var entry = entry
         let raw = entry.reading.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !raw.isEmpty, raw.count <= 512, raw.utf8.count <= 2048 else { throw Failure.invalidReading }
@@ -99,7 +107,7 @@ nonisolated final class JapaneseUserDictionaryStore {
         guard result.count <= maximumEntries else { throw Failure.tooLarge }
         return result
     }
-    func save(_ values: [JapaneseUserDictionaryEntry]) throws {
+    public func save(_ values: [JapaneseUserDictionaryEntry]) throws {
         let values = try Self.validated(values)
         let data = try JSONEncoder().encode(Archive(entries: values))
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
@@ -112,7 +120,7 @@ nonisolated final class JapaneseUserDictionaryStore {
     func importData(_ data: Data) throws { try save(try entries() + Self.decode(data)) }
     /// Any format `JapaneseUserDictionaryInterchange` reads. Entries Vime cannot
     /// use are skipped one by one; the merge itself is all or nothing.
-    func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
+    public func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
         let prepared = try prepareImport(data)
         try save(prepared.merged)
         return (prepared.added, prepared.skipped)
@@ -125,7 +133,7 @@ nonisolated final class JapaneseUserDictionaryStore {
         guard try JSONEncoder().encode(Archive(entries: merged)).count <= Self.maximumBytes else { throw Failure.tooLarge }
         return (merged, merged.count - current.count, parsed.skipped)
     }
-    func exportData() throws -> Data {
+    public func exportData() throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let archive = Archive(entries: try entries())
         let formatted = try encoder.encode(archive)

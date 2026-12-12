@@ -4,8 +4,13 @@ import XCTest
 
 /// Runs the prebuilt data in Shared/Resources/RimeData.bundle on macOS.
 final class RimeSmokeTests: XCTestCase {
-    static let data = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().appendingPathComponent("../../../../Shared/Resources/RimeData.bundle").standardized
+    static let data: URL = {
+        if let directory = ProcessInfo.processInfo.environment["VIME_RIME_DATA"] {
+            return URL(fileURLWithPath: directory, isDirectory: true)
+        }
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../../Shared/Resources/RimeData.bundle").standardized
+    }()
     static let user = FileManager.default.temporaryDirectory.appendingPathComponent("vime-rime-tests-\(UUID().uuidString)")
 
     override class func setUp() {

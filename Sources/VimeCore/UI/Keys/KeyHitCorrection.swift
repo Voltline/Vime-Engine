@@ -5,18 +5,24 @@ import Foundation
 /// the touched letter cannot continue the input and the neighbour can (kyp →
 /// kyo, zhanf stays). Only implausible letters are ever replaced, and only by
 /// a key whose painted body the touch nearly reached.
-nonisolated enum KeyHitCorrection {
+public nonisolated enum KeyHitCorrection {
     /// How plausible a letter is next, from 0 (impossible) to 1 (as likely as
     /// the best letter).
-    typealias Prior = (Character) -> Double
+    public typealias Prior = (Character) -> Double
 
-    struct Key {
-        let letter: Character
-        let body: CGRect
+    public struct Key {
+
+        public init(letter: Character, body: CGRect) {
+            self.letter = letter
+            self.body = body
+        }
+
+        public let letter: Character
+        public let body: CGRect
     }
 
     /// The touched letter is replaced only below this plausibility.
-    static let implausible = 0.15
+    public static let implausible = 0.15
     /// A replacement must be fully plausible.
     static let plausible = 0.9
     /// How far outside a neighbour's body a touch may land, in key widths and
@@ -25,7 +31,7 @@ nonisolated enum KeyHitCorrection {
     static let reach = CGSize(width: 0.45, height: 0.35)
     static let fastIKI: TimeInterval = 0.14
     static let slowIKI: TimeInterval = 0.38
-    static let maxValidIKI: TimeInterval = 1.0
+    public static let maxValidIKI: TimeInterval = 1.0
     static let fastReachScale: CGFloat = 1.12
     static let slowReachScale: CGFloat = 0.78
     /// Each initial typed as an abbreviation (wm for 微卖) makes a pinyin
@@ -43,7 +49,7 @@ nonisolated enum KeyHitCorrection {
     }
 
     /// The neighbouring letter this touch should type instead, or nil.
-    static func replacement(at point: CGPoint, touched: Key, neighbours: [Key],
+    public static func replacement(at point: CGPoint, touched: Key, neighbours: [Key],
                             interKeyInterval: TimeInterval? = nil, prior: () -> Prior?) -> Character? {
         let near = neighbours
             .filter { $0.letter != touched.letter }
@@ -82,7 +88,7 @@ nonisolated enum KeyHitCorrection {
 
     /// Letters that can continue romaji input, from what has been typed.
     /// nil when the input is not romaji (capitals, English words).
-    static func romajiPrior(after raw: String) -> Prior? {
+    public static func romajiPrior(after raw: String) -> Prior? {
         let letters = Array(raw)
         guard letters.allSatisfy({ !$0.isLetter || ("a"..."z").contains($0) }) else { return nil }
         // reachable[i]: the input before i splits into whole kana.
@@ -120,7 +126,7 @@ nonisolated enum KeyHitCorrection {
 
     /// Letters that can continue pinyin input. Initials typed as abbreviations
     /// (wm for 微卖) are allowed but count against a reading.
-    static func pinyinPrior(after raw: String) -> Prior? {
+    public static func pinyinPrior(after raw: String) -> Prior? {
         let letters = Array(raw)
         guard letters.allSatisfy({ $0 == "'" || ("a"..."z").contains($0) }) else { return nil }
         // cost[i]: fewest abbreviations that split the input before i.

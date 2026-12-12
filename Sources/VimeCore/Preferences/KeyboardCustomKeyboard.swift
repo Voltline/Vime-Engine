@@ -6,19 +6,19 @@ import Foundation
 /// its text into the chosen engine, or straight into the field, with no hit
 /// correction, touch calibration, glide typing or 双拼 hints: the layout is
 /// the user's own rule.
-struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
-    static let maximumRows = 4
-    static let maximumKeysPerRow = 12
-    static let maximumNameLength = 20
-    static let maximumGlyphLength = 2
-    static let maximumOutputLength = 32
-    static let maximumLabelLength = 8
-    static let widthRange: ClosedRange<Double> = 0.5...4
+public struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
+    public static let maximumRows = 4
+    public static let maximumKeysPerRow = 12
+    public static let maximumNameLength = 20
+    public static let maximumGlyphLength = 2
+    public static let maximumOutputLength = 32
+    public static let maximumLabelLength = 8
+    public static let widthRange: ClosedRange<Double> = 0.5...4
     /// Width steps the editor offers.
-    static let widthStep = 0.25
+    public static let widthStep = 0.25
 
     /// Where a text key's output goes.
-    enum Engine: String, Codable, CaseIterable {
+    public enum Engine: String, Codable, CaseIterable {
         /// Into the field as it is.
         case direct
         /// Into Japanese conversion: romaji or kana.
@@ -28,7 +28,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
         /// Into Korean composition: jamo.
         case korean
 
-        var language: KeyboardInputLanguage {
+        public var language: KeyboardInputLanguage {
             switch self {
             case .direct, .japanese: .japanese
             case .chinese: .chinese
@@ -38,37 +38,37 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
     }
 
     /// What a key does.
-    enum Action: String, Codable, CaseIterable {
+    public enum Action: String, Codable, CaseIterable {
         /// Types `output` (and `swipeUp` on a swipe up).
         case text
         case delete, shift, space, returnKey, cursorLeft, cursorRight
     }
 
-    struct Key: Codable, Equatable, Identifiable {
-        var id = UUID()
-        var action: Action = .text
+    public struct Key: Codable, Equatable, Identifiable {
+        public var id = UUID()
+        public var action: Action = .text
         /// The text typed; for a text key also its keycap unless `label` is set.
-        var output = ""
+        public var output = ""
         /// The keycap of a text key; empty shows `output`.
-        var label = ""
+        public var label = ""
         /// Typed on a swipe up; empty means none.
-        var swipeUp = ""
+        public var swipeUp = ""
         /// Width in standard letter keys.
-        var width = 1.0
+        public var width = 1.0
 
-        var keycap: String { label.isEmpty ? output : label }
+        public var keycap: String { label.isEmpty ? output : label }
 
         static func text(_ output: String, swipeUp: String = "", width: Double = 1) -> Key {
             Key(output: output, swipeUp: swipeUp, width: width)
         }
         static func action(_ action: Action, width: Double = 1) -> Key { Key(action: action, width: width) }
 
-        init(id: UUID = UUID(), action: Action = .text, output: String = "", label: String = "", swipeUp: String = "", width: Double = 1) {
+        public init(id: UUID = UUID(), action: Action = .text, output: String = "", label: String = "", swipeUp: String = "", width: Double = 1) {
             self.id = id; self.action = action; self.output = output; self.label = label; self.swipeUp = swipeUp; self.width = width
         }
 
         /// Files from newer versions may carry actions or fields this one does not know.
-        init(from decoder: Decoder) throws {
+        public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
             action = (try? container.decode(String.self, forKey: .action)).flatMap(Action.init(rawValue:)) ?? .text
@@ -80,7 +80,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
 
         /// Trimmed text within the limits, a width on the editor's steps, and
         /// nil for a text key with nothing to type.
-        var normalized: Key? {
+        public var normalized: Key? {
             var key = self
             key.output = Self.clean(output, limit: KeyboardCustomKeyboard.maximumOutputLength)
             key.label = Self.clean(label, limit: KeyboardCustomKeyboard.maximumLabelLength)
@@ -98,14 +98,14 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
         }
     }
 
-    var id = UUID()
-    var name: String
+    public var id = UUID()
+    public var name: String
     /// Shown on the language key; empty uses the name's first character.
-    var glyph = ""
-    var engine: Engine = .direct
-    var rows: [[Key]]
+    public var glyph = ""
+    public var engine: Engine = .direct
+    public var rows: [[Key]]
 
-    var languageGlyph: String {
+    public var languageGlyph: String {
         let text = glyph.isEmpty ? String(name.prefix(1)) : glyph
         return text.isEmpty ? "⌨" : text
     }
@@ -114,7 +114,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
         self.id = id; self.name = name; self.glyph = glyph; self.engine = engine; self.rows = rows
     }
 
-    init(from decoder: Decoder) throws {
+    public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? container.decode(UUID.self, forKey: .id)) ?? UUID()
         name = (try? container.decode(String.self, forKey: .name)) ?? ""
@@ -124,7 +124,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
     }
 
     /// Limits applied and empty rows dropped; nil when no key is left.
-    var normalized: KeyboardCustomKeyboard? {
+    public var normalized: KeyboardCustomKeyboard? {
         var result = self
         result.name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.maximumNameLength))
         if result.name.isEmpty { result.name = String(localized: "自定义键盘") }
@@ -137,7 +137,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
     // MARK: Templates
 
     /// A copy of the letters, ready to rearrange.
-    static func qwerty(name: String = String(localized: "我的键盘")) -> KeyboardCustomKeyboard {
+    public static func qwerty(name: String = String(localized: "我的键盘")) -> KeyboardCustomKeyboard {
         let letters = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map { Array($0).map { Key.text(String($0)) } }
         return KeyboardCustomKeyboard(name: name, engine: .direct, rows: [
             letters[0], letters[1],
@@ -146,7 +146,7 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
     }
 
     /// One row of common marks and a delete key, to fill in.
-    static func blank(name: String = String(localized: "我的键盘")) -> KeyboardCustomKeyboard {
+    public static func blank(name: String = String(localized: "我的键盘")) -> KeyboardCustomKeyboard {
         KeyboardCustomKeyboard(name: name, engine: .direct, rows: [
             ["，", "。", "？", "！", "、"].map { Key.text($0) },
             ["（", "）", "「", "」", "…"].map { Key.text($0) } + [.action(.delete, width: 1.5)],
@@ -155,16 +155,16 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
 
     // MARK: Files
 
-    static let fileExtension = "vimekeyboard"
+    public static let fileExtension = "vimekeyboard"
 
     /// One keyboard as a file to share; a new identity is given on import.
-    func fileData() -> Data? {
+    public func fileData() -> Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         return try? encoder.encode(File(keyboard: self))
     }
 
-    static func importing(_ data: Data) -> KeyboardCustomKeyboard? {
+    public static func importing(_ data: Data) -> KeyboardCustomKeyboard? {
         guard let file = try? JSONDecoder().decode(File.self, from: data), file.format == File.format,
               var keyboard = file.keyboard.normalized else { return nil }
         keyboard.id = UUID()
@@ -181,12 +181,12 @@ struct KeyboardCustomKeyboard: Codable, Equatable, Identifiable {
 }
 
 /// The user's custom keyboards, in rotation order, and which are turned on.
-struct KeyboardCustomKeyboards: Codable, Equatable {
-    static let maximumCount = 8
+public struct KeyboardCustomKeyboards: Codable, Equatable {
+    public static let maximumCount = 8
     var version = 1
-    var keyboards: [KeyboardCustomKeyboard] = []
+    public var keyboards: [KeyboardCustomKeyboard] = []
     /// Keyboards in the language rotation.
-    var enabled: Set<UUID> = []
+    public var enabled: Set<UUID> = []
 
     var enabledKeyboards: [KeyboardCustomKeyboard] { keyboards.filter { enabled.contains($0.id) } }
 

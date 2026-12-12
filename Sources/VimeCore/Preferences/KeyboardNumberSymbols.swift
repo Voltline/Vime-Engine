@@ -1,13 +1,13 @@
 import Foundation
 
-enum KeyboardNumberSymbols {
+public enum KeyboardNumberSymbols {
     /// The rail shows each symbol as it types it, so the defaults are the marks themselves.
-    static let defaults = ["+", "-", "×", "/", "%", "¥", "(", ")", "=", ":", "@", "#"]
-    static let maximumCount = 32
+    public static let defaults = ["+", "-", "×", "/", "%", "¥", "(", ")", "=", ":", "@", "#"]
+    public static let maximumCount = 32
     static let maximumLength = 4
-    static let settingsURL = URL(string: "vime://settings/number-symbols")!
+    public static let settingsURL = URL(string: "vime://settings/number-symbols")!
 
-    static func normalized(_ values: [String]) -> [String] {
+    public static func normalized(_ values: [String]) -> [String] {
         var seen = Set<String>()
         var symbols: [String] = []
         for value in values {

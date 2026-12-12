@@ -5,7 +5,7 @@ import Foundation
 /// Keep the transaction through later candidate publications: observing the
 /// final mark once does not prove all earlier write notifications were drained.
 /// No time window or arbitrary context change is accepted.
-nonisolated struct KeyboardPartialCommitReceipt {
+public nonisolated struct KeyboardPartialCommitReceipt {
     let document: String
     private let originalBefore: String
     private let left: String
@@ -15,7 +15,7 @@ nonisolated struct KeyboardPartialCommitReceipt {
     private var replacementStages: [String] = []
     private var pairedClosing: String?
 
-    init?(document: String, before: String?, after: String?, selection: String?,
+    public init?(document: String, before: String?, after: String?, selection: String?,
           ownedMark: String?, edits: [KeyboardEdit], preedit: KeyboardPreedit?) {
         guard selection?.isEmpty != false, !edits.isEmpty else { return nil }
         var text = ""
@@ -42,7 +42,7 @@ nonisolated struct KeyboardPartialCommitReceipt {
         markedTails = preedit.map { [$0.text] } ?? []
     }
 
-    init?(replacement: KeyboardTextReplacement) {
+    public init?(replacement: KeyboardTextReplacement) {
         guard !replacement.anchor.hasSelection, let before = replacement.anchor.before,
               before.hasSuffix(replacement.committedSuffix),
               replacement.committedSuffix.count + (replacement.markedText?.count ?? 0) <= KeyboardCalculation.maximumCharacters else { return nil }
@@ -61,14 +61,14 @@ nonisolated struct KeyboardPartialCommitReceipt {
         }
     }
 
-    mutating func updatePreedit(_ preedit: KeyboardPreedit) {
+    public mutating func updatePreedit(_ preedit: KeyboardPreedit) {
         if markedTails.last != preedit.text {
             markedTails.append(preedit.text)
             if markedTails.count > 2 { markedTails.removeFirst() }
         }
     }
 
-    func acknowledges(document: String, before: String?, after: String?, selection: String?) -> Bool {
+    public func acknowledges(document: String, before: String?, after: String?, selection: String?) -> Bool {
         guard document == self.document, selection?.isEmpty != false,
               let before else { return false }
         // old mark -> empty mark -> committed prefix -> new mark. Context can

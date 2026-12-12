@@ -5,7 +5,7 @@ import Foundation
 /// vime_pinyin by those codes (Scripts/generate_pinyin_algebra.py, from the
 /// same rules as below). Vime's words carry no tones, so a tone key only
 /// ends its syllable; the first tone has no key, as on the system keyboard.
-nonisolated struct Bopomofo: ChineseKeyedLayout, Equatable {
+public nonisolated struct Bopomofo: ChineseKeyedLayout, Equatable {
     static let shared = Bopomofo()
     var schema: String { "vime_bopomofo" }
 
@@ -16,7 +16,7 @@ nonisolated struct Bopomofo: ChineseKeyedLayout, Equatable {
     static let tones = Array("ˊˇˋ˙")
     static let toneCodes = Array("6347")
     /// The keyboard's four rows, as the 大千 keys sit.
-    static let rows: [[Character]] = [
+    public static let rows: [[Character]] = [
         Array("ㄅㄉˇˋㄓˊ˙ㄚㄞㄢㄦ"),
         Array("ㄆㄊㄍㄐㄔㄗㄧㄛㄟㄣ"),
         Array("ㄇㄋㄎㄑㄕㄘㄨㄜㄠㄤ"),

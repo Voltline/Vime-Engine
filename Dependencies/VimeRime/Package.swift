@@ -29,6 +29,8 @@ let package = Package(
                 .headerSearchPath("\(vendor)/opencc/opencc"),
                 .headerSearchPath("\(vendor)/opencc/deps/rapidjson-1.1.0"),
                 .define("BOOST_DLL_USE_STD_FS"),
+                // Use the vendored uint128 implementation on both simulator architectures.
+                .define("BOOST_UUID_NO_SIMD", .when(platforms: [.iOS])),
                 .define("RIME_EXTRA_MODULES", to: ""),
                 .define("RIME_VERSION", to: "\"vime\""),
                 .define("YAML_CPP_STATIC_DEFINE"),

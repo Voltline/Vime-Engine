@@ -3,7 +3,7 @@ import KanaKanjiConverterModule
 
 /// Literal input is always parsed by azooKey. Alternate n boundaries are
 /// candidate queries only and must never alter the live preedit.
-nonisolated enum RomajiConverter {
+public nonisolated enum RomajiConverter {
     static func insert(_ text: String, into composing: inout ComposingText) {
         // n' ends ん before a vowel, as in other IMEs: kan'i → かんい. The
         // apostrophe becomes the second n, so deleting ん removes both.
@@ -52,7 +52,7 @@ nonisolated enum RomajiConverter {
         return alternatives
     }
 
-    static func katakana(_ hiragana: String) -> String {
+    public static func katakana(_ hiragana: String) -> String {
         String(String.UnicodeScalarView(hiragana.unicodeScalars.map { scalar in
             (0x3041...0x3096).contains(scalar.value) ? UnicodeScalar(scalar.value + 0x60)! : scalar
         }))
@@ -60,7 +60,7 @@ nonisolated enum RomajiConverter {
 
     /// The reverse of `katakana`. ICU's Katakana-Hiragana transform spells
     /// ー as a vowel (ビーム → びいむ), which is not the reading.
-    static func hiragana(_ katakana: String) -> String {
+    public static func hiragana(_ katakana: String) -> String {
         String(String.UnicodeScalarView(katakana.unicodeScalars.map { scalar in
             (0x30A1...0x30F6).contains(scalar.value) ? UnicodeScalar(scalar.value - 0x60)! : scalar
         }))

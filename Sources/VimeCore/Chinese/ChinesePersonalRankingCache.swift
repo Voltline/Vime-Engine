@@ -24,7 +24,7 @@ import Foundation
 ///   main thread per keystroke.
 /// - **Compliance**: respects `LearningExclusionPolicy`, clears on both global and Chinese-only
 ///   learning reset requests, and lives inside App Group `Vime/` so system backup may include it.
-nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable {
+public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable {
     enum Policy {
         static let minimumSelections = 2
         static let halfLife: TimeInterval = 30 * 24 * 60 * 60
@@ -82,7 +82,7 @@ nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable {
         var penalties: [Entry]?
     }
 
-    static let shared = ChinesePersonalRankingCache(directory: ChinesePersonalRankingCache.defaultDirectory())
+    public static let shared = ChinesePersonalRankingCache(directory: ChinesePersonalRankingCache.defaultDirectory())
 
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(label: "com.Voltline.Vime.ChinesePersonalRankingCache.io", qos: .utility)
@@ -296,7 +296,7 @@ nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable {
     }
 
     /// Clears cached collocations if either the global or Chinese learning reset ID changed.
-    func applyResetIfNeeded(resetID: String?) {
+    public func applyResetIfNeeded(resetID: String?) {
         guard let resetID, !resetID.isEmpty else { return }
         lock.lock()
         ensureLoadedLocked()

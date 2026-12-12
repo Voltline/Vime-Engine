@@ -3,8 +3,8 @@ import Foundation
 /// Decides whether `LearningExclusionList` applies: only for the mainland
 /// China App Store. The app records the storefront in the App Group; until it
 /// has one, the system region setting decides.
-nonisolated enum LearningExclusionPolicy {
-    static let storefrontKey = "vime.storefront.country"
+public nonisolated enum LearningExclusionPolicy {
+    public static let storefrontKey = "vime.storefront.country"
 
     /// `storefront` is ISO 3166-1 alpha-3 (StoreKit), `region` alpha-2 (Locale).
     static func isActive(storefront: String?, region: String?) -> Bool {

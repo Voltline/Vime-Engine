@@ -7,20 +7,20 @@ import Foundation
 /// (`tokenScores`, `ChinesePrefixScoring`) and sentence generation (`batch`).
 ///
 /// Model queue, like the package.
-nonisolated final class ChineseLanguageModel {
-    enum Version: String, CaseIterable, Sendable {
+public nonisolated final class ChineseLanguageModel {
+    public enum Version: String, CaseIterable, Sendable {
         case v2
 
         var variant: VimeKVBatchLanguageModel.Variant { .v2 }
         var decodingMode: ChineseConstrainedGeneration.Mode { .task }
-        var displayVersion: String { "2" }
+        public var displayVersion: String { "2" }
     }
 
     static let tokenizerResource = "VimeChineseTokenizerV1"
     static let vocabulary = 12288
     static let defaultVersion: Version = .v2
     static let versionPreferenceKey = "vime.chineseModelVersion"
-    static var configuredVersion: Version { .v2 }
+    public static var configuredVersion: Version { .v2 }
     static var effectiveVersion: Version { .v2 }
     /// <CTX>, <READ> and <OUT>: the three-task model's markers, never part of a scored sentence.
     static let reservedTokens: Set<Int32> = [4, 5, 6]

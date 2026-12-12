@@ -1,19 +1,19 @@
 import CRime
 import Foundation
 
-nonisolated struct ChineseLearnedWord: Identifiable, Hashable, Sendable {
-    var text: String
+public nonisolated struct ChineseLearnedWord: Identifiable, Hashable, Sendable {
+    public var text: String
     /// Syllables separated by spaces, as Rime keeps them.
-    var pinyin: String
-    var commits: Int
-    var id: String { pinyin + "\t" + text }
+    public var pinyin: String
+    public var commits: Int
+    public var id: String { pinyin + "\t" + text }
 }
 
 /// What pinyin input learned, kept by the keyboard in Rime's user
 /// dictionary. The app reads a copy of the database, since the keyboard may
 /// hold it open, and leaves changes as files the keyboard merges the next
 /// time it starts Rime (`RimeEngine`), so only one process ever writes it.
-nonisolated struct ChineseLearnedWords: @unchecked Sendable {
+public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     enum Failure: LocalizedError {
         case unreadable, invalidFile, tooLarge, invalidCellDictionary, cellDictionaryTooLarge
         var errorDescription: String? {
@@ -28,8 +28,8 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     static let dictionary = "vime_pinyin"
-    static let maximumImportBytes = 4 * 1024 * 1024
-    static let maximumCellDictionaryBytes = 32 * 1024 * 1024
+    public static let maximumImportBytes = 4 * 1024 * 1024
+    public static let maximumCellDictionaryBytes = 32 * 1024 * 1024
     /// The keyboard merges an import when it next starts Rime, so one file
     /// adds this many words at most.
     static let maximumCellDictionaryWords = 50_000
@@ -47,7 +47,7 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     /// The keyboard's, in the App Group.
-    static func shared() -> ChineseLearnedWords {
+    public static func shared() -> ChineseLearnedWords {
         let group = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)
         let root = (group ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0])
             .appendingPathComponent("Vime", isDirectory: true)
@@ -62,7 +62,7 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     // MARK: App
 
     /// Learned words, most used first, with the changes still waiting applied.
-    func words() throws -> [ChineseLearnedWord] {
+    public func words() throws -> [ChineseLearnedWord] {
         var words: [String: ChineseLearnedWord] = [:]
         let files = FileManager.default
         if files.fileExists(atPath: database.path) {
@@ -89,14 +89,14 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             .sorted { $0.commits != $1.commits ? $0.commits > $1.commits : $0.pinyin < $1.pinyin }
     }
 
-    func delete(_ words: [ChineseLearnedWord]) throws {
+    public func delete(_ words: [ChineseLearnedWord]) throws {
         guard !words.isEmpty else { return }
         try leave(words.map { $0.text + "\t" + $0.pinyin + "\t-1\n" }.joined())
     }
 
     /// Rime's text export: phrase, pinyin and how often it was chosen. Lines
     /// Vime cannot use, and text it never learns, are skipped.
-    func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
+    public func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
         guard data.count <= Self.maximumImportBytes else { throw Failure.tooLarge }
         // Windows tools often start UTF-8 with a byte order mark, which would
         // make the first line unreadable (a header no longer reads as one).
@@ -107,7 +107,7 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
 
     /// A .scel cell dictionary's words, each as chosen once: they come up
     /// among the candidates, and what the user picks still ranks first.
-    func importCellDictionary(_ data: Data) throws -> (name: String, added: Int, skipped: Int) {
+    public func importCellDictionary(_ data: Data) throws -> (name: String, added: Int, skipped: Int) {
         guard data.count <= Self.maximumCellDictionaryBytes else { throw Failure.cellDictionaryTooLarge }
         guard let contents = try? ScelDictionary.read(data, limit: Self.maximumCellDictionaryWords), !contents.words.isEmpty
         else { throw Failure.invalidCellDictionary }
@@ -136,12 +136,12 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
 
     /// Words already read (the app's list), so exporting does not copy and
     /// read the database again on the main thread.
-    static func exportText(_ words: [ChineseLearnedWord]) -> Data {
+    public static func exportText(_ words: [ChineseLearnedWord]) -> Data {
         Data(("# Rime user dictionary export\n" + words.map { "\($0.text)\t\($0.pinyin)\t\($0.commits)\n" }.joined()).utf8)
     }
 
     /// Changes waiting are dropped with the dictionary they were meant for.
-    func discardPending() {
+    public func discardPending() {
         for file in pendingFiles() { try? FileManager.default.removeItem(at: file) }
         defaults.set(UUID().uuidString, forKey: Self.revisionKey)
     }
@@ -165,7 +165,7 @@ nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     /// Whether anything learned may be stored, without reading the database.
-    var hasStoredRecords: Bool { FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty }
+    public var hasStoredRecords: Bool { FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty }
 
     private func pendingFiles() -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path)) ?? []

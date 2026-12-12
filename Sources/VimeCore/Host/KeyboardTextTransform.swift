@@ -3,7 +3,7 @@ import Foundation
 /// Rewrites of the text selected in the field, offered by the editing panel:
 /// Chinese script, character width, letter case and kana. Only the ones that
 /// change the selection are offered.
-nonisolated enum KeyboardTextTransform: String, CaseIterable, Sendable {
+public nonisolated enum KeyboardTextTransform: String, CaseIterable, Sendable {
     case traditional, taiwan, simplified
     case halfWidth, fullWidth
     case uppercase, lowercase, capitalized
@@ -11,12 +11,12 @@ nonisolated enum KeyboardTextTransform: String, CaseIterable, Sendable {
 
     /// Longer selections are left alone: some hosts hand the keyboard only
     /// part of a long selection, and replacing it would lose the rest.
-    static let maximumLength = 1000
+    public static let maximumLength = 1000
 
     /// Converts with an OpenCC configuration; nil when it is unavailable.
-    typealias Converter = @Sendable (_ text: String, _ config: String) -> String?
+    public typealias Converter = @Sendable (_ text: String, _ config: String) -> String?
 
-    var title: String {
+    public var title: String {
         switch self {
         case .traditional: String(localized: "繁体")
         case .taiwan: String(localized: "台湾正体")
@@ -31,7 +31,7 @@ nonisolated enum KeyboardTextTransform: String, CaseIterable, Sendable {
         }
     }
 
-    func apply(_ text: String, convert: Converter) -> String? {
+    public func apply(_ text: String, convert: Converter) -> String? {
         switch self {
         case .traditional: convert(text, "s2t.json")
         case .taiwan: convert(text, "s2twp.json")
@@ -50,7 +50,7 @@ nonisolated enum KeyboardTextTransform: String, CaseIterable, Sendable {
 
     /// The transforms that change `text`, each with its result, in order.
     /// Two that give the same text are offered once.
-    static func options(for text: String, convert: Converter) -> [(transform: KeyboardTextTransform, result: String)] {
+    public static func options(for text: String, convert: Converter) -> [(transform: KeyboardTextTransform, result: String)] {
         guard !text.isEmpty, text.count <= maximumLength else { return [] }
         var seen: Set<String> = [text]
         // Text with kana is Japanese: a Chinese script rewrite would turn its

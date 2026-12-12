@@ -10,7 +10,7 @@ import Foundation
 ///            then per word: byte length u16, text, extra bytes u16, extra
 ///
 /// Nothing is bundled or downloaded: only the user's own file is read.
-nonisolated enum ScelDictionary {
+public nonisolated enum ScelDictionary {
     struct Word: Equatable, Sendable {
         var text: String
         /// Syllables separated by spaces.
@@ -24,7 +24,7 @@ nonisolated enum ScelDictionary {
 
     enum Failure: Error { case notCellDictionary }
 
-    static let fileExtension = "scel"
+    public static let fileExtension = "scel"
     private static let magic: [UInt8] = [0x40, 0x15, 0x00, 0x00]
     private static let nameRange = 0x130..<0x338
     private static let pinyinTable = 0x1540

@@ -5,7 +5,7 @@ import Foundation
 
 /// Test shaping, rather than guessing support from the OS version. An older
 /// system may have every scalar of a ZWJ sequence but no joined emoji cluster.
-enum KeyboardEmojiAvailability {
+public enum KeyboardEmojiAvailability {
     #if canImport(CoreText)
     private static let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 30, nil)
     #endif
@@ -26,7 +26,7 @@ enum KeyboardEmojiAvailability {
 
     /// Where there is no CoreText (Android), every emoji counts as
     /// supported apart from the region's exclusions.
-    static func supports(_ text: String) -> Bool {
+    public static func supports(_ text: String) -> Bool {
         if isRegionallyHidden(text) { return false }
         #if canImport(CoreText)
         let string = NSAttributedString(string: text, attributes: [

@@ -7,8 +7,8 @@ import Foundation
 /// Kept in memory only: never written to disk or learned from, forgotten when
 /// the keyboard closes, when the field changes, or after `lifetime`.
 @MainActor
-final class KeyboardSentMessage {
-    static let shared = KeyboardSentMessage()
+public final class KeyboardSentMessage {
+    public static let shared = KeyboardSentMessage()
     /// How long a sent message stays relevant to the next one.
     static let lifetime: TimeInterval = 600
     /// The most of a sent message kept (its end, where the next sentence follows).
@@ -20,7 +20,7 @@ final class KeyboardSentMessage {
 
     /// Records the field's text around the caret after every change. A field
     /// that held text and is now empty, without Vime deleting it, was sent.
-    func observe(document: String, before: String?, after: String?, ownDeletion: Bool,
+    public func observe(document: String, before: String?, after: String?, ownDeletion: Bool,
                  now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         if let previous = snapshot, previous.document == document, !ownDeletion,
            before == "", after == "",
@@ -38,7 +38,7 @@ final class KeyboardSentMessage {
         return sent.text
     }
 
-    func forget() {
+    public func forget() {
         snapshot = nil
         sent = nil
     }

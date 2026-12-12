@@ -25,11 +25,19 @@ nonisolated struct CandidateLearningFeedback: Sendable {
 
 /// Nil/redacted text is not a receipt. Identity and right context prevent a
 /// matching left suffix in another field/caret position from accepting feedback.
-nonisolated struct KeyboardLearningContext: Equatable, Sendable {
-    let document: String
-    let before: String?
-    let after: String?
-    var hasSelection = false
+public nonisolated struct KeyboardLearningContext: Equatable, Sendable {
+
+    public init(document: String, before: String?, after: String?, hasSelection: Bool = false) {
+        self.document = document
+        self.before = before
+        self.after = after
+        self.hasSelection = hasSelection
+    }
+
+    public let document: String
+    public let before: String?
+    public let after: String?
+    public var hasSelection = false
 }
 
 @MainActor

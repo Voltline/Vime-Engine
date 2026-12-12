@@ -107,7 +107,10 @@ nonisolated extension JapaneseCandidateEngine {
     func dateCandidates(builder: SnapshotBuilder, now: Date = Date()) -> [CandidateSnapshot] {
         let texts: [String]
         if let offset = Self.relativeDays[builder.kana] {
-            let gregorian = Calendar(identifier: .gregorian)
+            var gregorian = Calendar(identifier: .gregorian)
+            #if os(Android)
+            gregorian.timeZone = AndroidConversionZone.shared.current
+            #endif
             guard let day = gregorian.date(byAdding: .day, value: offset, to: now) else { return [] }
             texts = ["yyyy/MM/dd", "yyyy年M月d日", "M月d日(E)"].map { Self.format(day, $0, calendar: gregorian) }
                 + [Self.format(day, "GGGGy年M月d日", calendar: Calendar(identifier: .japanese))]
@@ -142,6 +145,9 @@ nonisolated extension JapaneseCandidateEngine {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ja_JP")
         formatter.calendar = calendar
+        #if os(Android)
+        formatter.timeZone = AndroidConversionZone.shared.current
+        #endif
         formatter.dateFormat = pattern
         return formatter.string(from: date)
     }

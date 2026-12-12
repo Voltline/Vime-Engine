@@ -6,13 +6,17 @@ import Foundation
 /// expects a vowel) with mmap'd `KoreanLexicon` prefix reachability, so edge grazes
 /// toward an implausible neighbor resolve to the valid Korean continuation while
 /// intentional taps remain anchored.
-nonisolated enum KoreanKeyPrior {
+public nonisolated enum KoreanKeyPrior {
     /// Builds a `KeyHitCorrection.Prior` given the composing jamo so far (including held keys).
     /// Returns `nil` when the input is non-Hangul (e.g. temporary Latin input).
+    public static func prior(afterJamos jamos: [Character], activeState: HangulComposer.ActiveSyllable?) -> KeyHitCorrection.Prior? {
+        prior(afterJamos: jamos, activeState: activeState, lexicon: .shared)
+    }
+
     static func prior(
         afterJamos jamos: [Character],
         activeState: HangulComposer.ActiveSyllable?,
-        lexicon: KoreanLexicon = .shared
+        lexicon: KoreanLexicon
     ) -> KeyHitCorrection.Prior? {
         guard !jamos.isEmpty else { return nil }
         guard jamos.allSatisfy({ HangulComposer.choseongIndex[$0] != nil || HangulComposer.jungseongIndex[$0] != nil }) else {

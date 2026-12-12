@@ -7,11 +7,12 @@ import Foundation
 /// - Respects `LearningExclusionPolicy`, `LearningExclusionList`, and `PredictionBlocklist.korean`.
 /// - Honors global `KeyboardLearningResetRequests` resets.
 /// - Bounded size with debounced background JSON persistence in App Group `Vime/`.
-nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
-    struct WordRecord: Codable, Equatable, Sendable {
-        var surface: String
+public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
+    public struct WordRecord: Codable, Equatable, Sendable, Identifiable {
+        public var id: String { surface }
+        public var surface: String
         var jamo: String
-        var count: Int
+        public var count: Int
         var updatedAt: TimeInterval
     }
 
@@ -33,7 +34,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
     static let maxBigrams = 512
     static let writeCoalesceDelay: TimeInterval = 1.5
 
-    static let shared = KoreanPersonalLearningStore(directory: defaultDirectory())
+    public static let shared = KoreanPersonalLearningStore(directory: defaultDirectory())
 
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(label: "com.Voltline.Vime.KoreanPersonalLearningStore.io", qos: .utility)
@@ -81,7 +82,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
 
     /// Records a reset request ID without reading disk while Korean is unloaded.
     /// If Korean is already loaded, clears immediately; otherwise defers until first load.
-    func applyResetIfNeeded(resetID: String?) {
+    public func applyResetIfNeeded(resetID: String?) {
         guard let resetID, !resetID.isEmpty else { return }
         lock.lock()
         pendingResetID = resetID
@@ -102,7 +103,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
         scheduleFlushLocked()
     }
 
-    func reset() {
+    public func reset() {
         lock.lock()
         loaded = true
         words.removeAll(keepingCapacity: false)
@@ -119,7 +120,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
 
     /// Synchronously clears all learned words and removes the backing file so the
     /// keyboard extension observes the deletion on its next `reloadIfModified()`.
-    func clearAllAndPersist() {
+    public func clearAllAndPersist() {
         lock.lock()
         loaded = true
         words.removeAll(keepingCapacity: false)
@@ -138,7 +139,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
 
     /// Returns all learned words sorted by usage count descending, reloading from disk
     /// if another process modified the backing file.
-    func allWords() -> [WordRecord] {
+    public func allWords() -> [WordRecord] {
         reloadIfModified()
         lock.lock()
         ensureLoadedLocked()
@@ -152,13 +153,13 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
     }
 
     /// Whether the backing JSON file currently holds at least one learned word.
-    var hasStoredRecords: Bool {
+    public var hasStoredRecords: Bool {
         guard let url = fileURL, FileManager.default.fileExists(atPath: url.path) else { return false }
         return !allWords().isEmpty
     }
 
     /// Exports learned words as UTF-8 text: each line is `word\tcount`.
-    func exportText() -> Data {
+    public func exportText() -> Data {
         let lines = allWords().map { "\($0.surface)\t\($0.count)" }
         let body = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
         return Data(body.utf8)
@@ -167,7 +168,7 @@ nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable {
     /// Deletes a word and synchronously persists the updated JSON file so another
     /// process (keyboard extension) sees the new modification timestamp and never
     /// resurrects the deleted entry from stale in-memory state.
-    func forgetAndPersist(word: String) {
+    public func forgetAndPersist(word: String) {
         reloadIfModified()
         lock.lock()
         ensureLoadedLocked()

@@ -1,8 +1,8 @@
 import Foundation
 
-enum KeyboardSymbolCatalog {
-    struct Item: Decodable { let text: String; let name: String }
-    struct Group: Decodable { let name: String; let items: [Item] }
+public enum KeyboardSymbolCatalog {
+    public struct Item: Decodable, Sendable { public let text: String; public let name: String }
+    public struct Group: Decodable, Sendable { public let name: String; public let items: [Item] }
     struct Catalog: Decodable { let version: String; let groups: [Group] }
     static let emoji: Catalog = {
         guard let url = Bundle.sharedResources.url(forResource: "EmojiCatalog", withExtension: "json"),
@@ -12,10 +12,10 @@ enum KeyboardSymbolCatalog {
     }()
     /// The emoji panel's categories: skin-tone components and Unicode's
     /// symbol emoji stay out (the symbol panel holds symbols).
-    static let emojiGroups = emoji.groups.filter { $0.name != "Component" && $0.name != "Symbols" }
+    public static let emojiGroups = emoji.groups.filter { $0.name != "Component" && $0.name != "Symbols" }
     static let emojiNames = Dictionary(emoji.groups.flatMap(\.items).map { ($0.text, $0.name) }, uniquingKeysWith: { first, _ in first })
     /// Group names stay stable Chinese IDs; the catalog localizes them for display.
-    static func title(for name: String) -> String {
+    public static func title(for name: String) -> String {
         let key = ["Smileys & Emotion": "表情", "People & Body": "人物", "Component": "组件",
                    "Animals & Nature": "自然", "Food & Drink": "饮食", "Travel & Places": "出行",
                    "Activities": "活动", "Objects": "物品", "Symbols": "符号", "Flags": "旗帜"][name] ?? name
@@ -25,7 +25,7 @@ enum KeyboardSymbolCatalog {
     /// form. In particular arrows must stay small monochrome arrow characters.
     /// The first group is the common page for the current input language:
     /// one screen of 7 × 5 keys, read row by row, commonest first.
-    static func symbols(for language: KeyboardInputLanguage) -> [Group] {
+    public static func symbols(for language: KeyboardInputLanguage) -> [Group] {
         let common = switch language {
         case .japanese: commonJapanese
         case .chinese: commonChinese
@@ -52,7 +52,7 @@ enum KeyboardSymbolCatalog {
         group("上下标", "⁰ | ¹ | ² | ³ | ⁴ | ⁵ | ⁶ | ⁷ | ⁸ | ⁹ | ⁺ | ⁻ | ⁼ | ⁽ | ⁾ | ⁿ | ⁱ | ₀ | ₁ | ₂ | ₃ | ₄ | ₅ | ₆ | ₇ | ₈ | ₉ | ₊ | ₋ | ₌ | ₍ | ₎ | ₐ | ₑ | ₒ | ₓ | ₕ | ₖ | ₗ | ₘ | ₙ | ₚ | ₛ | ₜ"),
         group("其他", "© | ® | ™ | ✓ | ✔︎ | ✕ | ✖︎ | ✗ | ✘ | ☐ | ☑︎ | ☒ | ♩ | ♪ | ♫ | ♬ | ♭ | ♮ | ♯ | ⌘ | ⌥ | ⌃ | ⇧ | ⎋ | ⏎ | ⌫ | ⌦ | ␣ | ⌂ | ☎︎ | ☏ | ✉︎ | ♂︎ | ♀︎ | ⚥ | ♈︎ | ♉︎ | ♊︎ | ♋︎ | ♌︎ | ♍︎ | ♎︎ | ♏︎ | ♐︎ | ♑︎ | ♒︎ | ♓︎ | ☼ | ☽ | ☾ | ☯︎"),
     ]
-    static let kaomoji: [Group] = [
+    public static let kaomoji: [Group] = [
         group("开心", "(^_^) | (＾▽＾) | (≧▽≦) | (´▽`) | (o^▽^o) | (⌒▽⌒) | (´∀`) | (✧∀✧) | ヽ(・∀・)ﾉ | ＼(＾▽＾)／ | (☆▽☆) | (⌒ω⌒) | (*^ω^) | (o´∀`o) | (≧◡≦) | (*´▽`*) | (◕‿◕) | (´｡• ω •｡`) | (๑˃ᴗ˂)ﻭ | (❁´◡`❁)"),
         group("难过", "(T_T) | (╥_╥) | (´；ω；`) | (｡•́︿•̀｡) | (っ˘̩╭╮˘̩)っ | (ಥ_ಥ) | (；＿；) | (｡•́︵•̀｡) | (ノ_<。) | (μ_μ) | (╯︵╰,) | (个_个) | (ಡ‸ಡ) | (ಥ﹏ಥ) | (つω`｡) | (｡T ω T｡) | (ノωヽ) | (´-ω-`) | (◞‸◟) | (ಥωಥ)"),
         group("惊讶", "(ﾟдﾟ) | (°ロ°) | (⊙_⊙) | Σ(°△°；) | (O_O) | (・о・) | (⊙ω⊙) | (ʘᗩʘ) | (°〇°) | (゜ロ゜) | (ﾉﾟ0ﾟ)ﾉ | (⊙﹏⊙) | (＠_＠) | (°◇°;) | (☉_☉) | (；￣Д￣) | (･o･;) | (￣□￣) | (⊙△⊙) | (°□°)"),

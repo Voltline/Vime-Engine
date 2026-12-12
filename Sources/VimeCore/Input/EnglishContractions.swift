@@ -3,7 +3,7 @@ import Foundation
 /// Words typed without their apostrophe that are not words themselves
 /// (dont, im), and a lone i. Words that are also words (cant, wont, ill,
 /// id, lets, were, hell, shell) are left alone.
-nonisolated enum EnglishContractions {
+public nonisolated enum EnglishContractions {
     private static let table: [String: String] = [
         "i": "I", "im": "I'm", "ive": "I've",
         "dont": "don't", "doesnt": "doesn't", "didnt": "didn't", "isnt": "isn't", "arent": "aren't",
@@ -19,7 +19,7 @@ nonisolated enum EnglishContractions {
 
     /// The fixed spelling in the word's case (Dont → Don't, DONT → DON'T),
     /// or nil when the word is fine.
-    static func fix(_ word: String) -> String? {
+    public static func fix(_ word: String) -> String? {
         guard let fixed = table[word.lowercased()] else { return nil }
         if word == "i" || word == "I" { return word == "i" ? "I" : nil }
         if word.count >= 2, word.allSatisfy(\.isUppercase) { return fixed.uppercased() }

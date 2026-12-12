@@ -4,7 +4,7 @@ import Darwin
 
 /// Queue-confined, bounded memory. Persistent evidence is accepted feedback;
 /// request/session evidence is removable and never written to the archive.
-nonisolated final class CandidatePreferenceMemory {
+public nonisolated final class CandidatePreferenceMemory {
     enum Policy {
         static let minimumSelections = 2
         static let halfLife: TimeInterval = 30 * 24 * 60 * 60
@@ -103,12 +103,12 @@ nonisolated final class CandidatePreferenceMemory {
     /// the next flush merges into it without reading and decoding the file
     /// again (most of a flush's 32 ms in Debug with a full table).
     private var lastWritten: (revision: Revision, archive: Archive)?
-    private(set) var persistenceError: String?
+    public private(set) var persistenceError: String?
     var pendingPersistenceEntryCount: Int { pendingEvents.count }
 
     private enum PersistenceFailure: Error { case oversizedArchive, invalidArchive, oversizedOutput }
 
-    init(directory: URL) {
+    public init(directory: URL) {
         url = directory.appendingPathComponent("VimeSelectionFrequency.json")
         do {
             let archive = try readArchive()
@@ -119,22 +119,22 @@ nonisolated final class CandidatePreferenceMemory {
     }
 
     /// Distinct accepted conversions (reading + surface), for the app summary.
-    var learnedConversionCount: Int {
+    public var learnedConversionCount: Int {
         Set(entries.values.lazy.filter { $0.scope == "conversion" }.map { $0.reading + "\0" + $0.surface }).count
     }
 
-    struct LearnedConversion: Identifiable, Hashable, Sendable {
-        let reading: String // katakana, as the converter stores it
-        let surface: String
-        let count: Int
+    public struct LearnedConversion: Identifiable, Hashable, Sendable {
+        public let reading: String // katakana, as the converter stores it
+        public let surface: String
+        public let count: Int
         let lastSelected: Date
-        var id: String { reading + "\0" + surface }
+        public var id: String { reading + "\0" + surface }
     }
 
     /// The accepted conversions behind `learnedConversionCount`, one per
     /// reading + surface, most chosen first. `count` is the most confirmations
     /// in any one context, so a word chosen in several sentences is not double counted.
-    var learnedConversions: [LearnedConversion] {
+    public var learnedConversions: [LearnedConversion] {
         var best: [String: LearnedConversion] = [:]
         for e in entries.values where e.scope == "conversion" {
             let id = e.reading + "\0" + e.surface
@@ -147,7 +147,7 @@ nonisolated final class CandidatePreferenceMemory {
 
     /// The keyboard's shared learning directory; nil without an App Group,
     /// where each process keeps a private store the app cannot summarize.
-    static var sharedDirectory: URL? {
+    public static var sharedDirectory: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)?
             .appendingPathComponent("Vime/AzooKeyMemory", isDirectory: true)
     }
@@ -621,7 +621,7 @@ nonisolated final class CandidatePreferenceMemory {
     }
     /// Drops every preference for these reading/surface pairs, in any scope
     /// or context, and writes the removal through to the shared archive.
-    func forget(_ pairs: [(reading: String, surface: String)]) {
+    public func forget(_ pairs: [(reading: String, surface: String)]) {
         let keys = Set(pairs.filter { !$0.reading.isEmpty }.map { forgetKey($0.reading, $0.surface) })
         guard !keys.isEmpty else { return }
         pendingForgets.formUnion(keys)

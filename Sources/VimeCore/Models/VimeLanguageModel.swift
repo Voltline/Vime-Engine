@@ -35,7 +35,7 @@ nonisolated final class VimeSentenceTokenizer {
     }
 }
 
-nonisolated final class VimeLanguageModel {
+public nonisolated final class VimeLanguageModel {
     enum Failure: Error { case resources, integrity, tokenizer, ineligible, tensor, cancelled }
     struct Manifest: Decodable {
         let format: String
@@ -226,7 +226,7 @@ nonisolated final class VimeLanguageModel {
     private static func exactText(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
     /// Process physical footprint (what jetsam limits), for load diagnostics.
     /// -1 where the system has no such figure (Android).
-    static func footprintMB() -> Int {
+    public static func footprintMB() -> Int {
         #if os(Android)
         return -1
         #else

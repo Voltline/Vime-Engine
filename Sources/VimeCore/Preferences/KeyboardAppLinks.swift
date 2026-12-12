@@ -1,5 +1,5 @@
 import Foundation
 
-enum KeyboardAppLinks {
-    static let settings = URL(string: "vime://settings")!
+public enum KeyboardAppLinks {
+    public static let settings = URL(string: "vime://settings")!
 }

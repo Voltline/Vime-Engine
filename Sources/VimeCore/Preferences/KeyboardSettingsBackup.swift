@@ -5,10 +5,10 @@ import Foundation
 /// clipboard stay out. Restoring sets the settings it holds, puts the ones
 /// that were at their default back to it, and merges the dictionaries with
 /// what is already there.
-nonisolated enum KeyboardSettingsBackup {
+public nonisolated enum KeyboardSettingsBackup {
     static let version = 1
-    static let fileExtension = "vimebackup"
-    static let maximumBytes = 8 << 20
+    public static let fileExtension = "vimebackup"
+    public static let maximumBytes = 8 << 20
 
     enum Failure: LocalizedError {
         case unreadable, newerVersion
@@ -34,13 +34,13 @@ nonisolated enum KeyboardSettingsBackup {
         var chineseDictionary: Data?
     }
 
-    struct Summary: Equatable {
-        var settings: Int
-        var japaneseWords: Int
-        var chineseWords: Int
+    public struct Summary: Equatable {
+        public var settings: Int
+        public var japaneseWords: Int
+        public var chineseWords: Int
     }
 
-    static func make(defaults: UserDefaults, japanese: JapaneseUserDictionaryStore, chinese: ChineseUserDictionaryStore,
+    public static func make(defaults: UserDefaults, japanese: JapaneseUserDictionaryStore, chinese: ChineseUserDictionaryStore,
                      now: Date = Date()) throws -> Data {
         var settings: [String: Any] = [:]
         var unchanged: [String] = []
@@ -59,7 +59,7 @@ nonisolated enum KeyboardSettingsBackup {
     }
 
     /// Checks the whole file before changing anything.
-    static func restore(_ data: Data, defaults: UserDefaults, japanese: JapaneseUserDictionaryStore,
+    public static func restore(_ data: Data, defaults: UserDefaults, japanese: JapaneseUserDictionaryStore,
                         chinese: ChineseUserDictionaryStore) throws -> Summary {
         guard data.count <= maximumBytes else { throw Failure.unreadable }
         let decoder = JSONDecoder()
@@ -91,7 +91,7 @@ nonisolated enum KeyboardSettingsBackup {
         return summary
     }
 
-    static func suggestedFileName(on date: Date = Date()) -> String {
+    public static func suggestedFileName(on date: Date = Date()) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"

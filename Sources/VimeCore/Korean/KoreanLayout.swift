@@ -2,7 +2,7 @@ import Foundation
 
 /// Standard KS X 5002 2-beolsik (두벌식) keyboard layout, VoiceOver jamo names,
 /// and physical QWERTY neighbor geometry for jamo-level error correction.
-nonisolated enum KoreanLayout {
+public nonisolated enum KoreanLayout {
     /// Physical QWERTY rows mapped to unshifted 2-beolsik jamo.
     static let rows: [[(key: Character, normal: Character, shifted: Character)]] = [
         [
@@ -68,7 +68,7 @@ nonisolated enum KoreanLayout {
     }()
 
     /// Returns the jamo for a physical QWERTY letter key under the given Shift state.
-    static func jamo(forQWERTY key: Character, shifted: Bool) -> Character? {
+    public static func jamo(forQWERTY key: Character, shifted: Bool) -> Character? {
         guard let pair = byQWERTY[Character(String(key).lowercased())] else { return nil }
         return shifted ? pair.shifted : pair.normal
     }
@@ -96,7 +96,7 @@ nonisolated enum KoreanLayout {
         "ㅡ": "으", "ㅣ": "이"
     ]
 
-    static func voiceOverLabel(for jamo: Character) -> String {
+    public static func voiceOverLabel(for jamo: Character) -> String {
         voiceOverNames[jamo] ?? String(jamo)
     }
 }

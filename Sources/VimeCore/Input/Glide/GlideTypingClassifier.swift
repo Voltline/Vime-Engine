@@ -12,14 +12,14 @@ import Foundation
 /// Finds the words whose ideal path over the keys (straight lines between
 /// the letters' key centers) best matches a glide, by shape and location,
 /// weighted by how common each word is.
-nonisolated struct GlideTypingClassifier: Sendable {
-    struct Layout: Equatable, Sendable {
+public nonisolated struct GlideTypingClassifier: Sendable {
+    public struct Layout: Equatable, Sendable {
         /// Centers of the letter keys a–z (index 0–25); nil for a missing key.
         var centers: [CGPoint?]
         /// The letter keys' size, to scale distances to the keyboard.
         var keySize: CGSize
 
-        init(centers: [Character: CGPoint], keySize: CGSize) {
+        public init(centers: [Character: CGPoint], keySize: CGSize) {
             var list = [CGPoint?](repeating: nil, count: 26)
             for (letter, center) in centers {
                 guard let index = GlideLexicon.letters(of: String(letter)).first else { continue }
@@ -33,8 +33,8 @@ nonisolated struct GlideTypingClassifier: Sendable {
         var radius: Float { Float(min(keySize.width, keySize.height)) }
     }
 
-    struct Candidate: Equatable, Sendable {
-        let text: String
+    public struct Candidate: Equatable, Sendable {
+        public let text: String
         let score: Float
         /// The word's natural-log frequency, for the alternatives' filter.
         var logFrequency: Float = 0
@@ -72,6 +72,8 @@ nonisolated struct GlideTypingClassifier: Sendable {
     let lexicon: GlideLexicon
     var parameters = Parameters()
 
+    public init(layout: Layout) { self.init(layout: layout, lexicon: .shared) }
+
     init(layout: Layout, lexicon: GlideLexicon = .shared, parameters: Parameters = Parameters()) {
         self.layout = layout
         self.lexicon = lexicon
@@ -94,7 +96,7 @@ nonisolated struct GlideTypingClassifier: Sendable {
     }
 
     /// The most likely words for a glide, best first.
-    func candidates(for points: [CGPoint], limit: Int = 5) -> [Candidate] {
+    public func candidates(for points: [CGPoint], limit: Int = 5) -> [Candidate] {
         let gesture = filtered(points)
         guard gesture.count >= 2, let first = gesture.first, let last = gesture.last else { return [] }
         let n = parameters.samplingPoints

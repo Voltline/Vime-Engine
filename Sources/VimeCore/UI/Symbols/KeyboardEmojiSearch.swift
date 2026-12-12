@@ -3,7 +3,7 @@ import KanaKanjiConverterModule
 
 /// Emoji search for the toolbar: Japanese readings through azooKey's emoji
 /// dictionary, then English Unicode names for typed letters.
-enum KeyboardEmojiSearch {
+public enum KeyboardEmojiSearch {
     static let limit = 40
     private static let replacer = AzooKeyResources.emojiReplacer()
     private static let names = KeyboardSymbolCatalog.emoji.groups.flatMap(\.items).map {
@@ -12,7 +12,7 @@ enum KeyboardEmojiSearch {
 
     /// Toned forms are left out; each emoji comes in the tone last chosen
     /// for it in the panel (`tones`).
-    static func results(reading: String, typed: String, tones: [String: String] = [:]) -> [String] {
+    public static func results(reading: String, typed: String, tones: [String: String] = [:]) -> [String] {
         var seen = Set<String>(), values: [String] = []
         func add(_ found: String) {
             guard !KeyboardEmojiTones.hasTone(found) else { return }
@@ -32,7 +32,7 @@ enum KeyboardEmojiSearch {
     /// Emoji named by an English word itself ("cat" → 🐱 🐈), for the
     /// English suggestions: whole names only, so "face" does not bring every
     /// face. Toned forms are left out, as in search.
-    static func english(_ word: String, tones: [String: String] = [:], limit: Int = 2) -> [String] {
+    public static func english(_ word: String, tones: [String: String] = [:], limit: Int = 2) -> [String] {
         let word = word.lowercased()
         guard word.count >= 2, word.allSatisfy({ $0.isASCII && $0.isLetter }) else { return [] }
         var values: [String] = []
@@ -44,7 +44,7 @@ enum KeyboardEmojiSearch {
     }
 
     /// Reads the emoji names ahead of the first English word; any thread.
-    static func warm() { _ = namedBy.count }
+    public static func warm() { _ = namedBy.count }
 
     /// Untoned emoji by the one word that names them ("cat" and "cat face"
     /// both under cat), in catalog order. English suggestions ask on every

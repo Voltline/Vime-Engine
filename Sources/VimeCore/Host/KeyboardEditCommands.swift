@@ -3,38 +3,45 @@ import Foundation
 /// What the text editing panel can do through a keyboard's document proxy.
 /// A proxy moves the caret, reads the text around it and the selection, and
 /// inserts or deletes; it cannot make a selection, so there is no Select All.
-nonisolated enum KeyboardEditAction: String, CaseIterable, Sendable {
+public nonisolated enum KeyboardEditAction: String, CaseIterable, Sendable {
     case lineStart, up, lineEnd, copy, deleteBackward
     case left, down, right, cut, newline
     case wordLeft, wordRight, transform, paste
 
     /// Arrows, word steps and backspace repeat while held.
-    var repeats: Bool {
+    public var repeats: Bool {
         switch self {
         case .up, .down, .left, .right, .wordLeft, .wordRight, .deleteBackward: true
         default: false
         }
     }
 
-    var needsClipboard: Bool { self == .copy || self == .cut || self == .paste }
-    var needsSelection: Bool { self == .copy || self == .cut || self == .transform }
+    public var needsClipboard: Bool { self == .copy || self == .cut || self == .paste }
+    public var needsSelection: Bool { self == .copy || self == .cut || self == .transform }
 }
 
 /// The host text the panel plans against, read from the proxy at the tap.
 /// Hosts give only part of the document around the caret; nil is unknown.
-nonisolated struct KeyboardEditContext: Equatable, Sendable {
-    var before: String?
-    var after: String?
-    var selection: String?
+public nonisolated struct KeyboardEditContext: Equatable, Sendable {
 
-    var hasSelection: Bool { selection?.isEmpty == false }
+    public init(before: String?, after: String?, selection: String?) {
+        self.before = before
+        self.after = after
+        self.selection = selection
+    }
+
+    public var before: String?
+    public var after: String?
+    public var selection: String?
+
+    public var hasSelection: Bool { selection?.isEmpty == false }
 }
 
 /// Pure planning for the panel's caret moves. Steps count whole characters,
 /// as the proxy cursor layout does; each move starts with a zero move that
 /// collapses any selection to its right edge and records the context.
-nonisolated enum KeyboardEditCommands {
-    static func edits(for action: KeyboardEditAction, context: KeyboardEditContext) -> [KeyboardEdit] {
+public nonisolated enum KeyboardEditCommands {
+    public static func edits(for action: KeyboardEditAction, context: KeyboardEditContext) -> [KeyboardEdit] {
         let selection = context.selection ?? ""
         // After the collapse the caret sits at the selection's right edge, so
         // the selected text has joined the text before it.

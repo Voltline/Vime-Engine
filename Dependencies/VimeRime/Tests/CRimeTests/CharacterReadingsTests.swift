@@ -12,7 +12,10 @@ final class CharacterReadingsTests: XCTestCase {
         var result: [String: Set<String>] = [:]
         for line in String(cString: raw).split(separator: "\n") {
             let parts = line.split(separator: "\t")
-            XCTAssertEqual(parts.count, 2, String(line))
+            guard parts.count == 3, let weight = Double(parts[2]), weight.isFinite else {
+                XCTFail("Expected character, reading and finite log weight in \(line)")
+                return [:]
+            }
             result[String(parts[0]), default: []].insert(String(parts[1]))
         }
         return result

@@ -2,8 +2,8 @@ import Foundation
 
 /// UIKit selection offsets are UTF-16. Native byte offsets must be converted
 /// explicitly; neither Swift Character counts nor UTF-8 bytes are NSRange units.
-nonisolated struct KeyboardPreedit: Equatable, Sendable {
-    let text: String
+public nonisolated struct KeyboardPreedit: Equatable, Sendable {
+    public let text: String
     let selectedRange: NSRange
 
     init(text: String) {

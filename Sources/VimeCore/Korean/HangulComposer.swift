@@ -9,7 +9,7 @@ import Foundation
 /// so the session can keep the word underlined as marked text for completion and
 /// jamo-level error correction. Backspace unrolls the active syllable jamo-by-jamo
 /// (`닭 → 달 → 다 → ㄷ`), and removes earlier completed syllables one syllable at a time.
-nonisolated struct HangulComposer: Equatable, Sendable {
+public nonisolated struct HangulComposer: Equatable, Sendable {
     // MARK: - Unicode Hangul Tables
 
     static let syllableBase: UInt32 = 0xAC00
@@ -107,7 +107,7 @@ nonisolated struct HangulComposer: Equatable, Sendable {
 
     // MARK: - Active Syllable State
 
-    enum ActiveSyllable: Equatable, Sendable {
+    public enum ActiveSyllable: Equatable, Sendable {
         case consonant(cho: Int)
         case vowel(jung: Int)
         case syllable(cho: Int, jung: Int, jong: Int)
@@ -333,7 +333,7 @@ nonisolated struct HangulComposer: Equatable, Sendable {
 
     /// Decomposes any Hangul text into a flat sequence of 2-beolsik input jamo
     /// (splitting compound vowels and compound jongseong into their component keys).
-    static func decomposeToJamo(_ text: String) -> [Character] {
+    public static func decomposeToJamo(_ text: String) -> [Character] {
         var result: [Character] = []
         result.reserveCapacity(text.count * 3)
         for scalar in text.unicodeScalars {

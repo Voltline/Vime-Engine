@@ -5,8 +5,8 @@ import Foundation
 ///
 /// All logic stays self-contained here so `ChineseInputSession` only needs a
 /// tiny hook to query and commit these candidates.
-nonisolated enum ChineseSpecialConversions {
-    enum DateFormat: String, CaseIterable, Sendable {
+public nonisolated enum ChineseSpecialConversions {
+    public enum DateFormat: String, CaseIterable, Sendable {
         case chinese = "chinese"
         case hyphen = "hyphen"
         case slash = "slash"
@@ -20,7 +20,7 @@ nonisolated enum ChineseSpecialConversions {
         }
     }
 
-    enum TimeFormat: String, CaseIterable, Sendable {
+    public enum TimeFormat: String, CaseIterable, Sendable {
         case colon = "colon"
         case chinese = "chinese"
 

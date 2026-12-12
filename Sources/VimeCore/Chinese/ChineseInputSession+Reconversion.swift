@@ -11,7 +11,7 @@ nonisolated struct ChineseReconversionLayout {
 }
 
 extension ChineseInputSession {
-    func reconvert(_ reading: [String], chineseLayout layout: ChineseKeyboardLayout, shuangpin: ShuangpinScheme) -> [KeyboardEdit] {
+    public func reconvert(_ reading: [String], chineseLayout layout: ChineseKeyboardLayout, shuangpin: ShuangpinScheme) -> [KeyboardEdit] {
         guard !reading.isEmpty else { return [] }
         var edits = endReconversion(confirming: true)
         if layout != .fullPinyin {
@@ -37,7 +37,7 @@ extension ChineseInputSession {
     }
 
     /// Returns the user's layout once the reconversion's composition is gone.
-    func endReconversion() {
+    public func endReconversion() {
         guard !isComposing else { return }
         _ = endReconversion(confirming: false)
     }

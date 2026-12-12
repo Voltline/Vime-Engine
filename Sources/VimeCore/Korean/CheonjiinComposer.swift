@@ -6,7 +6,7 @@ import Foundation
 /// syllables are worked out again from all of them with `HangulComposer`, so
 /// a stroke can still change the vowel before it (ㅏ + ㆍ = ㅑ) and backspace
 /// takes back one stroke.
-nonisolated struct CheonjiinComposer: Equatable, Sendable {
+public nonisolated struct CheonjiinComposer: Equatable, Sendable {
     enum Stroke: Equatable, Sendable {
         /// A consonant key, by its index in `consonantKeys`, tapped `taps` times in a row.
         case consonant(key: Int, taps: Int)
@@ -16,10 +16,10 @@ nonisolated struct CheonjiinComposer: Equatable, Sendable {
     static let person: Character = "ㅣ"
     static let heaven: Character = "ㆍ"
     static let earth: Character = "ㅡ"
-    static let vowelStrokes: [Character] = [person, heaven, earth]
+    public static let vowelStrokes: [Character] = [person, heaven, earth]
 
     /// Each consonant key and what repeated taps cycle through.
-    static let consonantKeys: [[Character]] = [
+    public static let consonantKeys: [[Character]] = [
         ["ㄱ", "ㅋ", "ㄲ"], ["ㄴ", "ㄹ"], ["ㄷ", "ㅌ", "ㄸ"],
         ["ㅂ", "ㅍ", "ㅃ"], ["ㅅ", "ㅎ", "ㅆ"], ["ㅈ", "ㅊ", "ㅉ"], ["ㅇ", "ㅁ"]
     ]

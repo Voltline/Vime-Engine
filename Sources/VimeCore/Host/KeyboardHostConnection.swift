@@ -1,16 +1,24 @@
 import Foundation
 
-struct KeyboardUndoAnchor: Equatable {
-    let document: String
-    let before: String?
-    let after: String?
-    let selection: String?
+public struct KeyboardUndoAnchor: Equatable {
+
+    public init(document: String, before: String?, after: String?, selection: String?) {
+        self.document = document
+        self.before = before
+        self.after = after
+        self.selection = selection
+    }
+
+    public let document: String
+    public let before: String?
+    public let after: String?
+    public let selection: String?
 }
 
 /// Tracks the preedit sent to the host. Each setMarkedText replaces its range;
 /// compound writes through a remote proxy are not an atomic transaction.
 /// Ordinary commits do not reconstruct or delete surrounding text.
-final class KeyboardHostConnection {
+public final class KeyboardHostConnection {
     private let setMarkedText: (String, NSRange) -> Void
     private let unmarkText: () -> Void
     private let insertText: (String) -> Void
@@ -20,12 +28,12 @@ final class KeyboardHostConnection {
     private let deleteToLineStart: () -> String
     private let undoAnchor: () -> KeyboardUndoAnchor?
     private var deletedLine: (text: String, anchor: KeyboardUndoAnchor?)?
-    var onUndoAvailabilityChange: ((Bool) -> Void)?
+    public var onUndoAvailabilityChange: ((Bool) -> Void)?
     var canUndoLineDeletion: Bool { deletedLine != nil && deletedLine?.anchor == undoAnchor() }
     private var markedPreedit: KeyboardPreedit?
-    var markedText: String? { markedPreedit?.text }
+    public var markedText: String? { markedPreedit?.text }
 
-    init(setMarkedText: @escaping (String, NSRange) -> Void,
+    public init(setMarkedText: @escaping (String, NSRange) -> Void,
          unmarkText: @escaping () -> Void,
          insertText: @escaping (String) -> Void,
          deleteBackward: @escaping () -> Void,
@@ -43,7 +51,7 @@ final class KeyboardHostConnection {
         self.undoAnchor = undoAnchor
     }
 
-    func updatePreedit(_ preedit: KeyboardPreedit?) {
+    public func updatePreedit(_ preedit: KeyboardPreedit?) {
         guard let preedit, !preedit.text.isEmpty else { clearMarkedText(); return }
         guard preedit != markedPreedit else { return }
         discardDeletionUndo()
@@ -51,7 +59,7 @@ final class KeyboardHostConnection {
         markedPreedit = preedit
     }
 
-    func apply(_ edits: [KeyboardEdit]) {
+    public func apply(_ edits: [KeyboardEdit]) {
         apply(edits, keepsMarkedSession: false)
     }
 
@@ -59,7 +67,7 @@ final class KeyboardHostConnection {
     /// writes. While continuing a segmented conversion, replace the old mark
     /// without ending the marked session; otherwise that delayed unmark commits
     /// the new suffix and the next selection appends a duplicate.
-    func apply(_ edits: [KeyboardEdit], preedit: KeyboardPreedit?) {
+    public func apply(_ edits: [KeyboardEdit], preedit: KeyboardPreedit?) {
         apply(edits, keepsMarkedSession: preedit?.text.isEmpty == false)
         updatePreedit(preedit)
     }
@@ -67,7 +75,7 @@ final class KeyboardHostConnection {
     /// Verify before touching the mark; delete a fixed, known suffix exactly
     /// once. Never loop on a proxy context that may lag behind remote writes.
     @discardableResult
-    func replaceText(_ replacement: KeyboardTextReplacement) -> Bool {
+    public func replaceText(_ replacement: KeyboardTextReplacement) -> Bool {
         guard let snapshot = undoAnchor(), snapshot.selection?.isEmpty != false,
               snapshot.document == replacement.anchor.document,
               !replacement.anchor.hasSelection,
@@ -128,12 +136,12 @@ final class KeyboardHostConnection {
 
     /// Called after an external caret/document change. UIKit has already ended
     /// the old mark; forgetting ownership must not edit the new input location.
-    func abandon() { markedPreedit = nil; discardDeletionUndo() }
+    public func abandon() { markedPreedit = nil; discardDeletionUndo() }
 
     /// Clears a host-retained marked range left over from a previous keyboard
     /// session (e.g. WeChat keeping underlined markedText after dismissing the
     /// keyboard on scroll). Safe only when there is no active text selection.
-    func clearOrphanedMarkedText() {
+    public func clearOrphanedMarkedText() {
         setMarkedText("", NSRange(location: 0, length: 0))
         unmarkText()
         markedPreedit = nil
