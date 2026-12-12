@@ -22,6 +22,8 @@ jobs:
       - run: cmake -S Native -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build -j 4
       - run: ctest --test-dir build --output-on-failure
+      - run: python3 -B -m unittest discover -s Native/evaluation
+      - run: python3 Native/evaluation/compare.py --native build/vime-replay build/demo.vdict
       - if: runner.os == 'macOS'
         run: |
           xcrun swiftc -I Native/include Native/examples/swift/main.swift build/libvime.a -lc++ -o build/swift-demo
