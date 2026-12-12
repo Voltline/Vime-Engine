@@ -10,9 +10,13 @@ extension EngineHost {
         "vime.pinyinLookupInJapanese", "vime.fullWidthSpace",
         "vime.japaneseFullWidthSymbols", "vime.liveConversion", "vime.fuzzyRetroflex", "vime.fuzzyNasal",
         "vime.fuzzyInitials", "vime.correctionSpellingHints", "vime.chineseRadicalLookup",
-        "vime.chinesePunctuation", "vime.traditionalChinese",
+        "vime.chinesePunctuation", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts",
+        "vime.japaneseNumberForms",
     ]
-    static let stringPreferences: Set<String> = ["vime.candidateRanking", "vime.japanesePunctuation"]
+    static let stringPreferences: Set<String> = [
+        "vime.candidateRanking", "vime.japanesePunctuation", "vime.shuangpinScheme",
+        "vime.chineseDateFormat", "vime.chineseTimeFormat",
+    ]
 
     /// Whether the on-device language models are installed; until then
     /// candidates keep the dictionary's order whatever the setting says.
@@ -49,5 +53,7 @@ extension EngineHost {
         session.setFuzzyPinyin(preferences.fuzzyPinyin)
         session.setCorrectionSpellingHints(preferences.correctionSpellingHints)
         session.setRadicalLookup(preferences.chineseRadicalLookup)
+        session.setChineseLayout(chineseLayout, shuangpin: preferences.shuangpinScheme)
+        session.setSpecialConversionFormats(date: preferences.chineseDateFormat, time: preferences.chineseTimeFormat)
     }
 }

@@ -107,8 +107,13 @@ extension EngineHost {
         switch session.inputTraits.language {
         case .japanese: return KeyHitCorrection.romajiPrior(after: session.raw)
         case .chinese:
-            guard layout == .qwerty else { return nil }
+            // Full pinyin only, as KeyboardView.chinesePrior: 双拼 and the
+            // shape codes take their keys as tapped.
+            guard chineseLayout == .fullPinyin else { return nil }
             return KeyHitCorrection.pinyinPrior(after: session.raw)
+        case .korean:
+            guard let korean = session as? KoreanInputSession else { return nil }
+            return KoreanKeyPrior.prior(afterJamos: HangulComposer.decomposeToJamo(korean.composition), activeState: korean.activeSyllableState)
         default: return nil
         }
     }
@@ -189,7 +194,7 @@ extension EngineHost {
         hitCalibration.flushAsync()
     }
 
-    private static func number(_ value: Any?) -> CGFloat {
+    static func number(_ value: Any?) -> CGFloat {
         if let n = value as? NSNumber { return CGFloat(n.doubleValue) }
         if let d = value as? Double { return CGFloat(d) }
         if let i = value as? Int { return CGFloat(i) }

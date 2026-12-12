@@ -12,13 +12,20 @@ import Foundation
 ///   candidates  [{"text", "note"?}] the strip: candidates while composing,
 ///               next-word suggestions after a commit
 ///   syllables   nine keys: the syllables the digits can start with
+///               candidate items also carry "ruby" (a reading shown above
+///               it), "suggestion" (a next-word suggestion), "correction"
+///               (a respelled input) and "late" {"id", "changed"} (the lead
+///               a late correction replaced, for the correction mark)
+///   stale       the candidates belong to the previous input (still computing)
 ///   space, enter  the space and return keys' titles while composing
 /// Sessions also publish on their own (candidates computed in the
 /// background, a commit finishing later); `onUpdate` carries those.
 @MainActor
 public final class EngineHost {
-    public enum Language: Int { case chinese = 0, japanese = 1 }
-    public enum Layout: Int { case qwerty = 0, nineKey = 1 }
+    public enum Language: Int { case chinese = 0, japanese = 1, korean = 2 }
+    /// The Chinese layouts, by the codes the keyboard sends; other languages
+    /// send 0 (Japanese and Korean take their pads' keys on the keyboard side).
+    static let chineseLayouts: [ChineseKeyboardLayout] = [.fullPinyin, .nineKey, .shuangpin, .bopomofo, .cangjie, .quick, .wubi, .jyutping]
 
     public static var shared: EngineHost?
 
@@ -26,7 +33,8 @@ public final class EngineHost {
     public var onUpdate: ((String) -> Void)?
 
     var language = Language.chinese
-    var layout = Layout.qwerty
+    var chineseLayout = ChineseKeyboardLayout.fullPinyin
+    var isNineKey: Bool { language == .chinese && chineseLayout == .nineKey }
     var sessions: [Language: any KeyboardInputSession] = [:]
     var session: any KeyboardInputSession { current() }
     var tokens: [CandidateSelectionToken] = []
@@ -40,7 +48,8 @@ public final class EngineHost {
 
     public func setMode(language: Int, layout: Int) -> String {
         let nextLanguage = Language(rawValue: language) ?? .chinese
-        let nextLayout = Layout(rawValue: layout) ?? .qwerty
+        let nextLayout = Self.chineseLayouts.indices.contains(layout) && nextLanguage == .chinese
+            ? Self.chineseLayouts[layout] : chineseLayout
         var edits: [KeyboardEdit] = []
         let languageChanged = nextLanguage != self.language
         if languageChanged, let old = sessions[self.language] {
@@ -48,10 +57,17 @@ public final class EngineHost {
             old.releaseLanguageModels()
         }
         self.language = nextLanguage
-        self.layout = nextLayout
         kanaToggle = nil
-        if nextLanguage == .chinese, let chinese = sessions[.chinese] {
-            chinese.setChineseLayout(nextLayout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
+        if nextLanguage == .chinese {
+            // Stored as on iOS: 简/繁 keeps one choice for the simplified
+            // layouts and another for the traditional ones (KeyboardPreferences).
+            let preferences = KeyboardPreferences()
+            preferences.chineseLayout = nextLayout
+            chineseLayout = nextLayout
+            if let chinese = sessions[.chinese] {
+                chinese.setChineseLayout(nextLayout, shuangpin: preferences.shuangpinScheme)
+                chinese.setTraditionalChinese(preferences.traditionalChinese)
+            }
         }
         if languageChanged {
             syncExclusionPolicy()
@@ -112,6 +128,8 @@ public final class EngineHost {
             JapaneseCandidateWorker.modelQueue.async {
                 _ = storage.japaneseV6Model
             }
+        case .korean:
+            return  // Korean has no language model; its lexicon loads with the session.
         }
     }
 
@@ -204,6 +222,7 @@ public final class EngineHost {
         let made: any KeyboardInputSession = switch language {
         case .chinese: Self.makeChineseSession() ?? KeyboardSession(asynchronousCandidates: true)
         case .japanese: KeyboardSession(asynchronousCandidates: true)
+        case .korean: KoreanInputSession()
         }
         bind(made, as: language)
         sessions[language] = made
@@ -230,7 +249,7 @@ public final class EngineHost {
 
     private func bind(_ session: any KeyboardInputSession, as language: Language) {
         applyPreferences(to: session)
-        session.setChineseLayout(layout == .nineKey ? .nineKey : .fullPinyin, shuangpin: .flypy)
+        session.setChineseLayout(chineseLayout, shuangpin: KeyboardPreferences().shuangpinScheme)
         session.leftContextProvider = { [weak self] in self?.leftContext }
         session.onCandidatesChange = { [weak self, weak session] in
             guard let self, let session, session === self.sessions[self.language] else { return }
@@ -265,13 +284,9 @@ public final class EngineHost {
             "edits": edits.flatMap(Self.encode),
             "composing": session.isComposing,
             "preedit": session.markedText?.text ?? (session.isComposing ? session.composition : ""),
-            "candidates": strip.map { candidate -> [String: Any] in
-                var item: [String: Any] = ["text": candidate.text]
-                if let note = candidate.annotation ?? candidate.rubyReading { item["note"] = note }
-                return item
-            },
+            "candidates": strip.map(Self.encode),
         ]
-        if layout == .nineKey, language == .chinese {
+        if isNineKey {
             value["syllables"] = session.leadingSyllables
             if let current = session.currentLeadingSyllable { value["syllable"] = current }
         }
@@ -286,9 +301,31 @@ public final class EngineHost {
         value["strip"] = session.showsStrip
         if !session.isComposing, let commit = session.reconvertibleCommit { value["reconvert"] = commit.reading }
         if let range = session.conversionRangeDescription { value["range"] = range }
+        // What the keyboard's own keys need from the session (KeyboardView+Keys).
+        if let prolonged = traits.prolongedInput { value["prolonged"] = prolonged }
+        if traits.convertsNumbers { value["convertsNumbers"] = true }
+        if !traits.compositionInputSymbols.isEmpty { value["compositionSymbols"] = traits.compositionInputSymbols.sorted() }
+        value["alternate"] = traits.alternateLanguage.rawValue
+        value["chineseLayout"] = chineseLayout.rawValue
+        // The strip still shows the previous input's list: keep its look, refuse its taps.
+        if !session.candidatesAreCurrent { value["stale"] = true }
+        if !session.correctedLeadingSyllables.isEmpty { value["correctedSyllables"] = session.correctedLeadingSyllables.sorted() }
         guard let data = try? JSONSerialization.data(withJSONObject: value),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
         return text
+    }
+
+    /// A candidate for the strip or the grid: its text, the note under it
+    /// (a meaning or a suggested reading) and the reading above it (ruby),
+    /// apart as KeyboardCandidateButton draws them.
+    static func encode(_ candidate: CandidatePresentation) -> [String: Any] {
+        var item: [String: Any] = ["text": candidate.text]
+        if let note = candidate.annotation { item["note"] = note }
+        if let ruby = candidate.rubyReading { item["ruby"] = ruby }
+        if candidate.selectionToken?.kind == .suggestion { item["suggestion"] = true }
+        if candidate.correction != nil { item["correction"] = true }
+        if let late = candidate.lateCorrection { item["late"] = ["id": late.id, "changed": late.changed] }
+        return item
     }
 
     private static func encode(_ edit: KeyboardEdit) -> [[String: Any]] {

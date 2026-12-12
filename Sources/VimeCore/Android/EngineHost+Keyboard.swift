@@ -63,11 +63,7 @@ extension EngineHost {
     public func expandedCandidates(limit: Int) -> String {
         let page = session.candidatePage(offset: 0, limit: max(1, limit)).filter { !Self.isGloballyHidden($0.text) }
         expandedTokens = page.compactMap(\.selectionToken)
-        let items = page.map { candidate -> [String: Any] in
-            var item: [String: Any] = ["text": candidate.text]
-            if let note = candidate.annotation ?? candidate.rubyReading { item["note"] = note }
-            return item
-        }
+        let items = page.map(Self.encode)
         return Self.json(["candidates": items, "range": session.conversionRangeDescription ?? ""])
     }
 
@@ -96,7 +92,7 @@ extension EngineHost {
             if let symbol = KeyboardKeyLayout.defaultSwipeSymbols[letter] { swipes[letter] = Self.localized(symbol, language) }
             let character = Character(letter)
             let options = language == .english ? LatinAccents.options(for: character, uppercase: false)
-                : (language == .chinese && layout == .qwerty) ? PinyinTones.options(for: character, uppercase: false) : []
+                : (language == .chinese && chineseLayout == .fullPinyin) ? PinyinTones.options(for: character, uppercase: false) : []
             if !options.isEmpty { holds[letter] = options }
         }
         return Self.json(["swipes": swipes, "holds": holds, "comma": traits.comma, "period": traits.period])
