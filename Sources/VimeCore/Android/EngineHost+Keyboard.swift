@@ -95,7 +95,42 @@ extension EngineHost {
                 : (language == .chinese && chineseLayout == .fullPinyin) ? PinyinTones.options(for: character, uppercase: false) : []
             if !options.isEmpty { holds[letter] = options }
         }
-        return Self.json(["swipes": swipes, "holds": holds, "comma": traits.comma, "period": traits.period])
+        return Self.json(["swipes": swipes, "holds": holds, "comma": traits.comma, "period": traits.period,
+                          "keys": layoutKeys()])
+    }
+
+    /// What the letter keys of the current layout show (KeyboardView.letterKey,
+    /// buildBopomofoRows): 双拼's initials and finals under each letter and
+    /// whether ; types a final, 仓颉/速成/五笔's roots, 注音's rows, and the
+    /// 2-beolsik jamo of each key, plain and with Shift.
+    func layoutKeys() -> [String: Any] {
+        var value: [String: Any] = [:]
+        if language == .korean {
+            var jamo: [String: [String]] = [:]
+            for letter in KeyboardKeyLayout.letters {
+                guard let character = letter.first, let plain = KoreanLayout.jamo(forQWERTY: character, shifted: false),
+                      let shifted = KoreanLayout.jamo(forQWERTY: character, shifted: true) else { continue }
+                jamo[letter] = [String(plain), String(shifted)]
+            }
+            value["korean"] = jamo
+            return value
+        }
+        guard language == .chinese else { return value }
+        switch chineseLayout {
+        case .shuangpin:
+            let scheme = KeyboardPreferences().shuangpinScheme
+            value["hints"] = Dictionary(uniqueKeysWithValues: scheme.keyHints.map { (String($0.key), $0.value) })
+            value["semicolon"] = scheme.usesSemicolon
+        case .bopomofo:
+            value["bopomofo"] = Bopomofo.rows.map { $0.map(String.init) }
+        case .cangjie, .quick, .wubi:
+            if let schema = chineseLayout.shapeSchema {
+                let roots = ChineseShapeLayout(schema: schema).keyRoots
+                value["roots"] = Dictionary(uniqueKeysWithValues: roots.map { (String($0.key), $0.value) })
+            }
+        default: break
+        }
+        return value
     }
 
     /// The symbol panel's groups for the current language (常用 first),
