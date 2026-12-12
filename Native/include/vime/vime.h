@@ -50,6 +50,18 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
                                 vime_session **out);
 void vime_session_destroy(vime_session *session);
 
+enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2 };
+/* Opt in on an empty full-pinyin session. Corrections retain the original input length. */
+vime_status vime_set_options(vime_session *session, uint32_t flags);
+uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
+enum { VIME_ORIGINAL, VIME_SIMPLIFIED, VIME_TRADITIONAL, VIME_TAIWAN, VIME_HONG_KONG };
+/* A script change invalidates the old candidate revision. */
+vime_status vime_set_script(vime_session *session, uint32_t script);
+/* Reopen selected text in an empty session using the reverse reading index. */
+vime_status vime_reconvert(vime_session *session, const char *surface);
+/* Call only when the host can replace the exact last insertion in this field.
+   Restores the original input and selection range. Rejects stale receipts. */
+vime_status vime_restore(vime_session *session, uint64_t selected_revision, const char *inserted);
 void vime_reset(vime_session *session);
 const char *vime_preedit(const vime_session *session);
 /* Append a nonempty UTF-8 span atomically. Backspace edits only the preedit. */

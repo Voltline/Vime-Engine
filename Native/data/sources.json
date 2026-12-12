@@ -64,5 +64,68 @@
     "ref": "259f0e48bba840c3a2e0d117539e96937f3d89bc",
     "sha256": "d08836175f598219f43c2f2f9e12e12711212dbefe08d57b2eddb7a9d9f22a5d",
     "license": "CC-BY-4.0"
+  },
+  "HKVariantsPhrases.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/HKVariantsPhrases.txt",
+    "license": "Apache-2.0",
+    "sha256": "e23019c35405065d7ea174fe7487e0bde064b1af56532b3986033c9bb98e555c"
+  },
+  "TWVariants.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/TWVariants.txt",
+    "license": "Apache-2.0",
+    "sha256": "e187278e119c427ca561180ac5da5b20e9f8681190458f35c327ce499e95a6a5"
+  },
+  "STPhrases.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/STPhrases.txt",
+    "license": "Apache-2.0",
+    "sha256": "f6eab5e5c6dd7640597878d3dfc6599ee1279d2bc91561eadd8e114194e2925a"
+  },
+  "TWPhrases.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/TWPhrases.txt",
+    "license": "Apache-2.0",
+    "sha256": "bcb435b744ee3e522beb9b18fcc5486a36ed4763c6aa642ce18112fb5d604e31"
+  },
+  "TSCharacters.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/TSCharacters.txt",
+    "license": "Apache-2.0",
+    "sha256": "737c21c66f55a419dd6956cb3089476cdefc5a36877452631617696df1e5d925"
+  },
+  "STCharacters.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/STCharacters.txt",
+    "license": "Apache-2.0",
+    "sha256": "a0ca1601c70648cf48b33c3c6210ccbecc5c7eead4b4c3daf76587ba2c03582b"
+  },
+  "HKVariants.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/HKVariants.txt",
+    "license": "Apache-2.0",
+    "sha256": "e5cd4345303224587102f2c9e4d2b67d2b7e349c6ce9152e4a118f4656cf7302"
+  },
+  "EnglishGlideLexicon.txt": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/EnglishGlideLexicon.txt",
+    "license": "CC-BY-SA-4.0",
+    "sha256": "258580cdfdd277e17685e1398ce7d7af3f3ba7c983c77bc5fb325481440ac8f2"
+  },
+  "JapaneseLexicon.tsv": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/JapaneseLexicon.tsv",
+    "license": "Mozc BSD-3-Clause; NAIST IPAdic and ICOT terms",
+    "sha256": "5b7dd823a7318ca90958a4014a2f7f112320c2c7aa245694f03393ec867c6032"
   }
 }

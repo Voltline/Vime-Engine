@@ -1,4 +1,5 @@
-#include "dictionary.hpp"
+#include "chinese.hpp"
+#include <optional>
 #include <algorithm>
 #include <atomic>
 #include <memory>
@@ -13,6 +14,8 @@ struct Path {
     uint32_t cost;
     std::string text;
     std::string reading;
+    uint32_t flags = 0;
+    mutable std::string display{};
 
     bool operator<(const Path &rhs) const {
         return std::tie(cost, text, reading) < std::tie(rhs.cost, rhs.text, rhs.reading);
@@ -24,10 +27,11 @@ struct Frame {
     size_t byte_end;
     std::vector<Path> paths;
 
-    void offer(const Path &prefix, const Word &word) {
+    void offer(const Path &prefix, const Word &word, uint32_t flags = 0) {
         const uint32_t cost = prefix.cost + word.cost;
         if (paths.size() == beam && paths.back().cost < cost) return;
         Path path{cost, prefix.text, prefix.reading};
+        path.flags = prefix.flags | flags;
         path.text += word.text;
         if (!path.reading.empty()) path.reading += ' ';
         path.reading += word.reading;
@@ -44,6 +48,7 @@ struct Frame {
 };
 
 struct Composition {
+    uint32_t options = 0;
     std::string raw;
     std::string locked;
     size_t lock_position = 0;
@@ -74,7 +79,17 @@ struct Composition {
             raw.copy(begin, bytes, frames[i - 1].byte_end);
             const auto &prefixes = frames[before_separator(i - 1)].paths;
             if (prefixes.empty()) continue;
-            dictionary.lookup(language, {begin, size_t(std::end(keys) - begin)}, false, false,
+            const std::string_view query(begin, size_t(std::end(keys) - begin));
+            if ((options & VIME_MIXED_ENGLISH) && !required && query.size() >= 2 &&
+                query.size() <= 32 && (i != 1 || locked.empty())) {
+                dictionary.lookup(latin, query, false, false, [&](Word word) {
+                    word.cost += 9000;
+                    for (const auto &prefix : prefixes)
+                        frames.back().offer(prefix, word, VIME_MIXED_ENGLISH);
+                    return true;
+                });
+            }
+            dictionary.lookup(language, query, false, false,
                               [&](const Word &word) {
                 auto &paths = frames.back().paths;
                 if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
@@ -85,6 +100,12 @@ struct Composition {
                     for (const auto &prefix : prefixes) frames.back().offer(prefix, word);
                 return true;
             });
+        }
+        if ((options & VIME_SPELLING) && size() <= 14 && locked.empty()) {
+            for (auto correction : corrections(dictionary, std::string_view(raw).substr(0, frames.back().byte_end))) {
+                correction.word.cost += correction.penalty;
+                frames.back().offer(frames.front().paths.front(), correction.word, VIME_SPELLING);
+            }
         }
     }
 
@@ -131,6 +152,19 @@ struct vime_session {
     uint64_t revision = next_revision.fetch_add(1);
     uint32_t range = 0;
     std::string commit;
+    uint32_t script = VIME_ORIGINAL;
+    struct Receipt {
+        Composition before;
+        uint64_t selected_revision;
+        uint32_t selected_range;
+    };
+    std::optional<Receipt> receipt;
+
+    const std::string &render(const Path &path) const {
+        if (script == VIME_ORIGINAL) return path.text;
+        if (path.display.empty()) path.display = convert(*dictionary, path.text, script);
+        return path.display;
+    }
 
     std::vector<std::string> syllables() const {
         std::vector<std::string> result;
@@ -150,6 +184,7 @@ struct vime_session {
 
     vime_status lock(std::string_view reading) {
         Composition next;
+        next.options = composition.options;
         next.locked = reading;
         next.lock_position = composition.size();
         const auto status = next.append(*dictionary, language, composition.raw);
@@ -160,6 +195,7 @@ struct vime_session {
     }
 
     void changed(uint32_t limit = 0) {
+        receipt.reset();
         revision = next_revision.fetch_add(1);
         range = limit;
     }
@@ -251,7 +287,7 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
                                 vime_session **out) {
     if (!out) return VIME_INVALID_ARGUMENT;
     *out = nullptr;
-    if (!dictionary || (!language || language >= std::size(vime::language_names))) return VIME_INVALID_ARGUMENT;
+    if (!dictionary || (!language || language > VIME_JYUTPING)) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
         auto session = std::make_unique<vime_session>();
         session->dictionary = dictionary->data;
@@ -262,6 +298,53 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
 }
 
 void vime_session_destroy(vime_session *session) { delete session; }
+
+vime_status vime_set_options(vime_session *s, uint32_t flags) {
+    if (!s || s->language != VIME_ZH || s->composition.size() ||
+        (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH))) return VIME_INVALID_ARGUMENT;
+    s->composition.options = flags;
+    s->changed();
+    return VIME_OK;
+}
+
+vime_status vime_set_script(vime_session *s, uint32_t script) {
+    if (!s || !chinese_layout(s->language) || script > VIME_HONG_KONG) return VIME_INVALID_ARGUMENT;
+    if (s->script != script) {
+        s->script = script;
+        for (auto &frame : s->composition.frames)
+            for (auto &path : frame.paths) path.display.clear();
+        s->changed(s->range);
+    }
+    return VIME_OK;
+}
+
+vime_status vime_reconvert(vime_session *s, const char *surface) {
+    if (!s || !surface || s->composition.size()) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        auto keys = retype(*s->dictionary, s->language, surface);
+        if (keys.empty() && chinese_layout(s->language)) {
+            std::u32string decoded;
+            if (std::string_view(surface).size() > 4 * max_input || !decode(surface, decoded))
+                return VIME_INVALID_INPUT;
+            for (auto script : {VIME_SIMPLIFIED, VIME_TRADITIONAL}) {
+                const auto normalized = convert(*s->dictionary, surface, script);
+                keys = retype(*s->dictionary, s->language, normalized);
+                if (!keys.empty()) break;
+            }
+        }
+        if (keys.empty()) return VIME_INVALID_INPUT;
+        return vime_type(s, keys.data(), keys.size());
+    });
+}
+
+vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserted) {
+    if (!s || !inserted) return VIME_INVALID_ARGUMENT;
+    if (!s->receipt || revision != s->receipt->selected_revision || s->commit != inserted)
+        return VIME_STALE;
+    s->composition = std::move(s->receipt->before);
+    s->changed(s->receipt->selected_range);
+    return VIME_OK;
+}
 
 void vime_reset(vime_session *session) {
     if (!session) return;
@@ -336,14 +419,23 @@ uint32_t vime_candidate_count(const vime_session *session) {
     return count;
 }
 
+uint32_t vime_candidate_flags(const vime_session *s, uint64_t revision, uint32_t index) {
+    if (!s || s->revision != revision) return 0;
+    uint32_t consumed;
+    const auto *path = s->locate(index, consumed);
+    return path ? path->flags : 0;
+}
+
 vime_status vime_candidate_at(const vime_session *session, uint32_t index, vime_candidate *out) {
     if (!out || !session) return VIME_INVALID_ARGUMENT;
     uint32_t consumed;
     const auto *path = session->locate(index, consumed);
     if (!path) return VIME_OUT_OF_RANGE;
-    *out = {path->text.c_str(), path->reading.c_str(), consumed,
-            path->cost, session->revision, index};
-    return VIME_OK;
+    return guarded([&] {
+        *out = {session->render(*path).c_str(), path->reading.c_str(), consumed,
+                path->cost, session->revision, index};
+        return VIME_OK;
+    });
 }
 
 vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index,
@@ -359,13 +451,16 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         const auto &old = session->composition;
         const auto remaining = std::string_view(old.raw).substr(old.frames[consumed].byte_end);
         Composition next;
+        next.options = old.options;
         if (!remaining.empty()) {
             auto status = next.append(*session->dictionary, session->language, remaining);
             if (status != VIME_OK) return status;
         }
-        session->commit = path->text;
+        session->commit = session->render(*path);
+        vime_session::Receipt receipt{std::move(session->composition), revision, session->range};
         session->composition = std::move(next);
         session->changed();
+        session->receipt.emplace(std::move(receipt));
         *commit = session->commit.c_str();
         return VIME_OK;
     });

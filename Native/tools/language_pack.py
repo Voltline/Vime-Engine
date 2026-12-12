@@ -25,7 +25,7 @@ def checked(cache, name, fetch):
     dest = cache / name
     if not dest.is_file() and fetch:
         cache.mkdir(parents=True, exist_ok=True)
-        endpoint = "repos/{repo}/contents/".format(**spec) + name + "?ref=" + spec["ref"]
+        endpoint = "repos/{repo}/contents/".format(**spec) + spec.get("path", name) + "?ref=" + spec["ref"]
         with tempfile.NamedTemporaryFile(dir=cache) as f:
             subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", endpoint],
                            stdout=f, check=True)
@@ -148,6 +148,23 @@ def table(path):
 
 
 def records(layouts, source, scheme):
+    # Conversion tables are data, compiled to the same lookup format. Keep
+    # phrase and character rules separate where the second pass needs them.
+    for mode, names in {"s2t": ["STCharacters", "STPhrases"], "t2s": ["TSCharacters"],
+                        "tw": ["TWPhrases"], "twvar": ["TWVariants"],
+                        "hk": ["HKVariants", "HKVariantsPhrases"]}.items():
+        for name in names:
+            for line in source(name + ".txt").read_text(encoding="utf-8").splitlines():
+                if line.startswith("#") or "\t" not in line:
+                    continue
+                key, values = line.split("\t", 1)
+                if key and values.split() and not any(c.isspace() for c in key):
+                    yield mode, key, values.split()[0], 0, ""
+    if "zh" in layouts:
+        for line in source("EnglishGlideLexicon.txt").read_text(encoding="utf-8").splitlines():
+            word, frequency = line.split("\t")
+            if re.fullmatch("[a-zA-Z]{2,32}", word):
+                yield "latin", word.lower(), word, int(frequency) * 23, ""
     if layouts.intersection(ZH):
         for text, syllables, weight in mandarin(source):
             reading = " ".join(syllables)

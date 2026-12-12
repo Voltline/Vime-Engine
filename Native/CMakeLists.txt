@@ -4,7 +4,7 @@ project(VimeNative VERSION 0.1.0 LANGUAGES C CXX)
 option(VIME_HOST_TOOLS "Build dictionary compiler and local checks" ON)
 option(VIME_JNI "Build the Kotlin example bridge" OFF)
 
-add_library(vime STATIC src/dictionary.cpp src/session.cpp)
+add_library(vime STATIC src/dictionary.cpp src/chinese.cpp src/session.cpp)
 target_include_directories(vime PUBLIC include PRIVATE src)
 target_compile_features(vime PRIVATE cxx_std_20)
 set_target_properties(vime PROPERTIES POSITION_INDEPENDENT_CODE ON)

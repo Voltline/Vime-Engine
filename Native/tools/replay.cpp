@@ -16,11 +16,14 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
     const auto pos = action.find('=');
     if (pos == action.npos) return VIME_INVALID_ARGUMENT;
     const auto command = action.substr(0, pos);
+    if (command == ":reconvert") return vime_reconvert(s, action.data() + pos + 1);
     if (command == ":syllable") return vime_lock_syllable(s, action.data() + pos + 1);
     uint32_t value;
     auto end = action.data() + action.size();
     auto result = std::from_chars(action.data() + pos + 1, end, value);
     if (result.ec != std::errc{} || result.ptr != end) return VIME_INVALID_ARGUMENT;
+    if (command == ":script") return vime_set_script(s, value);
+    if (command == ":options") return vime_set_options(s, value);
     if (command == ":range") return vime_set_range(s, value);
     if (command != ":pick") return VIME_INVALID_ARGUMENT;
     vime_candidate candidate{};

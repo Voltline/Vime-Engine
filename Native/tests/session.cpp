@@ -212,8 +212,16 @@ static void chinese_layouts(vime_dictionary *d) {
     for (const auto &example : layouts) {
         CHECK(vime_session_create(d, example.language, &s) == VIME_OK);
         type(s, example.keys);
-        CHECK(select(s, get(s)) == example.text);
+        const auto chosen = get(s);
+        CHECK(select(s, chosen) == example.text);
         CHECK(vime_preedit(s) == ""sv);
+        CHECK(vime_restore(s, chosen.revision, example.text) == VIME_OK);
+        CHECK(vime_preedit(s) == std::string_view(example.keys));
+        stale(s, chosen);
+        CHECK(vime_restore(s, chosen.revision, example.text) == VIME_STALE);
+        vime_reset(s);
+        CHECK(vime_reconvert(s, example.text) == VIME_OK);
+        CHECK(select(s, get(s)) == example.text);
         vime_session_destroy(s);
     }
 
@@ -232,6 +240,52 @@ static void chinese_layouts(vime_dictionary *d) {
     found.clear();
     CHECK(vime_lookup(d, VIME_ZH, "你", 1, 2, receive, &found) == VIME_OK);
     CHECK(found.size() == 1 && found.front() == "好/ni hao");
+}
+
+static void chinese_edits(vime_dictionary *d) {
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    type(s, "nihao");
+    CHECK(vime_set_range(s, 2) == VIME_OK);
+    const auto prefix = get(s);
+    CHECK(select(s, prefix) == "你");
+    CHECK(vime_restore(s, prefix.revision, "尼") == VIME_STALE);
+    CHECK(vime_preedit(s) == "hao"sv);
+    CHECK(vime_restore(s, prefix.revision, "你") == VIME_OK);
+    CHECK(vime_preedit(s) == "nihao"sv && get(s).consumed == 2);
+    auto again = get(s);
+    CHECK(select(s, again) == "你");
+    type(s, "n");
+    CHECK(vime_restore(s, again.revision, "你") == VIME_STALE);
+    vime_reset(s);
+    CHECK(vime_reconvert(s, "中國你好") == VIME_OK);
+    CHECK(vime_preedit(s) == "zhongguonihao"sv);
+    auto simplified = get(s);
+    CHECK(vime_set_script(s, VIME_TRADITIONAL) == VIME_OK);
+    stale(s, simplified);
+    CHECK(select(s, get(s)) == "中國你好");
+    type(s, "lifa");
+    CHECK(select(s, get(s)) == "理髮");
+    type(s, "ruanjian");
+    CHECK(vime_set_script(s, VIME_TAIWAN) == VIME_OK);
+    CHECK(select(s, get(s)) == "軟體");
+    CHECK(vime_reconvert(s, "陌生詞") == VIME_INVALID_INPUT);
+    CHECK(vime_set_script(s, VIME_ORIGINAL) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_SPELLING | VIME_MIXED_ENGLISH) == VIME_OK);
+    for (const auto &text : {"nihaoo"sv, "niaho"sv, "niho"sv, "nihap"sv}) {
+        type(s, text);
+        auto candidate = get(s);
+        CHECK(candidate.consumed == text.size());
+        CHECK(vime_candidate_flags(s, candidate.revision, 0) & VIME_SPELLING);
+        CHECK(select(s, candidate) == "你好");
+        CHECK(vime_restore(s, candidate.revision, "你好") == VIME_OK);
+        CHECK(vime_preedit(s) == text);
+        vime_reset(s);
+    }
+    type(s, "nihaoswift");
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) & VIME_MIXED_ENGLISH);
+    CHECK(select(s, get(s)) == "你好Swift");
+    vime_session_destroy(s);
 }
 
 static void invalid_index(std::vector<uint8_t> bytes, size_t offset) {
@@ -265,6 +319,7 @@ int main(int argc, char **argv) {
     vime_dictionary *mapped = nullptr;
     CHECK(vime_dictionary_map(argv[1], &mapped) == VIME_OK);
     chinese_layouts(mapped);
+    chinese_edits(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

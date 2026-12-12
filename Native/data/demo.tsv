@@ -33,3 +33,15 @@ cangjie	onf	你	1
 quick	onf	你	1	of
 wubi	wqi	你	1
 jyutping	nei5 hou2	你好	1	nei hou
+zh	zhong	中	1
+zh	guo	国	2
+zh	zhong guo	中国	1
+zh	li fa	理发	1
+zh	ruan jian	软件	1
+s2t	国	國	0
+t2s	國	国	0
+s2t	发	發	0
+s2t	理发	理髮	0
+s2t	软	軟	0
+tw	軟件	軟體	0
+latin	swift	Swift	100

@@ -46,7 +46,18 @@ python3 Native/evaluation/compare.py --native .build/native/vime-replay .build/n
 
 [数据清单](data/sources.json) 固定版本、来源、校验值与许可。原始表包括 mozillazg 的单字与词组读音、简繁词频、形码与粤拼文本表。语言包工具直接读取文本，使用自有编译器生成索引。随包输出的 JSON 清单记录来源、输入条数、超长过滤数和最终校验值。分发语言包时应携带实际使用的数据声明与许可。双拼键表取自项目原有的六种方案，注音按大千键盘表示。
 
-此次测试合并包约 69 MiB。两次构建字节一致。八种中文布局的 29 组候选样例首选均符合人工答案。前五顺序、首屏稳定性和真机预算要分开测量，详见[逐键对照](evaluation/README.md)。
+全拼布局附带英文单词，中文包包含 OpenCC 简繁、台湾用词及香港字形文本表。转换按最长短语匹配，遇到多种写法取原始表第一项。此次八布局合并包约 74 MiB。八种中文布局的 29 组候选样例首选均符合人工答案。前五顺序、首屏稳定性和真机预算要分开测量，详见[逐键对照](evaluation/README.md)。
+
+```sh
+.build/native/vime-replay .build/native/zh.vdict zh :script=3 ruanjian
+.build/native/vime-replay .build/native/zh.vdict zh :reconvert=中國
+.build/native/vime-replay .build/native/zh.vdict zh :options=2 nihaohello
+.build/native/vime-replay .build/native/zh.vdict zh :options=1 nihap
+```
+
+- `vime_set_script` 支持原文、简体、繁体、台湾用词及香港字形。改变显示会使旧候选令牌过期。`vime_reconvert` 对选区按表记反查并寻找代价最低的按键组合。中文查不到时再尝试简繁归一。
+- 全拼空会话可以用 `vime_set_options` 组合开启纠错和英文混输。前者在最多 14 个字母内尝试一次增删、相邻交换或键盘同排邻键替换。后者在组句过程中匹配英文单词。`vime_candidate_flags` 标记实际使用的路径。
+- 宿主核实文档锚点和已插入文本后，可用选词时的版本和插入文本调用 `vime_restore`，撤销最近一次选择。宿主负责同步删除文档中的插入，核心还原输入、读音约束和转换范围。继续输入、切换会话或重复使用旧凭据都会使撤销失效。
 
 ## 解码与会话
 

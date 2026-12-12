@@ -17,8 +17,12 @@ constexpr size_t max_bytes = 256 * 1024 * 1024;
 constexpr uint32_t max_words = 4'000'000;
 constexpr uint32_t format_version = 2;
 constexpr std::string_view language_names[] = {
-    "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping"
+    "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping",
+    "s2t", "t2s", "tw", "twvar", "hk", "latin"
 };
+
+enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin };
+static_assert(language_names[latin] == "latin");
 
 bool decode(std::string_view bytes, std::u32string &out);
 bool is_key(uint32_t language, char32_t key);
