@@ -5,6 +5,12 @@
 #include "calibration.hpp"
 
 namespace vime {
+struct Management {
+    const vime_dictionary *dictionary;
+    std::string path;
+};
+Management management(vime_host *host);
+void reload_management(vime_host *host);
 struct LearnedRequest;
 std::string learned_words(vime_host *host, const LearnedRequest &request);
 using SwipeMap = std::map<char, std::string>;

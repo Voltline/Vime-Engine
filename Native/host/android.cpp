@@ -4,7 +4,7 @@
 #include "english.hpp"
 #include "android_json.hpp"
 #include "calculation.hpp"
-#include "management.hpp"
+#include "interchange.hpp"
 #include <mutex>
 
 namespace {
@@ -14,6 +14,7 @@ std::mutex owner;
 // The Android controller announces the next field's privacy before startInput.
 // Consume that announcement once, never carry it across actual key events.
 bool pending_learning = false;
+std::string cache_directory;
 
 // JNI modified UTF-8 encodes surrogate halves independently. Convert from
 // the UTF-16 API instead, including supplementary emoji and CJK characters.
@@ -59,12 +60,70 @@ jstring result(JNIEnv *env, const char *json) {
     return env->NewString(units.data(), jsize(units.size()));
 }
 
+void read_archive(JNIEnv *env, vime::Registry &target, std::string data) {
+    if (data.size() > 1024 * 1024) throw VIME_OUT_OF_RANGE;
+    // JSON control characters are only legal as whitespace outside strings.
+    for (auto &ch : data) if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
+    auto raw = result(env, data.c_str());
+    if (!raw) throw VIME_INVALID_INPUT;
+    vime::AndroidJSON(env, raw, 1024 * 1024).registrations(target, text);
+    env->DeleteLocalRef(raw);
+}
+
+std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
+    auto site = vime::management(host);
+    vime::AndroidJSON json(env, argument, 3 * 1024 * 1024);
+    auto operation = text(env, json.string("op"));
+    auto language = text(env, json.string("lang"));
+    if (language != "zh" && language != "ja") throw VIME_INVALID_INPUT;
+    vime::Registry rows{site.dictionary, language == "ja"};
+    vime::Personal store(site.path);
+    if (operation == "list" || operation == "export") {
+        if (store.open() != VIME_OK) throw VIME_IO_ERROR;
+        rows.collect(store.words());
+        if (operation == "list") return rows.serialize();
+        auto format = json.optional_string(json.root, "format", text).value_or("json");
+        if (format != "json" && format != (rows.japanese ? "mozc" : "text")) throw VIME_INVALID_INPUT;
+        vime::ExchangeFile file(cache_directory, text(env, json.string("path")), "vime_dict_export_");
+        file.write(rows.serialize(format == "json"));
+        return "{\"ok\":true}";
+    }
+    if (operation == "importScel" && !rows.japanese) {
+        vime::ExchangeFile file(cache_directory, text(env, json.string("path")), "vime_scel_import_");
+        auto bytes = file.read(32 * 1024 * 1024);
+        auto reply = vime::CellDictionary{bytes}.merge(store, site.dictionary);
+        vime::reload_management(host);
+        return reply;
+    }
+    if (operation == "save") read_archive(env, rows, text(env, json.string("archive")));
+    else if (operation == "import") {
+        vime::ExchangeFile file(cache_directory, text(env, json.string("path")), "vime_dict_import_");
+        auto doc = vime::decode_document(file.read(4 * 1024 * 1024));
+        auto pos = doc.find_first_not_of(" \n\r\t");
+        if (pos != doc.npos && doc[pos] == '{') read_archive(env, rows, std::move(doc));
+        else rows.parse_lines(doc);
+    } else throw VIME_INVALID_INPUT;
+    unsigned added = 0;
+    auto status = store.edit([&](vime::PersonalWords &words) {
+        added = rows.apply(words, operation == "import");
+        return VIME_OK;
+    });
+    if (status != VIME_OK) throw status;
+    vime::reload_management(host);
+    return "{\"ok\":true,\"added\":" + std::to_string(added) +
+        ",\"skipped\":" + std::to_string(rows.skipped + rows.entries.size() - added) + "}";
+}
+
 jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0,
                 jstring argument = nullptr, jstring name = nullptr) {
     try {
         auto key = name ? text(env, name) : std::string(command);
         std::lock_guard lock(owner);
         auto *host = current.get();
+        if (key == "dictionary") {
+            try { return result(env, dictionary_request(env, host, argument).c_str()); }
+            catch (...) { return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{\"error\":\"dictionary\"}"); }
+        }
         if (key == "learned") {
             try {
                 vime::AndroidJSON json(env, argument, 6 * 1024 * 1024);
@@ -129,11 +188,13 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
         if (directory.empty()) return JNI_FALSE;
         auto root = text(env, data);
         auto store = root.empty() ? std::string{} : root + "/native.vusr";
-        Host host(vime_host_open_with_store((directory + "/native.vdict").c_str(), text(env, cache).c_str(),
+        auto cache_path = text(env, cache);
+        Host host(vime_host_open_with_store((directory + "/native.vdict").c_str(), cache_path.c_str(),
                                              store.empty() ? nullptr : store.c_str()), vime_host_close);
         if (!host) return JNI_FALSE;
         std::lock_guard lock(owner);
         pending_learning = false;
+        cache_directory.swap(cache_path);
         current.swap(host);
         return JNI_TRUE;
     } catch (...) { return JNI_FALSE; }

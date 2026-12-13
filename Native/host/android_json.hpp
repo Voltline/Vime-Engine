@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 #include "android_commands.hpp"
+#include "registry.hpp"
 
 namespace vime {
 // Use Android's own JSON parser. All refs are local to one JNI call; drop
@@ -161,6 +162,23 @@ public:
         array_value = method(object_type, "optJSONArray", "(Ljava/lang/String;)Lorg/json/JSONArray;");
         length = method(array_type, "length", "()I");
         coordinate = method(array_type, "optDouble", "(I)D");
+    }
+    void registrations(Registry &out, Text text) {
+        if (scalar(root, "version") != 1) throw VIME_INVALID_INPUT;
+        arrays();
+        auto entries = field(root, array_value, "entries");
+        auto n = size(entries);
+        if (n > 1024) throw VIME_OUT_OF_RANGE;
+        auto at = method(array_type, "optJSONObject", "(I)Lorg/json/JSONObject;");
+        for (int i = 0; i < n; ++i) {
+            auto obj = require(env->CallObjectMethod(entries, at, i));
+            auto reading = optional_string(obj, out.japanese ? "reading" : "pinyin", text);
+            auto surface = optional_string(obj, out.japanese ? "surface" : "text", text);
+            auto kind = out.japanese ? optional_string(obj, "kind", text).value_or("") : "word";
+            env->DeleteLocalRef(obj);
+            if (!reading || !surface || (kind != "word" && kind != "shortcut") ||
+                !out.append(*reading, *surface, kind == "shortcut")) throw VIME_INVALID_INPUT;
+        }
     }
     std::string tap(vime_host *host, Text text, bool finished) {
         arrays();

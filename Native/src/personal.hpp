@@ -29,7 +29,12 @@ class Personal {
 public:
     enum class Mode { Delta, Snapshot, Preview };
     explicit Personal(std::string file): path(std::move(file)) {}
-    vime_status open() { return read(data); }
+    vime_status open() {
+        Snapshot next;
+        auto status = read(next);
+        if (status == VIME_OK) data = std::move(next);
+        return status;
+    }
     vime_status apply(std::span<const vime_user_event> events, uint32_t &applied,
                       uint64_t clear = 0, uint64_t undo = 0, const PersonalKey *forget = nullptr,
                       Mode mode = Mode::Delta);

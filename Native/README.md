@@ -304,6 +304,12 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 选词结果中有 `learningRevision` 且输入框写入成功时，Swift 传入该帧调用 `acknowledge(_:eventID:)`。Android 用 `call("acknowledge", 0, "$learningRevision:$eventID")`。每次确认分配一个持久唯一的非零 UInt64 编号，重试沿用原编号。确认前不落盘，旧输入框、过期版本和重复确认都不会重复写入。`restore` 撤销此次选词时也撤销对应的学习增量。`candidateActions` 对学习过的候选返回 `forget`，`forgetCandidate` 接收同一索引与面板来源，只移除此读音下的学习记录，保留登记词和基础词库。
 
+### Android 用户词典
+
+设置页使用 `dictionary`，`lang` 为 `zh` 或 `ja`。`list` 返回版本 1 的 JSON 词典，`save` 用完整 `archive` 字符串替换该语言的登记词。中文拼音拆成至多 16 个音节，生成全拼与首字母索引。日语读音接受罗马字、平假名和片假名，支持 `word` 与 `shortcut`。每种语言最多 1,024 项、1 MiB。列表按内容生成稳定的 UUID，编辑词条或从旧客户端导入后标识可能改变。
+
+`import` 合并 Vime JSON 或制表符文本。支持 UTF-8 和带字节序标记的 UTF-16。`export` 输出 JSON、中文文本或 Mozc 文本。`importScel` 将细胞词库写入中文学习记录，最多读取 32 MiB、五万条。只接受客户端缓存目录内约定前缀的临时文件。文件解析完整后再加锁合并，失败时保留原库。旧版的日语 Shift_JIS 和 macOS 属性列表词典仍需单独处理。
+
 ### Android 学习记录
 
 应用设置页调用 `NativeEngine.call("learned", 0, request)`。`request` 是含 `op`、`lang` 的 JSON 字符串。`summary/all` 只返回数量与模型状态，不含词条正文。当前原生宿主默认关闭在线重排，离线评分器的测试状态不计入这里的模型就绪状态。

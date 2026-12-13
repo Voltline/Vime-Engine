@@ -1,4 +1,4 @@
-#include "management.hpp"
+#include "interchange.hpp"
 #include <iostream>
 #include <cstdlib>
 
@@ -38,5 +38,39 @@ int main(int argc, char **argv) {
     }) == VIME_STALE);
     CHECK(store.words().size() == 2);
     for (auto raw : {"a", "ab", "abc", "你好", "رمز"}) CHECK(unbase64(base64(raw), 12) == raw);
+    Registry zh{dict, false}, ja{dict, true};
+    zh.parse_lines("你好\tnihao\n错误\t123\n");
+    CHECK(zh.skipped == 1 && zh.entries.size() == 1);
+    CHECK(zh.serialize(false) == "你好\tni hao\n");
+    ja.parse_lines("!header\nかな\t仮名\t短縮よみ\nか\t字\t抑制単語\n");
+    CHECK(ja.skipped == 1 && ja.entries.size() == 1);
+    CHECK(ja.serialize().find("\"reading\":\"カナ\"") != std::string::npos);
+    CHECK(store.edit([&](PersonalWords &rows) {
+        CHECK(zh.apply(rows, true) == 0);
+        CHECK(ja.apply(rows, true) == 1);
+        return VIME_OK;
+    }) == VIME_OK);
+    CHECK(store.words().size() == 3);
+    CHECK(decode_document(std::string("\xff\xfe\x3d\xd8\x00\xde", 6)) == "😀");
+    CHECK(decode_document(std::string("\xfe\xff\x30\x4b", 4)) == "か");
+    std::string scel(0x2628, '\0');
+    auto put16 = [&](size_t pos, unsigned value) { scel[pos] = char(value); scel[pos+1] = char(value >> 8); };
+    put16(0, 0x1540);
+    put16(0x130, U'词');
+    put16(0x1540, 1);
+    put16(0x1544, 42);
+    put16(0x1546, 4);
+    put16(0x1548, 'n');
+    put16(0x154a, 'i');
+    for (unsigned value : {1u, 2u, 42u, 2u, unsigned(U'你'), 0u}) {
+        scel.resize(scel.size()+2);
+        put16(scel.size()-2, value);
+    }
+    CHECK(CellDictionary{scel}.merge(store, dict).find("\"added\":1") != std::string::npos);
+    CHECK(store.words().size() == 4);
+    scel.pop_back();
+    try { CellDictionary{scel}.merge(store, dict); CHECK(false); }
+    catch (decltype(VIME_INVALID_INPUT) status) { CHECK(status == VIME_INVALID_INPUT); }
+    CHECK(store.words().size() == 4);
     vime_dictionary_close(dict);
 }

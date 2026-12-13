@@ -74,6 +74,51 @@ public final class AndroidHost {
         check(keys("{}").getJSONObject("holds").getJSONArray("a").getString(4).equals("æ"));
         state(NativeEngine.setMode(0, 0));
     }
+    static JSONObject dictionary(String op, String lang, JSONObject obj) throws Exception {
+        return new JSONObject(NativeEngine.call("dictionary", 0, obj.put("op",op).put("lang",lang).toString()));
+    }
+    static void checkDictionary(String dir) throws Exception {
+        var zh = new JSONObject().put("text", "测试短语").put("pinyin", "nihao");
+        var ja = new JSONObject().put("surface", "試験").put("reading", "kana").put("kind", "shortcut");
+        var archive = new JSONObject().put("version", 1).put("entries", new JSONArray().put(zh));
+        var save = new JSONObject().put("archive", archive.toString());
+        check(dictionary("save","zh",save).getBoolean("ok"));
+        archive.put("entries", new JSONArray().put(ja));
+        check(dictionary("save","ja",save.put("archive", archive.toString())).getBoolean("ok"));
+        var empty = new JSONObject();
+        var listed = dictionary("list","zh",empty).getJSONArray("entries");
+        check(listed.length() == 1 && listed.getJSONObject(0).getString("pinyin").equals("ni hao"));
+        var id = java.util.UUID.fromString(listed.getJSONObject(0).getString("id"));
+        var row = dictionary("list","ja",empty).getJSONArray("entries").getJSONObject(0);
+        check(row.getString("reading").equals("カナ") && row.getString("kind").equals("shortcut"));
+        check(learned("summary", "all", empty).getInt("dictionary") == 2);
+        var original = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(dir,"native.vusr"));
+        archive.put("entries", new JSONArray().put(zh).put(new JSONObject().put("text","坏").put("pinyin","!!!")));
+        check(dictionary("save","zh",save.put("archive",archive.toString())).has("error"));
+        check(java.util.Arrays.equals(original, java.nio.file.Files.readAllBytes(java.nio.file.Path.of(dir,"native.vusr"))));
+        var temp = java.nio.file.Path.of(dir, "vime_dict_import_123.tmp");
+        var out = java.nio.file.Path.of(dir, "vime_dict_export_456.txt");
+        try {
+            java.nio.file.Files.write(temp, "另一词\tni hao\n坏\tzzz\n".getBytes("UTF-8"));
+            check(dictionary("import","zh",new JSONObject().put("path",temp.toString())).getInt("added") == 1);
+            check(dictionary("export","ja",new JSONObject().put("format","mozc").put("path",out.toString())).getBoolean("ok"));
+            check(new String(java.nio.file.Files.readAllBytes(out), "UTF-8").equals("かな\t試験\t短縮よみ\t\n"));
+            check(dictionary("export","zh",new JSONObject().put("path",out.toString())).has("error"));
+            check(dictionary("export","zh",new JSONObject().put("path",dir+"/native.vusr")).has("error"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp);
+            java.nio.file.Files.deleteIfExists(out);
+        }
+        check(NativeEngine.start(dir,dir,dir));
+        check(dictionary("list","zh",empty).getJSONArray("entries").toString().contains(id.toString().toUpperCase()));
+        state(NativeEngine.call("privateInput",0,""));
+        index(NativeEngine.type("nh"), "测试短语");
+        state(NativeEngine.call("clearComposition",0,""));
+        state(NativeEngine.setMode(1,0));
+        index(NativeEngine.type("kana"), "試験");
+        state(NativeEngine.startInput());
+        check(dictionary("list","zh",empty).has("error"));
+    }
     static JSONObject learned(String op, String lang, JSONObject extra) throws Exception {
         return new JSONObject(NativeEngine.call("learned", 0, extra.put("lang", lang).put("op", op).toString()));
     }
@@ -313,6 +358,7 @@ public final class AndroidHost {
         state(NativeEngine.call("handleMemoryPressure", 0, ""));
         preedit(NativeEngine.startInput(), "", 0);
         checkLearned(args[0]);
+        checkDictionary(args[0]);
         System.out.println("AndroidHost OK");
     }
 }

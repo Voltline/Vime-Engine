@@ -650,9 +650,19 @@ struct vime_host {
     }
 };
 
-std::string vime::learned_words(vime_host *host, const LearnedRequest &request) {
+vime::Management vime::management(vime_host *host) {
     if (!host || (host->private_input && host->in_field) || host->store_path.empty()) throw VIME_UNSUPPORTED;
-    Personal snapshot(host->store_path);
+    return {host->dict.get(), host->store_path};
+}
+
+void vime::reload_management(vime_host *host) {
+    if (!host->store) return;
+    if (host->store->data->open() != VIME_OK) throw VIME_CORRUPT_STORE;
+    vime_session_set_store(host->session.get(), host->store.get());
+}
+
+std::string vime::learned_words(vime_host *host, const LearnedRequest &request) {
+    Personal snapshot(management(host).path);
     if (snapshot.open() != VIME_OK) throw VIME_CORRUPT_STORE;
     auto reply = request.run(snapshot, host->dict.get());
     if (request.operation == "clear" && request.language == "all") {
