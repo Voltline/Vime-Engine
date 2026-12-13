@@ -2,6 +2,12 @@
 
 C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖八种中文布局、日语假名与罗马字、韩语两套式与天地人、英文直输与滑行识别。现有 Swift 引擎继续服务客户端。
 
+## 独立构建检查
+
+仓库根目录执行 `bash Native/evaluation/standalone.sh "$dir/isolated"`。输出目录需为新路径。脚本按当前 `HEAD` 导出 `Native/`，从零构建工具和测试。只在 `VIME_MODEL=ON` 时另取分词器及 VimeML 的便携源码，可指定 `VIME_MODEL_RESOURCES` 运行真实评分用例。
+
+检查结果保存在 `evidence.json`。`targets.dot`、`build.log` 和 `build/*.map` 记录 CMake 依赖图、编译命令与链接清单。macOS 另检查 SwiftPM 依赖并运行 Swift 会话测试。该检查覆盖新目标，正式客户端与根目录旧包的迁移进度见[重写计划](../Docs/Rewrite.md)。
+
 ## 构建和回放
 
 以下命令在仓库根目录运行，需要 CMake 3.22 以上和支持 C++20 的编译器。
