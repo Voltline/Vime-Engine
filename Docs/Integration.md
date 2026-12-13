@@ -11,7 +11,11 @@
 3. 按返回顺序执行 `edits`，再更新组合文字与光标。选词时校验候选版本。只有确认文档已接受写入后，才用 `learningRevision` 和唯一事件编号调用 `acknowledge`。输入框拒绝写入、切换或失去焦点时丢弃待确认事件。
 4. 分别运行 [iOS 测试](../Native/README.md#ios-标记文本测试)和 [Android 测试](../Native/README.md#android-键盘控制器仪器测试)。iOS 模拟器由 `simlease run` 租用，脚本使用租约内的 `SIMLEASE_UDID`。完成后通过 `simlease history --agent vime-native-host --limit 2` 检查归还记录。
 
-UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使用独立包名、真实键盘控制器和 `EditText`。正式切换还要验证跨进程输入框、扩展内存压力、后台恢复、升级与[数据回退](../Native/README.md#整组迁移与回退演练)。目前宿主仍需补齐触点校准、用户词典管理和设置归档等命令。JNI 方法签名一致只说明客户端可以加载动态库。
+UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使用独立包名、真实键盘控制器和 `EditText`。正式切换还要验证跨进程输入框、扩展内存压力、后台恢复、升级与[数据回退](../Native/README.md#整组迁移与回退演练)。
+
+原生宿主已提供 [Android 触点纠偏](../Native/README.md#android-触点纠偏)、[用户词典](../Native/README.md#android-用户词典)、[学习记录](../Native/README.md#android-学习记录)和[设置备份](../Native/README.md#设置备份)。导入旧词典后按内容生成标识，客户端应重新读取列表。登记词与学习记录分开迁移。旧日语 Shift_JIS 和 macOS 属性列表词典仍需单独处理。
+
+后台排序按需启用。Swift 在主线程会话上调用 `rerank` 并提供评分闭包。Android 启用模型构建后在主线程发送 `rankAsync`，预算单位为微秒，携带当前帧的版本号。先展示词典结果，再接收 `onUpdate`。用户开始触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。正式控制器仍需接入请求和学习确认，测试入口见[宿主接口](../Native/README.md#持续输入的宿主接口)。
 
 ## 准备开发环境
 
