@@ -179,7 +179,8 @@ public final class AndroidHost {
     }
     static void checkDictionary(String dir) throws Exception {
         var zh = new JSONObject().put("text", "测试短语").put("pinyin", "nihao");
-        var ja = new JSONObject().put("surface", "試験").put("reading", "kana").put("kind", "shortcut");
+        String assigned = java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT);
+        var ja = new JSONObject().put("id", assigned).put("surface", "試験").put("reading", "kana").put("kind", "shortcut");
         var archive = new JSONObject().put("version", 1).put("entries", new JSONArray().put(zh));
         var save = new JSONObject().put("archive", archive.toString());
         check(dictionary("save","zh",save).getBoolean("ok"));
@@ -190,6 +191,7 @@ public final class AndroidHost {
         check(listed.length() == 1 && listed.getJSONObject(0).getString("pinyin").equals("ni hao"));
         var id = java.util.UUID.fromString(listed.getJSONObject(0).getString("id"));
         var row = dictionary("list","ja",empty).getJSONArray("entries").getJSONObject(0);
+        check(row.getString("id").equals(assigned));
         check(row.getString("reading").equals("カナ") && row.getString("kind").equals("shortcut"));
         check(learned("summary", "all", empty).getInt("dictionary") == 2);
         var original = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(dir,"native.vusr"));
@@ -239,6 +241,7 @@ public final class AndroidHost {
             java.nio.file.Files.deleteIfExists(out);
         }
         check(NativeEngine.start(dir,dir,dir));
+        check(dictionary("list","ja",empty).getJSONArray("entries").getJSONObject(0).getString("id").equals(assigned));
         check(dictionary("list","zh",empty).getJSONArray("entries").toString().contains(id.toString().toUpperCase()));
         state(NativeEngine.call("privateInput",0,""));
         index(NativeEngine.type("nh"), "测试短语");

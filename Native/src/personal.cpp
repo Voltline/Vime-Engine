@@ -64,8 +64,9 @@ vime_status Personal::read(Snapshot &out) const {
     }
     std::string_view body(buffer), line;
     uint32_t hash;
-    if (!field(body, line, '\n') || !line.starts_with("VUSR1\t") || !number(line.substr(6), hash) ||
+    if (!field(body, line, '\n') || (!line.starts_with("VUSR1\t") && !line.starts_with("VUSR2\t")) || !number(line.substr(6), hash) ||
         digest(body) != hash) return VIME_CORRUPT_STORE;
+    const bool with_ids = line.starts_with("VUSR2\t");
     while (!body.empty()) {
         if (!field(body, line, '\n')) return VIME_CORRUPT_STORE;
         if (line.starts_with("E\t")) {
@@ -75,11 +76,18 @@ vime_status Personal::read(Snapshot &out) const {
         }
         std::string_view fields[6];
         for (auto &part : fields) if (!field(line, part, '\t')) return VIME_CORRUPT_STORE;
-        PersonalKey key{0, std::string(fields[4]), std::string(fields[5]), std::string(line), 0};
         PersonalValue value{};
+        if (with_ids && line.find('\t') != line.npos) {
+            std::string_view surface;
+            if (!field(line, surface, '\t') || !valid_uuid(line)) return VIME_CORRUPT_STORE;
+            value.uuid = line;
+            line = surface;
+        }
+        PersonalKey key{0, std::string(fields[4]), std::string(fields[5]), std::string(line), 0};
         if (!number(fields[0], key.language) || !number(fields[1], key.kind) ||
             !number(fields[2], value.count) || !value.count || value.count > max_count ||
             !number(fields[3], value.last) || (value.last && !out.seen.contains(value.last)) ||
+            (!value.uuid.empty() && key.kind != VIME_REGISTERED && key.kind != VIME_SHORTCUT) ||
             !valid(key) || !out.words.emplace(std::move(key), value).second) return VIME_CORRUPT_STORE;
     }
     return VIME_OK;
@@ -88,14 +96,22 @@ vime_status Personal::read(Snapshot &out) const {
 vime_status Personal::save(const Snapshot &next, bool preview) const {
     if (path.empty()) return VIME_OK;
     std::string body;
+    bool with_ids = false;
     for (auto id : next.seen) body += "E\t" + std::to_string(id) + "\n";
     for (const auto &[k, v] : next.words) {
         body += std::to_string(k.language) + '\t' + std::to_string(k.kind) + '\t' +
                 std::to_string(v.count) + '\t' + std::to_string(v.last) + '\t' +
-                k.keys + '\t' + k.reading + '\t' + k.text + '\n';
+                k.keys + '\t' + k.reading + '\t' + k.text;
+        if (!v.uuid.empty()) {
+            if (!valid_uuid(v.uuid) || (k.kind != VIME_REGISTERED && k.kind != VIME_SHORTCUT))
+                return VIME_INVALID_INPUT;
+            body += '\t' + v.uuid;
+            with_ids = true;
+        }
+        body += '\n';
         if (body.size() > max_file) return VIME_OUT_OF_RANGE;
     }
-    body.insert(0, "VUSR1\t" + std::to_string(digest(body)) + '\n');
+    body.insert(0, (with_ids ? "VUSR2\t" : "VUSR1\t") + std::to_string(digest(body)) + '\n');
     if (body.size() > max_file) return VIME_OUT_OF_RANGE;
     if (preview) return VIME_OK;
     Temporary temp{path + ".tmp.XXXXXX"};

@@ -237,10 +237,11 @@ public:
             auto obj = require(env->CallObjectMethod(entries, at, i));
             auto reading = optional_string(obj, out.japanese ? "reading" : "pinyin", text);
             auto surface = optional_string(obj, out.japanese ? "surface" : "text", text);
+            auto id = optional_string(obj, "id", text).value_or("");
             auto kind = out.japanese ? optional_string(obj, "kind", text).value_or("") : "word";
             env->DeleteLocalRef(obj);
             if (!reading || !surface || (kind != "word" && kind != "shortcut") ||
-                !out.append(*reading, *surface, kind == "shortcut")) throw VIME_INVALID_INPUT;
+                !out.append(*reading, *surface, kind == "shortcut", std::move(id))) throw VIME_INVALID_INPUT;
         }
     }
     std::string tap(vime_host *host, Text text, bool finished) {

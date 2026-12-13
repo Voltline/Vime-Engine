@@ -14,7 +14,19 @@ struct PersonalKey {
 struct PersonalValue {
     uint32_t count;
     uint64_t last;
+    std::string uuid{};
 };
+
+inline bool valid_uuid(std::string_view value) {
+    if (value.size() != 36) return false;
+    for (size_t i = 0; i < value.size(); ++i) {
+        char c = value[i];
+        bool hyphen = i == 8 || i == 13 || i == 18 || i == 23;
+        if (hyphen ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') ||
+                                  (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
 
 using PersonalWords = std::map<PersonalKey, PersonalValue>;
 

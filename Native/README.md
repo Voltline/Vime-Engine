@@ -357,7 +357,7 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 ### Android 用户词典
 
-设置页使用 `dictionary`，`lang` 为 `zh` 或 `ja`。`list` 返回版本 1 的 JSON 词典，`save` 用完整 `archive` 字符串替换该语言的登记词。中文拼音拆成至多 16 个音节，生成全拼与首字母索引。日语读音接受罗马字、平假名和片假名，支持 `word` 与 `shortcut`。每种语言最多 1,024 项、1 MiB。列表按内容生成稳定的 UUID，编辑词条或从旧客户端导入后标识可能改变。
+设置页使用 `dictionary`，`lang` 为 `zh` 或 `ja`。`list` 返回版本 1 的 JSON 词典，`save` 用完整 `archive` 字符串替换该语言的登记词。中文拼音拆成至多 16 个音节，生成全拼与首字母索引。日语读音接受罗马字、平假名和片假名，支持 `word` 与 `shortcut`。每种语言最多 1,024 项、1 MiB。已有词条的 UUID 随登记词保存，缺少标识的文本条目才按内容生成 UUID。个人库读取 VUSR1 和 VUSR2，存在显式标识时写入 VUSR2，回退导出也会保留这些标识。
 
 `import` 合并 Vime JSON 或制表符文本。支持 UTF-8 和带字节序标记的 UTF-16。`export` 输出 JSON、中文文本或 Mozc 文本。`importScel` 将细胞词库写入中文学习记录，最多读取 32 MiB、五万条。只接受客户端缓存目录内约定前缀的临时文件。文件解析完整后再加锁合并，失败时保留原库。日语文本没有字节序标记且无法按 UTF-8 解码时尝试 Shift_JIS。macOS 文本替换词典支持二进制和 XML 属性列表，读取数组各项中的 `shortcut` 作为读音、`phrase` 作为表记。缺失字段或非法读音计入跳过数。XML 使用 Android 的流式解析器，禁用文档类型处理，不加载外部资源。词典导入上限为 4 MiB。
 
@@ -403,13 +403,15 @@ simlease history --agent vime-native-host --limit 2
 
 ### Android 键盘控制器仪器测试
 
-[构建脚本](tests/android/build.sh) 从指定的 Vime-Android 提交导出应用源码到全新临时目录，使用该版本的 `KeyboardController`、`NativeEngine`、`EngineData` 和 Android `EditText`。不改客户端工作区。包名固定为 `com.voltline.vime.nativeprobe`，只能在指定的空闲 Android 模拟器测试。脚本要求 Gradle 离线缓存、arm64-v8a、`ANDROID_HOME`、`ANDROID_NDK_HOME`、`adb` 和 `aapt`。使用上一节启用 JNI 与共享 C++ 运行时的构建目录。
+[构建脚本](tests/android/build.sh) 从指定的 Vime-Android 提交导出应用源码到全新临时目录，使用该版本的 `KeyboardController`、`NativeEngine`、`EngineData` 和 Android `EditText`。不改客户端工作区。默认包名为 `com.voltline.vime.nativeprobe`，只能在指定的空闲 Android 模拟器测试。脚本要求 Gradle 离线缓存、arm64-v8a、`ANDROID_HOME`、`ANDROID_NDK_HOME`、`adb` 和 `aapt`。使用上一节启用 JNI 与共享 C++ 运行时的构建目录。
 
 ```sh
 revision=d6b860401106053c368961e8a413146a09b1fd4b
 bash Native/tests/android/build.sh "$VIME_ANDROID" "$revision" "$dir/android" "$dir/all.vdict" "$dir/probe"
 ANDROID_SERIAL=emulator-5556 bash Native/tests/android/run.sh "$dir/probe"
 ```
+
+要运行原版 Android 回归套件，在 `build.sh` 和 `run.sh` 的第一个参数位置都加上 `--parity`。构建脚本从同一提交导出完整的 `app/src/androidTest`，使用客户端的 `-PparityDevice=true` 和 `com.voltline.vime.parity` 包名。只有设备上没有同名包时才会安装。首次运行失败时保留日志并直接退出。该套件会重置测试包内的数据。
 
 测试后台排序时，使用启用 `VIME_MODEL` 的构建目录，并在 `build.sh` 的第五个参数后追加模型目录。脚本校验词典与四份模型和分词资源的摘要。测试在同一轮主线程操作中提交旧输入框的任务、切入密码框并开始新会话，检查密码框拒绝评分、新会话只收到自己的中日文结果，并在回调中再次查询 JNI。测试的五秒预算包含模型首次载入时间，正式预算需按真机测量确定。
 

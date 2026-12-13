@@ -13,6 +13,7 @@
 #endif
 #include <ctime>
 #include <mutex>
+#include <sys/stat.h>
 
 namespace {
 using Host = std::unique_ptr<vime_host, decltype(&vime_host_close)>;
@@ -374,6 +375,12 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
         auto root = text(env, data);
         auto store = root.empty() ? std::string{} : root + "/native.vusr";
         auto cache_path = text(env, cache);
+        for (const auto *path : {&root, &cache_path}) {
+            if (path->empty()) continue;
+            if (mkdir(path->c_str(), 0700) && errno != EEXIST) return JNI_FALSE;
+            struct stat info{};
+            if (lstat(path->c_str(), &info) || !S_ISDIR(info.st_mode)) return JNI_FALSE;
+        }
         Host host(vime_host_open_with_store((directory + "/native.vdict").c_str(), cache_path.c_str(),
                                              store.empty() ? nullptr : store.c_str()), vime_host_close);
         if (!host) return JNI_FALSE;

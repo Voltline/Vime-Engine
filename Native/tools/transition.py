@@ -101,8 +101,9 @@ def current(store, tool, required):
     rows = []
     for line in lines[1:]:
         if line and not line.startswith("E\t"):
-            lang, kind, count, _, keys, reading, text = line.split("\t")
-            rows.append((int(lang), int(kind), int(count), keys, reading, text))
+            lang, kind, count, _, keys, reading, text, *identifier = line.split("\t")
+            rows.append((int(lang), int(kind), int(count), keys, reading, text,
+                         str(uuid.UUID(identifier[0])) if identifier else None))
     return rows
 
 
@@ -130,17 +131,17 @@ def export_files(inputs, rows, out):
 
     report = Counter()
     phrases, japanese, words, learned = {}, [], [], {}
-    for lang, kind, n, keys, reading, text in rows:
+    for lang, kind, n, keys, reading, text, identifier in rows:
         prior = ids.get((lang, kind, reading, text))
         if lang == ZH and kind == REGISTERED:
             key = text, pinyin_keys(reading)
             if key in phrases:
                 report["collapsed_aliases"] += 1
-            phrases[key] = dict(id=identity(prior, "zh", *key), text=text, pinyin=key[1])
+            phrases[key] = dict(id=identifier or identity(prior, "zh", *key), text=text, pinyin=key[1])
         elif lang == JA and kind in (REGISTERED, SHORTCUT):
             mode = "word" if kind == REGISTERED else "shortcut"
             original = prior["reading"] if prior else reading
-            japanese.append(dict(id=identity(prior, "ja", mode, reading, text),
+            japanese.append(dict(id=identifier or identity(prior, "ja", mode, reading, text),
                                  reading=original, surface=text, kind=mode))
         elif lang == ZH and kind == LEARNED and re.fullmatch("[a-z]+( [a-z]+)*", reading):
             key = text, reading
