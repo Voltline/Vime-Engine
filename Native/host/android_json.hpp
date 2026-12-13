@@ -66,6 +66,36 @@ public:
         return static_cast<jstring>(value);
     }
 
+    bool boolean(jobject obj, const char *key, bool fallback = false) {
+        auto get = method(object_type, "optBoolean", "(Ljava/lang/String;Z)Z");
+        auto label = require(env->NewStringUTF(key));
+        auto value = env->CallBooleanMethod(obj, get, label, jboolean(fallback));
+        env->DeleteLocalRef(label);
+        if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+        return value;
+    }
+
+    int preferences() {
+        auto get = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
+        auto flags = field(root, get, "bool");
+        int bits = 0;
+        auto apply = [&](const char *key, int bit, bool fallback = false) {
+            if (boolean(flags, key, fallback)) bits |= bit;
+        };
+        apply("vime.liveConversion", VIME_PREF_LIVE);
+        apply("vime.fullWidthSpace", VIME_PREF_WIDE_SPACE);
+        apply("vime.traditionalChinese", VIME_PREF_TRADITIONAL);
+        apply("vime.traditionalChineseTraditionalLayouts", VIME_PREF_TRADITIONAL_LAYOUTS, true);
+        apply("vime.taiwanTraditional", VIME_PREF_TAIWAN);
+        apply("vime.fuzzyRetroflex", VIME_PREF_RETROFLEX);
+        apply("vime.fuzzyNasal", VIME_PREF_NASAL);
+        apply("vime.fuzzyInitials", VIME_PREF_INITIALS);
+        apply("vime.correctionSpellingHints", VIME_PREF_SPELLING);
+        apply("vime.pinyinLookupInJapanese", VIME_PREF_PINYIN_KANJI, true);
+        apply("vime.katakanaEnglish", VIME_PREF_KATAKANA, true);
+        return bits;
+    }
+
     std::string glide(const vime_host *host) {
         array_type = require(env->FindClass("org/json/JSONArray"));
         object_value = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");

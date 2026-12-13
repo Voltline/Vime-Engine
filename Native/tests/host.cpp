@@ -28,6 +28,16 @@ int main(int argc, char **argv) {
         return json;
     };
     auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+    send("configure", "", VIME_PREF_RETROFLEX | VIME_PREF_TRADITIONAL_LAYOUTS);
+    CHECK(contains(send("type", "zongguo"), "\"text\":\"中国\""));
+    send("moveCaret", "", 3);
+    auto pending = send("configure", "", VIME_PREF_TRADITIONAL_LAYOUTS);
+    CHECK(contains(pending, "\"caret\":3") && contains(pending, "\"preedit\":\"zongguo\""));
+    send("clearComposition");
+    CHECK(!contains(send("type", "zongguo"), "\"text\":\"中国\""));
+    send("clearComposition");
+    CHECK(contains(send("setMode", "", 0, 3), "\"traditional\":true"));
+    CHECK(contains(send("setMode", "", 0, 0), "\"traditional\":false"));
     send("selectionReading", "你好", 0, 0, 0, 7);
     send("privateInput", "", 0);
     CHECK(contains(send("selectionReading", "你好"), "\"reading\":\"ni hao\""));

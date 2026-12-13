@@ -60,7 +60,8 @@ void vime_session_destroy(vime_session *session);
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
        VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024,
-       VIME_LEARNED = 2048, VIME_REGISTERED = 4096, VIME_SHORTCUT = 8192, VIME_HOLD_PREFIX = 16384 };
+       VIME_LEARNED = 2048, VIME_REGISTERED = 4096, VIME_SHORTCUT = 8192, VIME_HOLD_PREFIX = 16384,
+       VIME_FUZZY_RETROFLEX = 32768, VIME_FUZZY_NASAL = 65536, VIME_FUZZY_INITIALS = 131072 };
 
 /* All access to a store and its attached sessions is serial. A NULL path
    creates an in-memory store. NULL attachment (the default) is private:
@@ -122,6 +123,8 @@ const char *vime_live_preedit(const vime_session *session);
    default. VIME_DISPLAY_READING explicitly enables their spaced readings.
    VIME_HOLD_PREFIX keeps a partial Chinese selection in the preedit even
    at the end. Without it, end selections commit the prefix immediately.
+   VIME_FUZZY enables all three groups. The individual flags enable only
+   the specified groups. Matching candidates still report VIME_FUZZY.
    Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);

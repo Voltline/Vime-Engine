@@ -1,6 +1,23 @@
 import Foundation
 import CVimeHost
 
+public struct NativePreferences: OptionSet, Sendable {
+    public let rawValue: Int32
+    public init(rawValue: Int32) { self.rawValue = rawValue }
+
+    public static let liveConversion = Self(rawValue: Int32(VIME_PREF_LIVE))
+    public static let fullWidthSpace = Self(rawValue: Int32(VIME_PREF_WIDE_SPACE))
+    public static let traditionalChinese = Self(rawValue: Int32(VIME_PREF_TRADITIONAL))
+    public static let traditionalLayouts = Self(rawValue: Int32(VIME_PREF_TRADITIONAL_LAYOUTS))
+    public static let taiwanTraditional = Self(rawValue: Int32(VIME_PREF_TAIWAN))
+    public static let fuzzyRetroflex = Self(rawValue: Int32(VIME_PREF_RETROFLEX))
+    public static let fuzzyNasal = Self(rawValue: Int32(VIME_PREF_NASAL))
+    public static let fuzzyInitials = Self(rawValue: Int32(VIME_PREF_INITIALS))
+    public static let spellingHints = Self(rawValue: Int32(VIME_PREF_SPELLING))
+    public static let pinyinLookup = Self(rawValue: Int32(VIME_PREF_PINYIN_KANJI))
+    public static let katakanaEnglish = Self(rawValue: Int32(VIME_PREF_KATAKANA))
+}
+
 public struct NativeFrame: Decodable, Sendable {
     public struct Edit: Decodable, Sendable {
         public let insert: String?
@@ -66,6 +83,10 @@ public final class NativeSession {
         if frame.status == 5 { throw Failure.stale }
         guard frame.status == 0 else { throw Failure.engine(frame.status) }
         return frame
+    }
+
+    public func configure(_ preferences: NativePreferences) throws -> NativeFrame {
+        try send("configure", value: preferences.rawValue)
     }
 
     /// Each field starts private. Opt in only after examining its input traits.

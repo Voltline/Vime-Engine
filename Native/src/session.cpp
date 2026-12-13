@@ -167,7 +167,7 @@ struct Composition {
     // lose ordinary words displaced by corrections or mixed-language paths.
     void prepare_prefix(const Dictionary &dict, uint32_t language, size_t position) {
         if (position && position < size() &&
-            (options & (VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_FUZZY))) {
+            (options & (VIME_SPELLING | VIME_MIXED_ENGLISH | fuzzy_mask))) {
             Composition left;
             left.options = options & VIME_INITIALS;
             for (const auto &item : locks)
@@ -336,8 +336,8 @@ struct Composition {
                     return true;
                 });
             }
-            if ((options & VIME_FUZZY) && free && !required && letters <= 14) {
-                for (auto alternative : fuzzy(dictionary, query)) {
+            if ((options & fuzzy_mask) && free && !required && letters <= 14) {
+                for (auto alternative : fuzzy(dictionary, query, options)) {
                     alternative.word.cost += alternative.penalty;
                     for (const auto &prefix : prefixes)
                         frames.back().offer(prefix, alternative.word, VIME_FUZZY);
@@ -1019,7 +1019,7 @@ vime_status vime_set_options(vime_session *s, uint32_t flags) {
     if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN) {
         if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX)) return VIME_INVALID_ARGUMENT;
     } else if (s->language == VIME_ZH) {
-        if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | VIME_FUZZY | VIME_HOLD_PREFIX))
+        if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | fuzzy_mask | VIME_HOLD_PREFIX))
             return VIME_INVALID_ARGUMENT;
     } else if (chinese_layout(s->language)) {
         if (flags & ~VIME_HOLD_PREFIX) return VIME_INVALID_ARGUMENT;

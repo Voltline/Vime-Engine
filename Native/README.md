@@ -255,6 +255,14 @@ bash Native/tests/android-host.sh "$dir/android" "$dir/all.vdict" "$ANDROID_NATI
 
 iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只在指定设备的临时目录运行，结束后清除本次测试文件。
 
+### 输入偏好
+
+Swift 可调用 `try session.configure([.traditionalLayouts, .fuzzyRetroflex, .pinyinLookup, .katakanaEnglish])`。C 宿主将 `host.h` 的 `VIME_PREF_*` 组合后传给 `configure` 的 `value`。Android 继续传 `setPreferences`，读取 `engineJSON()` 中的 `bool`。每次传完整配置。
+
+- 全拼支持独立开关平翘舌、前后鼻音及 l/n、f/h 混淆。底层 `VIME_FUZZY` 仍启用全部三组，逐组设置用 `VIME_FUZZY_RETROFLEX`、`VIME_FUZZY_NASAL` 和 `VIME_FUZZY_INITIALS`。候选沿用 `VIME_FUZZY` 来源标志。
+- 全拼纠错、模糊音、日语拼音查字和片假名英语从下一段输入生效。当前输入、光标、音节锁定和未确认的选词保留。繁简、台湾字形、日语实时转换与空格宽度可以立即切换。注音、仓颉、速成和粤拼共用独立繁简开关。
+- 这里的设置只控制原生宿主支持的上述选项。模型重排、时区、双拼方案等仍需调用方单独接入。
+
 ### 输入框隔离与学习确认
 
 每次 `startInput` 都清空前一输入框的会话并断开个人词库。默认不读写个人文件。确认输入框允许学习后，Swift 调用 `startInput(allowLearning: true)`，Android 在 `startInput()` 之后调用 `call("privateInput", 0, "")`。切换为私密模式用 `privateInput(1)`。进入下一个普通输入框时会重新读取文件，损坏的文件返回 `VIME_CORRUPT_STORE` 并保持私密模式。

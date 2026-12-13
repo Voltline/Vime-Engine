@@ -1,6 +1,7 @@
 #include <vime/host.h>
 #include "dictionary.hpp"
 #include "caret.hpp"
+#include "chinese.hpp"
 #include "kana.hpp"
 #include "presentation.hpp"
 #include "android_commands.hpp"
@@ -75,6 +76,58 @@ struct vime_host {
     int language = 0, chinese = 0, korean = 0;
     uint32_t layout = VIME_ZH;
     bool traditional = false, live = false, private_input = true;
+    int preferences = VIME_PREF_TRADITIONAL_LAYOUTS;
+    bool explicit_script = false;
+    uint32_t applied_options = 0;
+
+    int script_bit(int code) const {
+        return code == 3 || code == 4 || code == 5 || code == 7
+            ? VIME_PREF_TRADITIONAL_LAYOUTS : VIME_PREF_TRADITIONAL;
+    }
+
+    uint32_t script(int code) const {
+        if (!(preferences & script_bit(code))) return explicit_script ? VIME_SIMPLIFIED : VIME_ORIGINAL;
+        if (code == 7) return VIME_HONG_KONG;
+        return preferences & VIME_PREF_TAIWAN ? VIME_TAIWAN : VIME_TRADITIONAL;
+    }
+
+    uint32_t options(uint32_t target) const {
+        uint32_t flags = 0;
+        if (target == VIME_ROMAJI) {
+            if (preferences & VIME_PREF_PINYIN_KANJI) flags |= VIME_PINYIN_KANJI;
+            if (preferences & VIME_PREF_KATAKANA) flags |= VIME_MIXED_ENGLISH;
+        } else if (chinese_layout(target)) {
+            flags |= VIME_HOLD_PREFIX;
+            if (target == VIME_NINE_KEY || target == VIME_SHUANGPIN) flags |= VIME_DISPLAY_READING;
+            if (target == VIME_ZH) {
+                if (preferences & VIME_PREF_RETROFLEX) flags |= VIME_FUZZY_RETROFLEX;
+                if (preferences & VIME_PREF_NASAL) flags |= VIME_FUZZY_NASAL;
+                if (preferences & VIME_PREF_INITIALS) flags |= VIME_FUZZY_INITIALS;
+                if (preferences & VIME_PREF_SPELLING) flags |= VIME_SPELLING;
+            }
+        }
+        return flags;
+    }
+
+    // Never invalidate a commit receipt just because a setting changed.
+    // Only replace phonetic options before starting the next reading.
+    vime_status prepare() {
+        const auto flags = options(layout);
+        if (flags == applied_options || composing()) return VIME_OK;
+        auto status = vime_set_options(session.get(), flags);
+        if (status == VIME_OK) applied_options = flags;
+        return status;
+    }
+
+    vime_status configure(int bits) {
+        if (bits < 0 || bits >= (VIME_PREF_KATAKANA << 1)) return VIME_INVALID_ARGUMENT;
+        preferences = bits;
+        explicit_script = true;
+        live = bits & VIME_PREF_LIVE;
+        traditional = bits & script_bit(chinese);
+        if (active() == 0) return vime_set_script(session.get(), script(chinese));
+        return VIME_OK;
+    }
     std::optional<uint32_t> highlighted;
     std::string response;
     KanaPad pad;
@@ -180,12 +233,11 @@ struct vime_host {
         if (status != VIME_OK) return status;
         Session fresh(raw, vime_session_destroy);
         if (!private_input) vime_session_set_store(raw, store.get());
+        auto flags = options(next);
+        if (flags && (status = vime_set_options(raw, flags)) != VIME_OK) return status;
         if (target == 0 && !english) {
-            uint32_t options = VIME_HOLD_PREFIX;
-            if (next == VIME_SHUANGPIN || next == VIME_NINE_KEY) options |= VIME_DISPLAY_READING;
-            if ((status = vime_set_options(raw, options)) != VIME_OK) return status;
-            if (chinese != code) traditional = code == 3 || code == 4 || code == 5 || code == 7;
-            if (traditional) vime_set_script(raw, code == 7 ? VIME_HONG_KONG : VIME_TRADITIONAL);
+            if ((status = vime_set_script(raw, script(code))) != VIME_OK) return status;
+            traditional = preferences & script_bit(code);
             chinese = code;
         }
         if (target == 2 && !english) korean = code;
@@ -193,12 +245,15 @@ struct vime_host {
         session = std::move(fresh);
         language = target;
         layout = next;
+        applied_options = flags;
         return VIME_OK;
     }
 
     vime_status type(std::string_view text, Edits &edits) {
         auto *s = session.get();
-        auto status = vime_type(s, text.data(), text.size());
+        auto status = prepare();
+        if (status != VIME_OK) return status;
+        status = vime_type(s, text.data(), text.size());
         if (status == VIME_OK && active() == 3) edits.direct(s);
         return status;
     }
@@ -234,6 +289,7 @@ struct vime_host {
             if (status != VIME_OK) return status;
             Session fresh(tmp, vime_session_destroy);
             if (!private_input) vime_session_set_store(tmp, store.get());
+            if ((status = vime_set_options(tmp, applied_options)) != VIME_OK) return status;
             status = vime_type(tmp, new_text.c_str(), new_text.size());
             if (status != VIME_OK) return status;
             session.swap(fresh);
@@ -303,6 +359,7 @@ struct vime_host {
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
         if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "configure") return configure(value);
         if (cmd == "dismissSuggestions") {
             if (active() == 3) reset();
             return VIME_OK;
@@ -312,7 +369,9 @@ struct vime_host {
             auto [surface, reading] = selection_reading(s, text);
             if (reading.empty()) return VIME_INVALID_INPUT;
             if (value) {
-                auto status = active() == 1 ? vime_type(s, reading.c_str(), reading.size()) :
+                auto status = prepare();
+                if (status != VIME_OK) return status;
+                status = active() == 1 ? vime_type(s, reading.c_str(), reading.size()) :
                                              vime_reconvert(s, surface.c_str());
                 if (status != VIME_OK) return status;
                 original_selection = text;
@@ -423,7 +482,8 @@ struct vime_host {
         if (cmd == "space" || cmd == "spaceAlternate") {
             if (!composing()) {
                 reset();
-                edits.insert(cmd == "spaceAlternate" ? "　" : " ");
+                const bool wide = (active() == 1 && (preferences & VIME_PREF_WIDE_SPACE)) != (cmd == "spaceAlternate");
+                edits.insert(wide ? "　" : " ");
                 return VIME_OK;
             }
             auto n = std::min(60u, vime_candidate_count(s));
@@ -475,12 +535,13 @@ struct vime_host {
         if (cmd == "setRange") return vime_set_range(s, uint32_t(value));
         if (cmd == "chooseSyllable") return vime_lock_syllable(s, text);
         if (cmd == "lockNext") return vime_lock_next(s, text);
-        if (cmd == "setLiveConversion") { live = value != 0; return VIME_OK; }
-        if (cmd == "togglePrimaryVariant" && active() == 0) {
-            auto status = vime_set_script(s, traditional ? VIME_SIMPLIFIED : VIME_TRADITIONAL);
-            if (status == VIME_OK) traditional = !traditional;
-            return status;
+        if (cmd == "setLiveConversion") {
+            live = value != 0;
+            preferences = live ? preferences | VIME_PREF_LIVE : preferences & ~VIME_PREF_LIVE;
+            return VIME_OK;
         }
+        if (cmd == "togglePrimaryVariant" && active() == 0)
+            return configure(preferences ^ script_bit(chinese));
         if (cmd == "kana" || cmd == "kanaModifier" || cmd == "kanaUndo")
             return kana(cmd, value, extra, edits);
         if (cmd == "kanaAdvance") return VIME_OK;

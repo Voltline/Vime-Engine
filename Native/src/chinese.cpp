@@ -103,22 +103,23 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
         [](const auto &a, const auto &b) { return a.cost < b.cost; })->keys;
 }
 
-std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input) {
+std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input, uint32_t options) {
     // One ambiguous initial or final per word. Verify the actual syllable
     // boundary on the dictionary side, e.g. don't treat the n in an as l.
-    struct Pair { std::string_view a, b; bool onset; };
+    struct Pair { std::string_view a, b; uint32_t group; };
     static constexpr Pair pairs[] = {
-        {"z", "zh", true}, {"s", "sh", true}, {"c", "ch", true},
-        {"l", "n", true}, {"f", "h", true}, {"an", "ang", false},
-        {"en", "eng", false}, {"in", "ing", false}
+        {"z", "zh", VIME_FUZZY_RETROFLEX}, {"s", "sh", VIME_FUZZY_RETROFLEX}, {"c", "ch", VIME_FUZZY_RETROFLEX},
+        {"l", "n", VIME_FUZZY_INITIALS}, {"f", "h", VIME_FUZZY_INITIALS},
+        {"an", "ang", VIME_FUZZY_NASAL}, {"en", "eng", VIME_FUZZY_NASAL}, {"in", "ing", VIME_FUZZY_NASAL}
     };
     std::vector<Correction> result;
     for (const auto &pair : pairs) {
+        if (!(options & (VIME_FUZZY | pair.group))) continue;
         for (auto from : {pair.a, pair.b}) {
             const auto to = from == pair.a ? pair.b : pair.a;
             for (size_t pos = 0; (pos = input.find(from, pos)) != input.npos; ++pos) {
                 auto key = std::string(input).replace(pos, from.size(), to);
-                const auto boundary = pair.onset ? pos : pos + to.size();
+                const auto boundary = pair.group != VIME_FUZZY_NASAL ? pos : pos + to.size();
                 int count = 0;
                 dict.lookup(VIME_ZH, key, false, false, [&](const Word &word) {
                     if (boundary && boundary < key.size() &&

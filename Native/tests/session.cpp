@@ -483,6 +483,24 @@ static void chinese_edits(vime_dictionary *d) {
     CHECK(select(s, get(s)) == "中国");
     type(s, "lihao");
     CHECK(select(s, get(s)) == "你好");
+    auto grouped = [&](uint32_t group, const char *keys, const char *word, bool expected) {
+        CHECK(vime_set_options(s, group) == VIME_OK);
+        type(s, keys);
+        bool matched = false;
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            vime_candidate c{};
+            CHECK(vime_candidate_at(s, i, &c) == VIME_OK);
+            if (std::string_view(c.text) == word && vime_candidate_flags(s, c.revision, i) == VIME_FUZZY)
+                matched = true;
+        }
+        CHECK(matched == expected);
+        vime_reset(s);
+    };
+    for (auto group : {VIME_FUZZY_RETROFLEX, VIME_FUZZY_NASAL, VIME_FUZZY_INITIALS}) {
+        grouped(group, "zongguo", "中国", group == VIME_FUZZY_RETROFLEX);
+        grouped(group, "ang", "安", group == VIME_FUZZY_NASAL);
+        grouped(group, "lihao", "你好", group == VIME_FUZZY_INITIALS);
+    }
     vime_session_destroy(s);
 }
 

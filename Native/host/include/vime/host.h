@@ -19,6 +19,16 @@ vime_host *vime_host_open_cached(const char *dictionary_path, const char *privat
 vime_host *vime_host_open_with_store(const char *dictionary_path, const char *private_cache_directory,
                                      const char *personal_store_path);
 void vime_host_close(vime_host *host);
+
+/* "configure" accepts these bits as value. It replaces the previous
+   preferences. Phonetic changes take effect on the next composition.
+   Traditional defaults apply to Bopomofo, Cangjie, Quick and Jyutping. */
+enum {
+    VIME_PREF_LIVE = 1, VIME_PREF_WIDE_SPACE = 2, VIME_PREF_TRADITIONAL = 4,
+    VIME_PREF_TRADITIONAL_LAYOUTS = 8, VIME_PREF_TAIWAN = 16,
+    VIME_PREF_RETROFLEX = 32, VIME_PREF_NASAL = 64, VIME_PREF_INITIALS = 128,
+    VIME_PREF_SPELLING = 256, VIME_PREF_PINYIN_KANJI = 512, VIME_PREF_KATAKANA = 1024
+};
 const char *vime_host_send(vime_host *host, const char *command, int32_t value,
                            int32_t extra, const char *text, uint64_t revision);
 

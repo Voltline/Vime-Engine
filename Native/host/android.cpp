@@ -73,6 +73,10 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key != "setPreferences" && key != "keyInfo" && key != "setMode" && key != "state")
             pending_learning = false;
         if (key == "privateInput") pending_learning = value == 0;
+        if (key == "setPreferences") {
+            const int bits = vime::AndroidJSON(env, argument).preferences();
+            return result(env, vime_host_send(host, "configure", bits, 0, "", 0));
+        }
         if (key == "glide") return result(env, vime::AndroidJSON(env, argument).glide(host).c_str());
         if (key == "selectionReading") {
             auto selected = text(env, vime::AndroidJSON(env, argument).string("text"));
