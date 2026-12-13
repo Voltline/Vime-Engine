@@ -51,8 +51,19 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
                                 vime_session **out);
 void vime_session_destroy(vime_session *session);
 
-enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8 };
-/* Opt in on an empty full-pinyin session. Corrections retain the original input length. */
+enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
+       VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64 };
+/* Search results borrow text until the callback returns. Hosts apply emoji tone
+   preference and platform availability after ranking. */
+vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *query, uint32_t limit,
+                              vime_word_callback callback, void *context);
+vime_status vime_japanese_next(const vime_dictionary *dictionary, const char *preceding, uint32_t limit,
+                               vime_word_callback callback, void *context);
+/* Calendar candidates use a host-provided local date (YYYYMMDD), zero disables. */
+vime_status vime_set_date(vime_session *session, uint32_t date);
+/* A read-only preview. No insertion is performed. */
+const char *vime_live_preedit(const vime_session *session);
+/* Opt in on an empty full-pinyin or romaji session. Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
 enum { VIME_ORIGINAL, VIME_SIMPLIFIED, VIME_TRADITIONAL, VIME_TAIWAN, VIME_HONG_KONG };

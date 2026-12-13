@@ -147,7 +147,67 @@ def table(path):
             yield parts[0], parts[1], parts[2] if len(parts) >= 3 else ""
 
 
-def japanese(source):
+def translations(path):
+    mapping = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#") or "\t" not in line:
+            continue
+        char, values = line.split("\t", 1)
+        if len(char) == 1:
+            mapping[char] = values.split()[0]
+    return str.maketrans(mapping)
+
+
+def emoji_words(source, readings, chinese):
+    import xml.etree.ElementTree as ET
+    catalog = json.loads(source("EmojiCatalog.json").read_text())
+    spelling = {}
+    for group in catalog["groups"]:
+        for item in group["items"]:
+            symbol = item["text"]
+            if any(0x1f3fb <= ord(c) <= 0x1f3ff for c in symbol):
+                continue
+            spelling[symbol.replace("\ufe0f", "")] = symbol
+            words = re.findall("[a-z]+", item["name"].lower())
+            for i, key in enumerate(words):
+                yield "emoji", key, symbol, i + len(words), ""
+            if len(words) > 1:
+                yield "emoji", "".join(words), symbol, 0, ""
+    if chinese:
+        for name in ("ChineseEmojiHans.tsv", "ChineseEmojiHant.tsv", "ChineseEmojiPinyin.tsv"):
+            for line in source(name).read_text(encoding="utf-8").splitlines():
+                if line.startswith("#") or "\t" not in line:
+                    continue
+                key, symbols = line.split("\t", 1)
+                for i, symbol in enumerate(symbols.split()):
+                    if symbol.replace("\ufe0f", "") in spelling:
+                        yield "emoji", "".join(key.lower().split()), symbol, i, ""
+    if readings is None:
+        return
+    for name in ("annotations", "annotationsDerived"):
+        for element in ET.parse(source("ja-" + name + ".xml")).iter("annotation"):
+            symbol = spelling.get(element.attrib["cp"])
+            if not symbol or not element.text or element.text in ("↑↑↑", "∅∅∅"):
+                continue
+            for keyword in element.text.split("|"):
+                term = "".join(keyword.lower().split())
+                key = "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in term)
+                if not key:
+                    continue
+                weight = 0 if element.get("type") == "tts" else 10
+                yield "emoji", key, symbol, weight, ""
+                if term in readings:
+                    yield "emoji", readings[term][1], symbol, weight + 1, ""
+
+
+def japanese(source, readings):
+    simplified = translations(source("TSCharacters.txt"))
+    traditional = translations(source("JPShinjitaiCharacters.txt"))
+    spellings = {}
+    for word, syllables, _ in mandarin(source):
+        spellings.setdefault(word, "".join(syllables))
+    han = re.compile("[㐀-鿿]{1,8}")
+    next_words = {}
     # Inflected forms retain the source's distinct left and right classes.
     classes = source("id.def").read_text(encoding="utf-8").splitlines()
     if any(int(line.split(" ", 1)[0]) != i for i, line in enumerate(classes)):
@@ -164,12 +224,40 @@ def japanese(source):
                     continue
                 if int(left) >= len(classes) or int(right) >= len(classes):
                     raise ValueError(f"Invalid class in {name}")
-                yield "ja", reading, text, int(weight), f"{left}\t{right}"
+                value = int(weight)
+                yield "ja", reading, text, value, f"{left}\t{right}"
+                if value <= 6000 and len(text) <= 12:
+                    if text not in readings or value < readings[text][0]:
+                        readings[text] = value, reading
+                if value < 3800 and 1 <= len(text) <= 6 and not text.isascii():
+                    category = classes[int(left)].split(" ", 1)[1].split(",")[0]
+                    if category in ("名詞", "動詞", "形容詞", "助詞", "助動詞", "接続詞"):
+                        next_words.setdefault(category, []).append((value, text, reading, left, right))
+                if value > 7200 or 1921 <= int(left) <= 1924 or not han.fullmatch(text):
+                    continue
+                zh = text.translate(traditional).translate(simplified)
+                code = spellings.get(zh) or "".join(spellings.get(c, "?") for c in zh)
+                if code.isascii() and code.isalpha():
+                    yield "jpinyin", reading, text, value, code
+    for group in next_words.values():
+        for weight, text, reading, left, right in sorted(group)[:256]:
+            yield "jaNext", reading, text, weight, f"{left}\t{right}"
+
+
+def english(source):
+    for line in source("EnglishGlideLexicon.txt").read_text(encoding="utf-8").splitlines():
+        word, frequency = line.split("\t")
+        if re.fullmatch("[a-zA-Z]{2,32}", word):
+            yield "latin", word.lower(), word, int(frequency) * 23, ""
 
 
 def records(layouts, source, scheme):
+    readings = {} if "ja" in layouts else None
     if "ja" in layouts:
-        yield from japanese(source)
+        yield from japanese(source, readings)
+    if "ja" in layouts and "zh" not in layouts:
+        yield from english(source)
+    yield from emoji_words(source, readings, bool(layouts.intersection(ZH)))
     if not layouts.intersection(LAYOUTS):
         return
     # Conversion tables are data, compiled to the same lookup format. Keep
@@ -185,10 +273,7 @@ def records(layouts, source, scheme):
                 if key and values.split() and not any(c.isspace() for c in key):
                     yield mode, key, values.split()[0], 0, ""
     if "zh" in layouts:
-        for line in source("EnglishGlideLexicon.txt").read_text(encoding="utf-8").splitlines():
-            word, frequency = line.split("\t")
-            if re.fullmatch("[a-zA-Z]{2,32}", word):
-                yield "latin", word.lower(), word, int(frequency) * 23, ""
+        yield from english(source)
     if layouts.intersection(ZH):
         for text, syllables, weight in mandarin(source):
             reading = " ".join(syllables)

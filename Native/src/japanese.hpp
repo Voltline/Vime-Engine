@@ -11,6 +11,16 @@ struct KanaInput {
     std::vector<uint32_t> ends{0};
 };
 
+struct JapaneseChoice {
+    std::string text;
+    std::string reading;
+    uint32_t flags;
+    uint32_t cost;
+    size_t rank;
+};
+bool valid_date(uint32_t date);
+std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
+                                         uint32_t options, uint32_t date);
 bool transcribe(KanaInput &input, bool romaji);
 std::string encode(std::u32string_view text);
 } // namespace vime

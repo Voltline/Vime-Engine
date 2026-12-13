@@ -26,8 +26,8 @@ static bool parse(std::string_view line, Entry &entry) {
     const auto *end = line.data() + std::min(split, line.size());
     const auto result = std::from_chars(line.data(), end, entry.cost);
     if (result.ec != std::errc{} || result.ptr != end) return false;
-    if (entry.language == VIME_JA) {
-        if (entry.reading.find(' ') != line.npos || !entry.prepare(fields[1])) return false;
+    if (entry.language == VIME_JA || entry.language == ja_next) {
+        if (entry.reading.find(' ') != line.npos || !entry.prepare(entry.language == ja_next ? "next" : fields[1])) return false;
         if (split == line.npos) return true;
         auto ids = line.substr(split + 1);
         const auto tab = ids.find('\t');

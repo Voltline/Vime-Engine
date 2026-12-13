@@ -211,5 +211,54 @@
     "path": "src/data/dictionary_oss/dictionary09.txt",
     "license": "Mozc BSD-3-Clause; NAIST IPAdic and ICOT terms",
     "sha256": "4e5fcd4cbfbf11395166a37b506f547fc54d20edc0884f5184ecd3fc705f0d9a"
+  },
+  "JPShinjitaiCharacters.txt": {
+    "repo": "BYVoid/OpenCC",
+    "ref": "025f371dc76b598d77384fbdab90c937471844d8",
+    "path": "data/dictionary/JPShinjitaiCharacters.txt",
+    "license": "Apache-2.0",
+    "sha256": "12cec7250b873ef52b36d8f92218d4f92c0aaf5d8cd7c58fe42d9785bdcdc43a"
+  },
+  "ja-annotations.xml": {
+    "repo": "unicode-org/cldr",
+    "ref": "04675a30359efd9b9f734674d62cf36b01f7bac8",
+    "path": "common/annotations/ja.xml",
+    "license": "Unicode-3.0",
+    "sha256": "74b6889ca7ad882b547e388a1e36a576ab4bdf00d12f59381eea286be44b15d3"
+  },
+  "ja-annotationsDerived.xml": {
+    "repo": "unicode-org/cldr",
+    "ref": "04675a30359efd9b9f734674d62cf36b01f7bac8",
+    "path": "common/annotationsDerived/ja.xml",
+    "license": "Unicode-3.0",
+    "sha256": "9e0c15fb0eeae7c7dd088cd082bcf55580a156a0e6b569f2ebc251b7b06c628f"
+  },
+  "EmojiCatalog.json": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/EmojiCatalog.json",
+    "license": "Unicode-3.0",
+    "sha256": "92b3ed8b5425925c77f9f2cc8b1962e7cf60fe39a62c0cb864bd6ec8ae276cf9"
+  },
+  "ChineseEmojiHans.tsv": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/ChineseEmojiHans.tsv",
+    "license": "Unicode-3.0",
+    "sha256": "26c88b7ebe8d9c2a70cc6d82cee6129bc6de63a5d0cb26a3ad978a44a5788cbb"
+  },
+  "ChineseEmojiHant.tsv": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/ChineseEmojiHant.tsv",
+    "license": "Unicode-3.0",
+    "sha256": "d6850d775ebc59915504c06cc1b236af857ff6219bd75b65d956f5d661c8fa70"
+  },
+  "ChineseEmojiPinyin.tsv": {
+    "repo": "Voltline/Vime",
+    "ref": "c288d771ee2648c40734bd2ccf8c6e740d870127",
+    "path": "Shared/Resources/ChineseEmojiPinyin.tsv",
+    "license": "Unicode-3.0 and MIT",
+    "sha256": "8cc0f5ef86d810dbcd24f4b5b928302359d6514896b960b8f365d5eb80629405"
   }
 }

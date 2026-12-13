@@ -167,6 +167,54 @@ static void romaji(vime_dictionary *d) {
     vime_session_destroy(fresh);
 }
 
+static void japanese_extras(vime_dictionary *d) {
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+    CHECK(vime_set_date(s, 20230229) == VIME_INVALID_ARGUMENT);
+    CHECK(vime_set_date(s, 20240229) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
+    type(s, "tushuguan");
+    CHECK(vime_live_preedit(s) == "図書館"sv);
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_PINYIN_KANJI);
+    CHECK(get(s).reading == "としょかん"sv && get(s).consumed == 9);
+    CHECK(select(s, get(s)) == "図書館");
+    type(s, "kanji");
+    CHECK(vime_live_preedit(s) == "漢字"sv && vime_preedit(s) == "かんじ"sv);
+    CHECK(select(s, get(s)) == "漢字");
+    type(s, "Swiftnihongo");
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_MIXED_ENGLISH);
+    CHECK(select(s, get(s)) == "Swift日本語");
+    type(s, "123");
+    CHECK(select(s, get(s, 2)) == "一二三");
+    type(s, "ashita");
+    bool matched = false;
+    for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+        const auto item = get(s, i);
+        if (vime_candidate_flags(s, item.revision, i) != VIME_CALENDAR) continue;
+        CHECK(select(s, item) == "2024年3月1日");
+        matched = true;
+        break;
+    }
+    CHECK(matched);
+    vime_session_destroy(s);
+
+    std::vector<std::string> results;
+    auto collect = [](void *ctx, const char *text, const char *, uint32_t) {
+        static_cast<std::vector<std::string> *>(ctx)->emplace_back(text);
+    };
+    for (auto term : {"neko", "ネコ", "ねこ", "Cat"}) {
+        results.clear();
+        CHECK(vime_emoji_search(d, term, 1, collect, &results) == VIME_OK);
+        CHECK(results.size() == 1 && results[0] == "🐈");
+    }
+    results.clear();
+    CHECK(vime_emoji_search(d, "cat", 2, collect, &results) == VIME_OK);
+    CHECK(results.size() == 2 && results[1] == "🐱");
+    results.clear();
+    CHECK(vime_japanese_next(d, "日本", 2, collect, &results) == VIME_OK);
+    CHECK(results.size() == 2 && results[0] == "を" && results[1] == "は");
+}
+
 static void invalid(vime_session *s) {
     vime_reset(s);
     type(s, "ni");
@@ -406,6 +454,7 @@ int main(int argc, char **argv) {
     chinese_layouts(mapped);
     chinese_edits(mapped);
     romaji(mapped);
+    japanese_extras(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

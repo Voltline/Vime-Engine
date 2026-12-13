@@ -19,10 +19,10 @@ constexpr uint32_t format_version = 3;
 constexpr uint32_t max_classes = 4096;
 constexpr std::string_view language_names[] = {
     "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping",
-    "s2t", "t2s", "tw", "twvar", "hk", "latin", "initials", "romaji"
+    "s2t", "t2s", "tw", "twvar", "hk", "latin", "initials", "romaji", "jpinyin", "emoji", "jaNext"
 };
 
-enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin, initials };
+enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin, initials, jpinyin = 18, emoji, ja_next };
 static_assert(language_names[VIME_ROMAJI] == "romaji");
 static_assert(language_names[latin] == "latin");
 
@@ -40,8 +40,9 @@ struct Word {
     uint64_t breaks;
 
     // Japanese words store two grammar class IDs instead of a boundary mask.
-    uint32_t left() const { return language == VIME_JA ? uint32_t(breaks) : 0; }
-    uint32_t right() const { return language == VIME_JA ? uint32_t(breaks >> 32) : 0; }
+    bool inflected() const { return language == VIME_JA || language == ja_next; }
+    uint32_t left() const { return inflected() ? uint32_t(breaks) : 0; }
+    uint32_t right() const { return inflected() ? uint32_t(breaks >> 32) : 0; }
 };
 
 struct Entry {

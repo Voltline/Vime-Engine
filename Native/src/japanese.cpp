@@ -82,6 +82,10 @@ bool transcribe(KanaInput &input, bool romaji) {
             emit({&c, 1}, ++i);
             continue;
         }
+        if ((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z')) {
+            emit({&c, 1}, ++i);
+            continue;
+        }
         if (!romaji || ((c < U'a' || c > U'z') && c != U'-')) return false;
         char32_t next = i + 1 < keys.size() ? keys[i + 1] : 0;
         if (c == U'n' && vowels.find(next) == vowels.npos) {
@@ -112,5 +116,80 @@ bool transcribe(KanaInput &input, bool romaji) {
     input.display = encode(input.kana);
     if (pending_n) input.display.replace(input.display.size() - 3, 3, "n");
     return true;
+}
+static int month_length(int year, int month) {
+    static constexpr int days[] = {0,31,28,31,30,31,30,31,31,30,31,30,31};
+    const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    return days[month] + (month == 2 && leap);
+}
+
+bool valid_date(uint32_t date) {
+    const auto month = date / 100 % 100, day = date % 100;
+    return date >= 10101 && date <= 99991231 && month >= 1 && month <= 12 &&
+           day >= 1 && int(day) <= month_length(date / 10000, month);
+}
+
+static std::string date_text(uint32_t date, int delta) {
+    int year = int(date / 10000), month = int(date / 100 % 100), day = int(date % 100) + delta;
+    if (day > month_length(year, month)) {
+        day = 1;
+        if (++month > 12) { ++year; month = 1; }
+    } else if (!day) {
+        if (!--month) { --year; month = 12; }
+        day = month_length(year, month);
+    }
+    return std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
+}
+
+std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
+                                         uint32_t options, uint32_t date) {
+    std::vector<JapaneseChoice> result;
+    if (input.keys.empty()) return result;
+    const auto reading = encode(input.kana);
+    const auto original = encode(input.keys);
+    if (options & VIME_PINYIN_KANJI && original.size() <= max_reading &&
+        original.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == original.npos) {
+        bool whole = false;
+        dict.lookup(VIME_JA, reading, false, false, [&](const Word &) { whole = true; return false; });
+        bool strong = original.find_first_of("q") != original.npos;
+        for (auto clue : {"xi", "xu", "zh", "lv", "nv", "uang", "iang", "iong"})
+            strong |= original.find(clue) != original.npos;
+        for (size_t i = 1; i < input.kana.size(); ++i) strong |= input.kana[i - 1] < 128;
+        if (!whole) {
+            for (auto pair : {"ia", "ie", "io", "ua", "ue", "uo"})
+                strong |= original.find(pair) != original.npos;
+        }
+        if (strong || original.size() >= 6)
+            dict.lookup(jpinyin, original, false, false, [&](const Word &word) {
+                if (!strong && (word.text.size() < 6 || word.cost > 5600)) return true;
+                result.push_back({std::string(word.text), std::string(word.reading),
+                                  VIME_PINYIN_KANJI, word.cost, (strong ? 0 : 3) + result.size()});
+                return result.size() < (strong ? 5 : 2);
+            });
+    }
+    if (date && (reading == "きょう" || reading == "あした" || reading == "きのう")) {
+        const int delta = reading == "きのう" ? -1 : reading == "あした" ? 1 : 0;
+        result.push_back({date_text(date, delta), reading, VIME_CALENDAR, 5000, 2});
+    }
+    if (original.find_first_not_of("0123456789") == original.npos) {
+        std::u32string wide, numerals;
+        for (auto c : input.keys) {
+            wide += c + 0xfee0;
+            numerals += U"〇一二三四五六七八九"[c - U'0'];
+        }
+        result.push_back({original, original, VIME_LITERAL, 0, 0});
+        result.push_back({encode(wide), original, VIME_LITERAL, 1, 1});
+        result.push_back({encode(numerals), original, VIME_LITERAL, 2, 2});
+    } else {
+        std::u32string katakana(input.kana);
+        for (auto &c : katakana) if (c >= U'ぁ' && c <= U'ゖ') c += 0x60;
+        if (std::all_of(input.kana.begin(), input.kana.end(), [](auto c) { return c >= 128; })) {
+            result.push_back({reading, reading, VIME_LITERAL, 14000, 6});
+            result.push_back({encode(katakana), reading, VIME_LITERAL, 15000, 7});
+        }
+        if (options & VIME_MIXED_ENGLISH)
+            result.push_back({original, original, VIME_LITERAL, 18000, 8});
+    }
+    return result;
 }
 } // namespace vime

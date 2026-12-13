@@ -23,6 +23,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
     auto end = action.data() + action.size();
     auto result = std::from_chars(action.data() + pos + 1, end, value);
     if (result.ec != std::errc{} || result.ptr != end) return VIME_INVALID_ARGUMENT;
+    if (command == ":date") return vime_set_date(s, value);
     if (command == ":script") return vime_set_script(s, value);
     if (command == ":options") return vime_set_options(s, value);
     if (command == ":range") return vime_set_range(s, value);
@@ -44,6 +45,14 @@ int main(int argc, char **argv) {
         return 1;
     }
     const std::string_view lang = argv[2];
+    if (lang == "emoji" || lang == "jaNext") {
+        auto query = lang == "emoji" ? vime_emoji_search : vime_japanese_next;
+        auto status = query(dictionary, argv[3], 12, [](void *, const char *word, const char *reading, uint32_t cost) {
+            std::cout << word << '\t' << reading << '\t' << cost << '\n';
+        }, nullptr);
+        vime_dictionary_close(dictionary);
+        return status == VIME_OK ? 0 : 1;
+    }
     vime_session *s;
     uint32_t layout = 0;
     for (uint32_t i = 1; i < std::size(vime::language_names); ++i)

@@ -32,12 +32,13 @@ struct Frame {
     // surfaces are the same. Only the cheapest spelling is shown.
     std::vector<Path> states{};
 
-    void connect(const Dictionary &dictionary, const Path &prefix, const Word &word) {
+    void connect(const Dictionary &dictionary, const Path &prefix, const Word &word, uint32_t flags = 0) {
         const auto cost = prefix.cost + word.cost + dictionary.transition(prefix.right, word.left());
         constexpr size_t width = 24;
         if (states.size() == width && states.back().cost < cost) return;
         Path path{cost, prefix.text + std::string(word.text), prefix.reading};
         path.right = word.right();
+        path.flags = prefix.flags | flags;
         if (!path.reading.empty()) path.reading += ' ';
         path.reading += word.reading;
         const auto same = std::find_if(states.begin(), states.end(), [&](const Path &item) {
@@ -81,6 +82,8 @@ struct Frame {
 struct Composition {
     uint32_t options = 0;
     std::optional<KanaInput> japanese;
+    std::vector<Path> choices;
+    uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
     std::string suffix(uint32_t consumed) const {
         if (japanese) return encode(std::u32string_view(japanese->keys).substr(consumed));
@@ -119,7 +122,7 @@ struct Composition {
         return n && frames[n].separator ? n - 1 : n;
     }
 
-    void extend(const Dictionary &dictionary, uint32_t language, char32_t key) {
+    void extend(const Dictionary &dictionary, uint32_t language, char32_t key, const KanaInput *input = nullptr) {
         const size_t width = key < 128 ? 1 : key < 0x800 ? 2 : key < 0x10000 ? 3 : 4;
         frames.push_back({separator(language, key), frames.back().byte_end + width, {}});
         if (frames.back().separator) return;
@@ -134,6 +137,38 @@ struct Composition {
                         frames.back().connect(dictionary, prefix, word);
                     return true;
                 });
+            }
+            if (input && input->ends[size()]) {
+                auto end = input->ends[size()];
+                auto start = end;
+                bool digits = true;
+                while (start && end - start < 32) {
+                    const auto c = input->keys[start - 1];
+                    if (c >= U'0' && c <= U'9') { --start; continue; }
+                    if (!(options & VIME_MIXED_ENGLISH) || !((c >= U'a' && c <= U'z') ||
+                                                          (c >= U'A' && c <= U'Z'))) break;
+                    digits = false;
+                    --start;
+                }
+                for (size_t i = size(); i > 0 && start < end; --i) {
+                    const auto begin = input->ends[i - 1];
+                    if (!begin && i > 1) continue;
+                    if (begin < start) break;
+                    const auto &prefixes = i == 1 ? frames[0].paths : frames[i - 1].states;
+                    if (prefixes.empty()) continue;
+                    auto literal = encode(std::u32string_view(input->keys).substr(begin, end - begin));
+                    auto lower = literal;
+                    for (char &c : lower) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                    uint32_t cost = digits ? 1000 : 18000;
+                    dictionary.lookup(latin, lower, false, false, [&](const Word &word) {
+                        cost = literal != lower ? 4000 : 3000 + word.cost;
+                        return false;
+                    });
+                    if (literal != lower && cost == 18000) cost = 12000 + uint32_t(literal.size() * 500);
+                    for (const auto &prefix : prefixes)
+                        frames.back().connect(dictionary, prefix, {VIME_JA, literal, literal, literal, cost, 0},
+                                              digits ? VIME_LITERAL : VIME_MIXED_ENGLISH);
+                }
             }
             frames.back().finish_japanese();
             return;
@@ -208,7 +243,8 @@ struct Composition {
         if (!transcribe(next, language == VIME_ROMAJI)) return VIME_INVALID_INPUT;
         size_t common = 0;
         while (japanese && common < next.kana.size() && common < japanese->kana.size() &&
-               next.kana[common] == japanese->kana[common]) ++common;
+               next.kana[common] == japanese->kana[common] &&
+               next.ends[common + 1] == japanese->ends[common + 1]) ++common;
         auto normalized = encode(next.kana);
         // Keep the unchanged lattice. Only the ambiguous tail (nn, kya, etc.)
         // needs decoding again. Preserve the old tail on allocation failure.
@@ -220,7 +256,16 @@ struct Composition {
         raw.swap(normalized);
         try {
             for (size_t i = common; i < next.kana.size(); ++i)
-                extend(dictionary, VIME_JA, next.kana[i]);
+                extend(dictionary, VIME_JA, next.kana[i], &next);
+            auto visible = frames.back().paths;
+            for (auto &extra : supplemental(dictionary, next, options, date)) {
+                if (std::any_of(visible.begin(), visible.end(), [&](const auto &item) {
+                    return item.text == extra.text;
+                })) continue;
+                visible.insert(visible.begin() + std::min(extra.rank, visible.size()),
+                               Path{extra.cost, std::move(extra.text), std::move(extra.reading), extra.flags});
+            }
+            choices = std::move(visible);
         } catch (...) {
             raw.swap(normalized);
             frames.resize(common + 1);
@@ -342,7 +387,8 @@ struct vime_session {
             for (size_t i = composition.size(); i; --i) {
                 auto consumed = composition.japanese->ends[i];
                 if (!consumed || (range && consumed != range)) continue;
-                if (callback(composition.frames[i].paths, consumed)) return;
+                const auto &paths = i == composition.size() ? composition.choices : composition.frames[i].paths;
+                if (callback(paths, consumed)) return;
                 if (range) return;
             }
             return;
@@ -426,6 +472,79 @@ vime_status vime_lookup(const vime_dictionary *dictionary, uint32_t language, co
     });
 }
 
+vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *query, uint32_t limit,
+                              vime_word_callback callback, void *context) {
+    if (!dictionary || !query || !callback || !limit || limit > 256) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        KanaInput input;
+        if (!*query || std::string_view(query).size() > max_input * 4 ||
+            !decode(query, input.keys) || input.keys.size() > max_input) return VIME_INVALID_INPUT;
+        std::erase(input.keys, U' ');
+        if (input.keys.empty()) return VIME_INVALID_INPUT;
+        for (auto &c : input.keys) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        std::vector<std::string> keys{encode(input.keys)};
+        if (transcribe(input, true) && keys.front() != input.display) keys.push_back(input.display);
+        std::vector<Word> best;
+        const auto &data = *dictionary->data;
+        // Finish exact matches in both scripts before filling the remaining
+        // slots with longer keyword prefixes.
+        for (bool partial : {false, true}) {
+            for (const auto &key : keys) {
+                if (best.size() >= limit) break;
+                data.lookup(emoji, key, false, partial, [&](const Word &word) {
+                    if (std::none_of(best.begin(), best.end(), [&](const Word &w) { return w.text == word.text; }))
+                        best.push_back(word);
+                    return best.size() < limit;
+                });
+            }
+        }
+        for (const auto &item : best)
+            callback(context, std::string(item.text).c_str(), std::string(item.reading).c_str(), item.cost);
+        return VIME_OK;
+    });
+}
+
+vime_status vime_japanese_next(const vime_dictionary *dictionary, const char *preceding, uint32_t limit,
+                               vime_word_callback callback, void *context) {
+    if (!dictionary || !preceding || !callback || !limit || limit > 256) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        const std::string_view context_text(preceding);
+        std::u32string chars;
+        if (context_text.size() > max_input * 4 || !decode(context_text, chars) ||
+            chars.size() > max_input) return VIME_INVALID_INPUT;
+        const auto &data = *dictionary->data;
+        uint32_t previous = 0;
+        for (size_t n = std::min(chars.size(), max_reading); n; --n) {
+            auto ending = encode(std::u32string_view(chars).substr(chars.size() - n));
+            bool found = false;
+            data.lookup(VIME_JA, ending, true, false, [&](const Word &w) {
+                previous = w.right();
+                found = true;
+                return false;
+            });
+            if (found) break;
+        }
+        std::vector<Word> pool;
+        data.lookup(ja_next, "next", false, false, [&](Word w) {
+            w.cost += data.transition(previous, w.left());
+            if (!context_text.ends_with(w.text)) pool.push_back(w);
+            return true;
+        });
+        std::sort(pool.begin(), pool.end(), [](const Word &a, const Word &b) {
+            return std::tie(a.cost, a.text, a.reading) < std::tie(b.cost, b.text, b.reading);
+        });
+        std::vector<Word> best;
+        for (const auto &word : pool) {
+            if (std::none_of(best.begin(), best.end(), [&](const Word &w) { return w.text == word.text; }))
+                best.push_back(word);
+            if (best.size() == limit) break;
+        }
+        for (const auto &item : best)
+            callback(context, std::string(item.text).c_str(), std::string(item.reading).c_str(), item.cost);
+        return VIME_OK;
+    });
+}
+
 void vime_dictionary_close(vime_dictionary *dictionary) { delete dictionary; }
 
 vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t language,
@@ -445,11 +564,30 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
 void vime_session_destroy(vime_session *session) { delete session; }
 
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
-    if (!s || s->language != VIME_ZH || s->composition.size() ||
-        (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | VIME_FUZZY))) return VIME_INVALID_ARGUMENT;
+    if (!s || s->composition.size()) return VIME_INVALID_ARGUMENT;
+    if (s->language == VIME_ZH) {
+        if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | VIME_FUZZY))
+            return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_ROMAJI) {
+        if (flags & ~(VIME_MIXED_ENGLISH | VIME_PINYIN_KANJI)) return VIME_INVALID_ARGUMENT;
+    } else return VIME_INVALID_ARGUMENT;
     s->composition.options = flags;
     s->changed();
     return VIME_OK;
+}
+
+vime_status vime_set_date(vime_session *s, uint32_t date) {
+    if (!s || (s->language != VIME_JA && s->language != VIME_ROMAJI) ||
+        s->composition.size() || (date && !valid_date(date))) return VIME_INVALID_ARGUMENT;
+    s->composition.date = date;
+    s->changed();
+    return VIME_OK;
+}
+
+const char *vime_live_preedit(const vime_session *s) {
+    if (!s || !s->composition.japanese || s->range || s->composition.choices.empty())
+        return vime_preedit(s);
+    return s->composition.choices.front().text.c_str();
 }
 
 vime_status vime_set_script(vime_session *s, uint32_t script) {
@@ -494,6 +632,7 @@ vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserte
 void vime_reset(vime_session *session) {
     if (!session) return;
     session->composition.japanese.reset();
+    session->composition.choices.clear();
     session->composition.frames.resize(1);
     session->composition.raw.clear();
     session->composition.locked.clear();
@@ -613,6 +752,7 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         const auto remaining = old.suffix(consumed);
         Composition next;
         next.options = old.options;
+        next.date = old.date;
         if (!remaining.empty()) {
             for (auto lock : old.locks) {
                 if (lock.begin < consumed) continue;

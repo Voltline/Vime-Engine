@@ -40,8 +40,8 @@ uint32_t checksum(std::span<const uint8_t> data) {
 
 bool is_key(uint32_t language, char32_t key) {
     switch (language) {
-    case s2t: case t2s: case tw: case twvar: case hk: return key > ' ';
-    case initials: case latin: return key >= 'a' && key <= 'z';
+    case emoji: case ja_next: case s2t: case t2s: case tw: case twvar: case hk: return key > ' ';
+    case jpinyin: case initials: case latin: return key >= 'a' && key <= 'z';
     case VIME_NINE_KEY: return key >= '2' && key <= '9';
     case VIME_BOPOMOFO: return key >= 0x3105 && key <= 0x3129;
     case VIME_JA: return (key >= 0x3041 && key <= 0x3096) ||
@@ -120,7 +120,7 @@ bool Dictionary::validate(std::span<const uint8_t> bytes) {
         const auto word = at(i, false);
         if (word.key.empty() || word.cost > 1'000'000 || !valid_label(word.reading) ||
             !valid_label(word.text) || !decode(word.key, decoded) || decoded.size() > max_reading) return false;
-        if (word.language == VIME_JA) {
+        if (word.inflected()) {
             max_class = std::max({max_class, word.left(), word.right()});
         } else if ((word.breaks & 1) || (decoded.size() < 64 && word.breaks >> decoded.size())) {
             return false;

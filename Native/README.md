@@ -70,11 +70,27 @@ python3 Native/tools/language_pack.py .build/native/ja.vdict --layouts ja --cach
 .build/native/vime-bench .build/native/ja.vdict romaji
 ```
 
-工具从固定版本的 Mozc 文本词典、后缀表、类别定义和连接代价表编译。输入为 1,286,725 条假名读音记录，语言包约 96 MiB。词形来自词表，活用形式和助词各自保留连接类别。解码按词条代价与连接代价累加，每个位置保留最多 24 条含右类别的路径，再取最多 8 个不同表记。微型词表省略连接数据，代价默认为零。
+工具从固定版本的 Mozc 文本词典、后缀表、类别定义和连接代价表编译。输入为 1,286,725 条假名读音记录，连同辅助索引，语言包约 104 MiB。词形来自词表，活用形式和助词各自保留连接类别。解码按词条代价与连接代价累加，每个位置保留最多 24 条含右类别的路径，再取最多 8 个不同表记。微型词表省略连接数据，代价默认为零。
 
 `ja` 接受假名。`romaji` 支持假名、罗马字、撥音、促音、拗音和长音。每次修改按键后复用未改变读音的路径。`n` 在末尾先显示原字母，搜索时按“ん”查询。`kyo` 的“きょ”只能整体选取，`:range=3` 消费三个字母。退格删除原始按键，选词后保留剩余按键供继续输入。
 
 桌面 Release 回放中，8 组罗马字首选命中 7 组，4 组假名首选命中 1 组，12 组全部在前五。`kanji` 首选“感じ”，“漢字”排第二。`かなへんかん` 首选“かな変換”，“仮名変換”排第四。结果与[旧版同分组](evaluation/README.md)的命中数一致。
+
+### 日语补充候选与搜索
+
+```sh
+.build/native/vime-replay .build/native/ja.vdict romaji :options=16 tushuguan
+.build/native/vime-replay .build/native/ja.vdict romaji :options=2 Swiftnihongo
+.build/native/vime-replay .build/native/ja.vdict romaji :date=20240229 ashita
+.build/native/vime-replay .build/native/ja.vdict emoji neko
+.build/native/vime-replay .build/native/ja.vdict jaNext 日本
+```
+
+- `vime_live_preedit` 返回实时转换预览。`vime_preedit` 保留原始组字显示，宿主只在确认选择后写入。
+- `VIME_PINYIN_KANJI` 允许用普通话拼音查日语汉字。工具把日语词条的新字体映射到汉语读音，再将拼音和日语读音存入独立索引。整词日语命中时优先日语。遇到 `zh`、`uang` 等特征或中间有未转换的字母时优先拼音。当前覆盖纯汉字拼音检索，拼音与送假名组合仍需扩展。
+- `VIME_MIXED_ENGLISH` 在日语路径中保留英文原始大小写。数字另给全角和汉字写法。宿主用 `vime_set_date` 传入本地年月日，今天、昨天和明天均从这一日期计算，便于离线重放。
+- `vime_emoji_search` 使用 Unicode CLDR 关键词、日语读音和英文名，在中文包内也支持简繁与拼音。结果先看精确命中，再按前缀补全。可用性及肤色由宿主处理。
+- `vime_japanese_next` 反查前文末词的右连接类别，再按连接代价和词形代价对常用后续词排序。`vime_lookup` 的前缀续词查询另行返回同一词的剩余文字。
 
 ## 解码与会话
 
