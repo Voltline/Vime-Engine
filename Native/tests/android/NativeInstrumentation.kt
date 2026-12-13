@@ -159,7 +159,15 @@ class NativeInstrumentation : Instrumentation() {
         type("nihc")
         choose("你好")
         expect("你好")
-        report.appendLine("Nine-key grid and shuangpin OK")
+        for ((scheme, code) in listOf("mspy" to "nihk", "pyjj" to "nihd", "flypy" to "nihc")) {
+            keyboard.prefs.shuangpinScheme = scheme
+            field(0, 2)
+            check(keyboard.layoutKeys.semicolon == (scheme == "mspy"))
+            type(code)
+            choose("你好")
+            expect("你好")
+        }
+        report.appendLine("Nine-key grid and live shuangpin scheme changes OK")
 
         field(1)
         type("nihongo")

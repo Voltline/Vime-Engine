@@ -9,7 +9,8 @@ struct DeleteHistory;
 std::shared_ptr<DeleteHistory> begin_steps(vime_session *session);
 std::string delete_keys(vime_session *session, DeleteHistory &history, int count);
 bool plausible_key(const vime_session *session, std::string_view held, char32_t key);
-std::vector<std::pair<char, std::string>> shuangpin_hints(const vime_dictionary *dictionary);
+bool has_scheme(const vime_dictionary *dictionary, std::string_view scheme);
+std::vector<std::pair<char, std::string>> shuangpin_hints(const vime_dictionary *dictionary, std::string_view scheme);
 // Presentation helpers shared by the Swift and JNI adapters.
 std::pair<std::string, std::string> selection_reading(const vime_session *session, std::string_view text);
 bool pending_learning(const vime_session *session);

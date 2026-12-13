@@ -728,6 +728,35 @@ static void carets(vime_dictionary *d) {
     CHECK(get(s).consumed == 4 && select(s, get(s)) == "你好");
     vime_session_destroy(s);
 
+    CHECK(vime_session_create(d, VIME_SHUANGPIN, &s) == VIME_OK);
+    vime_session *other = nullptr;
+    CHECK(vime_session_create(d, VIME_SHUANGPIN, &other) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_DISPLAY_READING) == VIME_OK);
+    for (auto [name, keys] : std::vector<std::pair<const char *, std::string_view>>{
+        {"flypy", "nihc"}, {"ziranma", "nihk"}, {"mspy", "nihk"},
+        {"sogou", "nihk"}, {"abc", "nihk"}, {"pyjj", "nihd"}}) {
+        vime_reset(s);
+        CHECK(vime_set_shuangpin(s, name) == VIME_OK);
+        CHECK(vime_set_shuangpin(s, "unknown") == VIME_UNSUPPORTED);
+        type(s, keys);
+        state("ni hao", 6);
+        CHECK(vime_set_shuangpin(s, "") == VIME_INVALID_ARGUMENT);
+        CHECK(get(s).cost == 1 && get(s).consumed == 4);
+        move(4, 3);
+        move(5, 6);
+        CHECK(select(s, get(s)) == "你好");
+        CHECK(vime_reconvert(s, "你好") == VIME_OK);
+        CHECK(keys == vime_chinese_keys(s));
+        CHECK(select(s, get(s)) == "你好");
+    }
+    type(other, "nihc");
+    CHECK(select(other, get(other)) == "你好");
+    vime_session_destroy(other);
+    CHECK(vime_set_shuangpin(s, "") == VIME_OK);
+    type(s, "nihc");
+    CHECK(select(s, get(s)) == "你好");
+    vime_session_destroy(s);
+
     struct Example { uint32_t layout; const char *keys; const char *insert; uint32_t index; };
     for (auto item : {Example{VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "ˇ", 3},
                       Example{VIME_CANGJIE, "onf", "f", 3}, Example{VIME_QUICK, "of", "f", 2},

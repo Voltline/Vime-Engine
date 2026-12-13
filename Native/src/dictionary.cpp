@@ -1,12 +1,108 @@
 #include "dictionary.hpp"
 #include <cstring>
 #include <cstdio>
+#include <map>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace vime {
+
+// Both directions borrow strings from the mapped pack. Each session selects
+// its own mapping, leaving other sessions on the same dictionary unchanged.
+struct Shuangpin {
+    std::map<std::string_view, std::vector<std::string_view>> syllables;
+    std::map<std::string_view, std::string_view> keys;
+};
+
+bool Dictionary::select_scheme(std::string_view name) {
+    if (name.empty()) {
+        scheme.reset();
+        return true;
+    }
+    auto index = std::make_shared<Shuangpin>();
+    bool valid = true;
+    lookup(sp_code, name, false, false, [&](const Word &word) {
+        if (word.text.size() != 2 || word.text.find_first_not_of("abcdefghijklmnopqrstuvwxyz;") != word.text.npos ||
+            word.reading.size() > 8 || word.reading.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != word.reading.npos ||
+            !index->keys.emplace(word.reading, word.text).second || index->keys.size() > 1024) {
+            valid = false;
+            return false;
+        }
+        index->syllables[word.text].push_back(word.reading);
+        return true;
+    });
+    if (!valid || index->keys.empty()) return false;
+    scheme = std::move(index);
+    return true;
+}
+
+std::string Dictionary::encode_reading(std::string_view reading) const {
+    std::string result;
+    while (!reading.empty()) {
+        auto split = reading.find(' ');
+        auto it = scheme->keys.find(reading.substr(0, split));
+        if (it == scheme->keys.end()) return {};
+        result += it->second;
+        if (split == reading.npos) break;
+        reading.remove_prefix(split + 1);
+    }
+    return result;
+}
+
+void Dictionary::lookup_pairs(std::string_view keys, const Visitor &visit) const {
+    if (keys.empty() || keys.size() % 2 || keys.size() > max_reading) return;
+    // A pair may have several readings. Discard branches as soon as they
+    // cease to be a Mandarin prefix and merge homophones in dictionary order.
+    if (keys.size() == 2) {
+        auto it = scheme->syllables.find(keys);
+        if (it == scheme->syllables.end()) return;
+        if (it->second.size() == 1) {
+            const auto syllable = it->second.front();
+            lookup(VIME_ZH, syllable, false, false, [&](Word w) {
+                if (w.reading != syllable) return true;
+                return visit({VIME_SHUANGPIN, keys, w.reading, w.text, w.cost, 0});
+            });
+            return;
+        }
+    }
+    uint64_t boundaries = 0;
+    for (size_t bit = 2; bit < keys.size(); bit += 2) boundaries |= uint64_t{1} << bit;
+    std::string query, reading;
+    std::vector<Word> words;
+    auto expand = [&](auto &self, size_t at) -> void {
+        auto it = scheme->syllables.find(keys.substr(at, 2));
+        if (it == scheme->syllables.end()) return;
+        const size_t length = query.size(), spaced = reading.size();
+        for (auto part : it->second) {
+            query += part;
+            if (at) reading += ' ';
+            reading += part;
+            if (at + 2 == keys.size()) {
+                lookup(VIME_ZH, query, false, false, [&](Word w) {
+                    if (w.reading != reading) return true;
+                    w.language = VIME_SHUANGPIN;
+                    w.key = keys;
+                    w.breaks = boundaries;
+                    words.push_back(w);
+                    return true;
+                });
+            } else {
+                bool found = false;
+                lookup(VIME_ZH, query, false, true, [&](const Word &) { found = true; return false; });
+                if (found) self(self, at + 2);
+            }
+            query.resize(length);
+            reading.resize(spaced);
+        }
+    };
+    expand(expand, 0);
+    std::sort(words.begin(), words.end(), [](const Word &a, const Word &b) {
+        return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
+    });
+    for (auto &word : words) if (!visit(word)) break;
+}
 
 std::string encode(std::u32string_view text) {
     std::string bytes;
@@ -56,7 +152,7 @@ uint32_t checksum(std::span<const uint8_t> data) {
 bool is_key(uint32_t language, char32_t key) {
     switch (language) {
     case emoji: case ja_next: case s2t: case t2s: case tw: case twvar: case hk: return key > ' ';
-    case jpinyin: case initials: case latin: return key >= 'a' && key <= 'z';
+    case sp_code: case jpinyin: case initials: case latin: return key >= 'a' && key <= 'z';
     case VIME_KOREAN: case ko_noun: return key >= U'ㄱ' && key <= U'ㅣ';
     case VIME_NINE_KEY: return key >= '2' && key <= '9';
     case VIME_BOPOMOFO: return key >= 0x3105 && key <= 0x3129;

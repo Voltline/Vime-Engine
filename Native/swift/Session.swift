@@ -1,6 +1,10 @@
 import Foundation
 import CVimeHost
 
+public enum NativeShuangpin: String, CaseIterable, Sendable {
+    case flypy, ziranma, mspy, sogou, abc, pyjj
+}
+
 public struct NativePreferences: OptionSet, Sendable {
     public let rawValue: Int32
     public init(rawValue: Int32) { self.rawValue = rawValue }
@@ -120,6 +124,10 @@ public final class NativeSession {
 
     public func configure(_ preferences: NativePreferences) throws -> NativeFrame {
         try send("configure", value: preferences.rawValue)
+    }
+
+    public func setShuangpin(_ scheme: NativeShuangpin?) throws -> NativeFrame {
+        try send("shuangpinScheme", text: scheme?.rawValue ?? "")
     }
 
     /// Each field starts private. Opt in only after examining its input traits.

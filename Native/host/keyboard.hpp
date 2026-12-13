@@ -37,6 +37,7 @@ inline std::string punctuation_mark(int language, int preferences, bool period) 
 
 struct KeyLabels {
     std::optional<std::string> double_pinyin;
+    std::string scheme;
 
     static std::string characters(std::u32string_view values) {
         std::string items;
@@ -71,7 +72,7 @@ struct KeyLabels {
         if (layout == VIME_SHUANGPIN) {
             if (!double_pinyin) {
                 bool semicolon = false;
-                for (auto &[key, hint] : shuangpin_hints(dictionary)) {
+                for (auto &[key, hint] : shuangpin_hints(dictionary, scheme)) {
                     put(items, key, quote(hint));
                     if (key == ';') semicolon = true;
                 }

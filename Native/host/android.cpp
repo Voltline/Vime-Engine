@@ -285,8 +285,10 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key == "catalogs") return result(env, vime::catalogs(host).c_str());
         if (key == "keyInfo") return result(env, vime::AndroidJSON(env, argument).keys(host, text).c_str());
         if (key == "setPreferences") {
-            const int bits = vime::AndroidJSON(env, argument).preferences(text);
-            return result(env, vime_host_send(host, "configure", bits, 0, "", 0));
+            vime::AndroidJSON json(env, argument);
+            const int bits = json.preferences(text);
+            auto scheme = json.optional_string(json.optional_object("string"), "vime.shuangpinScheme", text);
+            return result(env, vime_host_send(host, "configure", bits, 0, scheme ? scheme->c_str() : "", 0));
         }
         if (key == "glide") return result(env, vime::AndroidJSON(env, argument).glide(host).c_str());
         if (key == "selectionReading") {

@@ -127,6 +127,12 @@ const char *vime_live_preedit(const vime_session *session);
    the specified groups. Matching candidates still report VIME_FUZZY.
    Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
+
+/* Select flypy, ziranma, mspy, sogou, abc or pyjj on an idle Shuangpin
+   session. An empty name restores the dictionary's build-time scheme.
+   Runtime switching needs a pack with both zh and shuangpin. Missing tables
+   return VIME_UNSUPPORTED and leave the current scheme intact. */
+vime_status vime_set_shuangpin(vime_session *session, const char *scheme);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
 enum { VIME_ORIGINAL, VIME_SIMPLIFIED, VIME_TRADITIONAL, VIME_TAIWAN, VIME_HONG_KONG };
 /* A script change invalidates the old candidate revision. */

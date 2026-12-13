@@ -85,6 +85,19 @@ public final class AndroidHost {
         check(!flypy.getBoolean("semicolon"));
         var hints = flypy.getJSONObject("hints");
         check(hints.getString("c").equals("ao") && hints.getString("k").equals("ing uai"));
+        for (var item : new String[][] {{"ziranma","nihk"}, {"mspy","nihk"}, {"sogou","nihk"},
+                                         {"abc","nihk"}, {"pyjj","nihd"}, {"flypy","nihc"}}) {
+            var settings = new JSONObject().put("bool", new JSONObject())
+                    .put("string", new JSONObject().put("vime.shuangpinScheme", item[0]));
+            state(NativeEngine.call("setPreferences", 0, settings.toString()));
+            var map = keys("{}").getJSONObject("keys");
+            check(map.getBoolean("semicolon") == (item[0].equals("mspy") || item[0].equals("sogou")));
+            check(map.getJSONObject("hints").getString(item[1].substring(3)).contains("ao"));
+            String result = NativeEngine.type(item[1]);
+            preedit(result, "ni hao", 6);
+            check(index(result, "你好") == 0);
+            state(NativeEngine.call("clearComposition", 0, ""));
+        }
         state(NativeEngine.setMode(0, 3));
         var rows = keys("{}").getJSONObject("keys").getJSONArray("bopomofo");
         check(rows.length() == 4 && rows.getJSONArray(0).getString(2).equals("ˇ"));

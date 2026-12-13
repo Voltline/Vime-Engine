@@ -28,6 +28,20 @@ int main(int argc, char **argv) {
         return json;
     };
     auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+    send("setMode", "", 0, 2);
+    send("shuangpinScheme", "flypy");
+    send("type", "nihc");
+    CHECK(contains(send("select"), "你好"));
+    send("shuangpinScheme", "mspy");
+    CHECK(contains(send("keyInfo"), "\"k\":\"ao\""));
+    send("startInput");
+    CHECK(contains(send("type", "nihk"), "你好"));
+    send("shuangpinScheme", "pyjj");
+    CHECK(contains(send("state"), "ni hao"));
+    send("startInput");
+    CHECK(contains(send("type", "nihd"), "你好"));
+    send("startInput");
+    send("setMode", "", 0);
     const std::pair<const char *, const char *> sums[] = {
         {"1+1", "2"}, {"1+2*3", "7"}, {"(1+2)*3", "9"}, {"0.1+0.2", "0.3"},
         {"-2*-3", "6"}, {"10/4", "2.5"}, {"200*10%", "20"}, {"50%", "0.5"},

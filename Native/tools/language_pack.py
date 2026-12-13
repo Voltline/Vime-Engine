@@ -338,6 +338,7 @@ def records(layouts, source, scheme):
     if "zh" in layouts:
         yield from english(source)
     if layouts.intersection(ZH):
+        phonetics = set()
         for text, syllables, weight in mandarin(source):
             reading = " ".join(syllables)
             if "zh" in layouts:
@@ -347,6 +348,7 @@ def records(layouts, source, scheme):
             if "nineKey" in layouts:
                 yield "nineKey", reading, text, weight, reading.translate(DIGITS)
             if "shuangpin" in layouts:
+                phonetics.update(syllables)
                 keys = [double_pinyin(s, scheme) for s in syllables]
                 if all(keys):
                     yield "shuangpin", reading, text, weight, " ".join(keys)
@@ -354,6 +356,14 @@ def records(layouts, source, scheme):
                 keys = [zhuyin(s) for s in syllables]
                 if all(keys):
                     yield "bopomofo", reading, text, weight, " ".join(keys)
+        # A runtime scheme reuses Mandarin words and frequencies. Index only
+        # the syllable codes instead of duplicating every phrase six times.
+        if "zh" in layouts and "shuangpin" in layouts:
+            for name in sorted(FINALS):
+                for syllable in sorted(phonetics):
+                    code = double_pinyin(syllable, name)
+                    if len(code) == 2:
+                        yield "spCode", syllable, code, 0, name
     if layouts.intersection(("cangjie", "quick")):
         freq = counts(source("essay.txt"))
         for name in ("cangjie5.base.dict.yaml", "quick5.supplement.dict.yaml"):

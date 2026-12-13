@@ -120,6 +120,12 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
         try field(0, 2)
         try choose("你好", type("nihc"))
         try expect("你好")
+        for (scheme, code) in [(NativeShuangpin.mspy, "nihk"), (.pyjj, "nihd"), (.flypy, "nihc")] {
+            _ = try s.setShuangpin(scheme)
+            try field(0, 2)
+            try choose("你好", type(code))
+            try expect("你好")
+        }
         try field(1)
         try type("kanahenkann")
         try choose("仮名", apply(s.send("setRange", value: 4)))

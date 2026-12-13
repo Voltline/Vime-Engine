@@ -56,6 +56,10 @@ std::string convert(const Dictionary &dict, std::string_view text, uint32_t scri
 }
 
 std::string retype(const Dictionary &dict, uint32_t language, std::string_view text, bool reading) {
+    if (language == VIME_SHUANGPIN && dict.uses_scheme()) {
+        auto phonetic = retype(dict, VIME_ZH, text, true);
+        return reading ? phonetic : dict.encode_reading(phonetic);
+    }
     std::u32string symbols;
     if (text.empty() || text.size() > 4 * max_input || !decode(text, symbols) ||
         symbols.size() > max_input) return {};

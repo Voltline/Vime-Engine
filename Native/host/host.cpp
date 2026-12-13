@@ -67,6 +67,23 @@ struct vime_host {
     int preferences = VIME_PREF_TRADITIONAL_LAYOUTS;
     bool explicit_script = false;
     uint32_t applied_options = 0;
+    std::string applied_scheme;
+
+    vime_status apply_scheme() {
+        if (layout != VIME_SHUANGPIN || composing() || labels.scheme == applied_scheme) return VIME_OK;
+        auto status = vime_set_shuangpin(session.get(), labels.scheme.c_str());
+        if (status == VIME_OK) applied_scheme = labels.scheme;
+        return status;
+    }
+
+    vime_status set_scheme(std::string_view name) {
+        if (!has_scheme(dict.get(), name)) return VIME_UNSUPPORTED;
+        // Android asks for labels before startInput clears the previous
+        // field's commit receipt. The new key map must already be visible.
+        if (labels.scheme != name) labels.double_pinyin.reset();
+        labels.scheme = name;
+        return receipt ? VIME_OK : apply_scheme();
+    }
 
     int script_bit(int code) const {
         return code == 3 || code == 4 || code == 5 || code == 7
@@ -100,6 +117,8 @@ struct vime_host {
     // Never invalidate a commit receipt just because a setting changed.
     // Only replace phonetic options before starting the next reading.
     vime_status prepare() {
+        auto update = apply_scheme();
+        if (update != VIME_OK) return update;
         const auto flags = options(layout);
         if (flags == applied_options || composing()) return VIME_OK;
         auto status = vime_set_options(session.get(), flags);
@@ -228,11 +247,15 @@ struct vime_host {
         uint32_t next = target == 0 ? layouts[code] : target == 1 ? uint32_t(VIME_ROMAJI) :
                         code == 1 ? uint32_t(VIME_CHEONJIIN) : uint32_t(VIME_KOREAN);
         if (english) next = VIME_ENGLISH;
-        if (session && next == layout) return VIME_OK;
+        if (session && next == layout) return receipt ? VIME_OK : apply_scheme();
         vime_session *raw = nullptr;
         auto status = vime_session_create(dict.get(), next, &raw);
         if (status != VIME_OK) return status;
         Session fresh(raw, vime_session_destroy);
+        if (next == VIME_SHUANGPIN && !labels.scheme.empty()) {
+            status = vime_set_shuangpin(raw, labels.scheme.c_str());
+            if (status != VIME_OK) return status;
+        }
         if (!private_input) vime_session_set_store(raw, store.get());
         auto flags = options(next);
         if (flags && (status = vime_set_options(raw, flags)) != VIME_OK) return status;
@@ -246,6 +269,7 @@ struct vime_host {
         session = std::move(fresh);
         language = target;
         layout = next;
+        if (layout == VIME_SHUANGPIN) applied_scheme = labels.scheme;
         applied_options = flags;
         return VIME_OK;
     }
@@ -407,7 +431,14 @@ struct vime_host {
             edits.fields = "," + labels.fields(active(), layout, preferences, dict.get(), {}, value != 0);
             return VIME_OK;
         }
-        if (cmd == "configure") return configure(value);
+        if (cmd == "shuangpinScheme") return set_scheme(text);
+        if (cmd == "configure") {
+            if (*text) {
+                auto status = set_scheme(text);
+                if (status != VIME_OK) return status;
+            }
+            return configure(value);
+        }
         if (cmd == "dismissSuggestions") {
             if (active() == 3) reset();
             return VIME_OK;
@@ -503,9 +534,11 @@ struct vime_host {
         if (cmd == "startInput" || cmd == "clearComposition") {
             if (cmd == "startInput") in_field = true;
             calibration.clear();
-            if (cmd == "startInput" && !private_input) return privacy(true);
-            reset();
-            return VIME_OK;
+            if (cmd == "startInput" && !private_input) {
+                auto status = privacy(true);
+                if (status != VIME_OK) return status;
+            } else reset();
+            return apply_scheme();
         }
         if (cmd == "setMode") return change(value, extra, false, edits);
         if (cmd == "toggleEnglish") return change(language, language == 2 ? korean : language ? 0 : chinese, active() != 3, edits);

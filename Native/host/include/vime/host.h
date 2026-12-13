@@ -22,7 +22,9 @@ void vime_host_close(vime_host *host);
 
 /* "configure" accepts these bits as value. It replaces the previous
    preferences. Phonetic changes take effect on the next composition.
-   Traditional defaults apply to Bopomofo, Cangjie, Quick and Jyutping. */
+   Traditional defaults apply to Bopomofo, Cangjie, Quick and Jyutping.
+   "shuangpinScheme" takes the name in text (see vime_set_shuangpin).
+   The key map changes immediately, the decoder after the current input. */
 enum {
     VIME_PREF_LIVE = 1, VIME_PREF_WIDE_SPACE = 2, VIME_PREF_TRADITIONAL = 4,
     VIME_PREF_TRADITIONAL_LAYOUTS = 8, VIME_PREF_TAIWAN = 16,

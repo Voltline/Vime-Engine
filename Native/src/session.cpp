@@ -228,7 +228,7 @@ struct Composition {
             if (reading && position < size()) {
                 if (index && !frames[index].separator) next.separate();
                 if (stop - index == 2) {
-                    dict.lookup(language, piece, false, false, [&](const Word &word) {
+                    dict.lookup_keys(language, piece, [&](const Word &word) {
                         piece = word.reading;
                         return false;
                     });
@@ -352,7 +352,7 @@ struct Composition {
                     return true;
                 });
             }
-            dictionary.lookup(language, query, false, false,
+            dictionary.lookup_keys(language, query,
                               [&](const Word &word) {
                 auto &paths = frames.back().paths;
                 if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
@@ -679,6 +679,17 @@ struct vime_session {
         const auto keys = user_keys(uint32_t(n));
         auto entries = store->query(user_language(), keys);
         if (entries.empty()) return;
+        // The same key pair can refer to different syllables across schemes.
+        // Explicit shortcuts remain literal. Only replay learned readings that
+        // still map to the keys being typed.
+        if (language == VIME_SHUANGPIN && dictionary->uses_scheme()) {
+            auto compact = keys;
+            std::erase(compact, '\'');
+            std::erase_if(entries, [&](const auto &word) {
+                return word.flags == VIME_LEARNED && dictionary->encode_reading(word.reading) != compact;
+            });
+            if (entries.empty()) return;
+        }
         personalized_keys = uint32_t(n);
         auto add = [&](Path path) {
             if (std::none_of(personalized.begin(), personalized.end(), [&](const auto &previous) {
@@ -720,16 +731,25 @@ struct vime_session {
     }
 };
 
+bool vime::has_scheme(const vime_dictionary *dictionary, std::string_view scheme) {
+    if (scheme.empty()) return true;
+    bool found = false;
+    dictionary->data->lookup(sp_code, scheme, false, false, [&](const Word &) { found = true; return false; });
+    return found;
+}
+
 // Labels follow the actual two-key spellings in this dictionary, including
 // non-default layouts. Probe only single syllables, once per host.
-std::vector<std::pair<char, std::string>> vime::shuangpin_hints(const vime_dictionary *dictionary) {
+std::vector<std::pair<char, std::string>> vime::shuangpin_hints(const vime_dictionary *dictionary, std::string_view scheme) {
+    auto view = *dictionary->data;
+    if (!view.select_scheme(scheme)) return {};
     using Label = std::tuple<char, bool, size_t, std::string_view>;
     std::vector<Label> labels;
     for (char first : qwerty) {
         for (char last : std::string_view("abcdefghijklmnopqrstuvwxyz;")) {
             const char code[] = {first, last};
             int remaining = 256;
-            dictionary->data->lookup(VIME_SHUANGPIN, {code, 2}, false, false, [&](const Word &w) {
+            view.lookup_keys(VIME_SHUANGPIN, {code, 2}, [&](const Word &w) {
                 auto syllable = w.reading;
                 if (syllable.size() >= 2 && syllable.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == syllable.npos) {
                     bool retroflex = syllable.starts_with("zh") || syllable.starts_with("ch") || syllable.starts_with("sh");
@@ -1176,6 +1196,18 @@ vime_status vime_acknowledge(vime_session *s, uint64_t revision, uint64_t event_
         if (status != VIME_OK) return status;
         if (!count) return VIME_STALE;
         s->receipt->acknowledgement = event_id;
+        return VIME_OK;
+    });
+}
+
+vime_status vime_set_shuangpin(vime_session *s, const char *scheme) {
+    if (!s || !scheme || !s->composition.display().empty()) return VIME_INVALID_ARGUMENT;
+    if (s->language != VIME_SHUANGPIN) return VIME_UNSUPPORTED;
+    return guarded([&]() -> vime_status {
+        auto view = std::make_shared<vime::Dictionary>(*s->dictionary);
+        if (!view->select_scheme(scheme)) return VIME_UNSUPPORTED;
+        s->dictionary = std::move(view);
+        s->changed();
         return VIME_OK;
     });
 }

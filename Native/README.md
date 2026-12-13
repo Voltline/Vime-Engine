@@ -66,7 +66,7 @@ CTest 的 `caret` 用例逐键复现 Swift `ChinesePreeditCaretTests` 的五个�
 
 ### 中文语言包
 
-从仓库根目录构建。首次加上 `--fetch`，通过已登录的 GitHub CLI 下载并校验原始数据。已有缓存时可离线运行。默认打包全拼、九宫格、双拼、注音、仓颉、速成、五笔、粤拼。用 `--layouts zh nineKey` 等参数可以仅构建所需布局。双拼用 `--scheme` 在构建时选择小鹤、自然码、微软、搜狗、智能 ABC 或拼音加加，默认小鹤。
+从仓库根目录构建。首次加上 `--fetch`，通过已登录的 GitHub CLI 下载并校验原始数据。已有缓存时可离线运行。默认打包全拼、九宫格、双拼、注音、仓颉、速成、五笔、粤拼。用 `--layouts zh nineKey` 等参数可以仅构建所需布局。`--scheme` 指定双拼默认方案，未指定时使用小鹤。同时编入 `zh` 和 `shuangpin` 会额外写入六套音节编码表，运行时可在同一份词库上切换方案。
 
 ```sh
 python3 Native/tools/language_pack.py .build/native/zh.vdict --cache .build/wordlists --compiler .build/native/vime-dictc --fetch
@@ -261,13 +261,26 @@ Swift 可调用 `try session.configure([.traditionalLayouts, .fuzzyRetroflex, .p
 
 - 全拼支持独立开关平翘舌、前后鼻音及 l/n、f/h 混淆。底层 `VIME_FUZZY` 仍启用全部三组，逐组设置用 `VIME_FUZZY_RETROFLEX`、`VIME_FUZZY_NASAL` 和 `VIME_FUZZY_INITIALS`。候选沿用 `VIME_FUZZY` 来源标志。
 - 全拼纠错、模糊音、日语拼音查字和片假名英语从下一段输入生效。当前输入、光标、音节锁定和未确认的选词保留。繁简、台湾字形、日语实时转换与空格宽度可以立即切换。注音、仓颉、速成和粤拼共用独立繁简开关。
-- 这里的设置只控制原生宿主支持的上述选项。模型重排、时区、双拼方案等仍需调用方单独接入。
+- 这里的设置只控制原生宿主支持的上述选项。模型重排和时区仍需调用方单独接入。
 
 ### 键位与标点
 
 `keyInfo` 返回当前布局的 `keys`、上滑符号 `swipes`、长按字符 `holds`、逗号和句号。Swift 调用 `try session.send("keyInfo")`，地址栏传 `value: 1`。Android 传入 `{"address":false,"swipes":{"q":"","w":"@"}}`，空串关闭该键的上滑符号，未指定的键使用默认值。地址栏采用英文标点映射。
 
-全拼提供声调，英文提供重音字符。韩语两套式每键返回普通和 Shift 两个字母。注音按大千键位返回四行，仓颉、速成和五笔返回字根。双拼从当前词典的单音节记录生成声韵提示，按宿主缓存。分号键仅在词典使用该键时出现。切换双拼方案仍需载入相应词典，微型词库的提示覆盖范围取决于单音节样本。
+全拼提供声调，英文提供重音字符。韩语两套式每键返回普通和 Shift 两个字母。注音按大千键位返回四行，仓颉、速成和五笔返回字根。双拼从当前词典的单音节记录生成声韵提示，按宿主缓存。分号键仅在词典使用该键时出现。微型词库的提示覆盖范围取决于单音节样本。
+
+#### 双拼方案切换
+
+使用新版工具同时构建全拼与双拼后，`vime_set_shuangpin` 可在双拼会话空闲时切换到小鹤 `flypy`、自然码 `ziranma`、微软 `mspy`、搜狗 `sogou`、智能 ABC `abc` 或拼音加加 `pyjj`。传空串恢复构建时的默认方案。缺少编码表返回 `VIME_UNSUPPORTED`，原方案保留。旧包可继续用原有默认索引，使用运行时切换前需要更新词库。
+
+Swift 调用 `try session.setShuangpin(.mspy)`。Android 通过 `setPreferences` 的 `string` 对象传入 `vime.shuangpinScheme`。键帽提示和分号键按新方案刷新。已有输入按原方案完成，下一段使用新方案。重新转换从汉字反查拼音，再按当前方案生成按键。学习记录的读音与新键位不匹配时不参与候选。
+
+```sh
+.build/native/vime-replay .build/native/demo.vdict shuangpin :scheme=mspy :options=1024 n i h k :caret=4
+python3 -B Native/evaluation/shuangpin.py .build/native /path/to/words /path/to/all.vdict
+```
+
+第二条命令使用构建完整词库的同一份数据缓存，逐个生成固定方案索引，逐键比较预编辑、光标、候选顺序、消费范围和代价。样本包含全部单音节编码、按固定间隔抽取的词条和七字以上词条。
 
 Android 设置中的 `vime.chinesePunctuation` 与 `vime.japaneseFullWidthSymbols` 控制上滑符号的本地化。`vime.japanesePunctuation` 可选「、。」「，．」「、．」「，。」并同步到假名标点按键。
 

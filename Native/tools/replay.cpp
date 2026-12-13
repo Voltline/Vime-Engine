@@ -28,6 +28,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
         }
         return VIME_OUT_OF_RANGE;
     }
+    if (command == ":scheme") return vime_set_shuangpin(s, action.data() + pos + 1);
     if (command == ":reconvert") return vime_reconvert(s, action.data() + pos + 1);
     if (command == ":next") return vime_lock_next(s, action.data() + pos + 1);
     if (command == ":syllable") return vime_lock_syllable(s, action.data() + pos + 1);
@@ -110,7 +111,7 @@ int main(int argc, char **argv) {
         argv += 2;
     }
     if (argc < 4) {
-        std::cerr << "usage: vime-replay [--cache-dir DIRECTORY] file.vdict zh|ja KEY|:back|:reset|:range=N|:caret=N|:pick=N|:choose=TEXT|:raw ...\n";
+        std::cerr << "usage: vime-replay [--cache-dir DIRECTORY] file.vdict zh|ja KEY|:back|:reset|:range=N|:caret=N|:scheme=NAME|:pick=N|:choose=TEXT|:raw ...\n";
         return 2;
     }
     vime_dictionary *dictionary;

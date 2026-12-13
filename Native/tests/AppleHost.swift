@@ -43,6 +43,14 @@ struct AppleHost {
         check(try s.send("keyInfo").holds?["v"] == ["ü", "ǖ", "ǘ", "ǚ", "ǜ"])
         _ = try s.send("setMode", value: 0, extra: 2)
         check(try s.send("keyInfo").keys?.hints?["c"] == "ao")
+        for scheme in NativeShuangpin.allCases {
+            _ = try s.setShuangpin(scheme)
+            let code = scheme == .flypy ? "nihc" : scheme == .pyjj ? "nihd" : "nihk"
+            let frame = try s.send("type", text: code)
+            check(frame.preedit == "ni hao" && frame.candidates.first?.text == "你好")
+            _ = try s.send("clearComposition")
+        }
+        _ = try s.setShuangpin(nil)
         _ = try s.send("setMode", value: 2)
         check(try s.send("keyInfo").keys?.korean?["q"] == ["ㅂ", "ㅃ"])
         _ = try s.send("setMode", value: 0)

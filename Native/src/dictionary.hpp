@@ -2,6 +2,7 @@
 #include "vime/vime.h"
 #include <algorithm>
 #include <compare>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -20,10 +21,10 @@ constexpr uint32_t max_classes = 4096;
 constexpr std::string_view language_names[] = {
     "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping",
     "s2t", "t2s", "tw", "twvar", "hk", "latin", "initials", "romaji", "jpinyin", "emoji", "jaNext",
-    "korean", "cheonjiin", "koNoun", "english"
+    "korean", "cheonjiin", "koNoun", "english", "spCode"
 };
 
-enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin, initials, jpinyin = 18, emoji, ja_next, ko_noun = 23 };
+enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin, initials, jpinyin = 18, emoji, ja_next, ko_noun = 23, sp_code = 25 };
 static_assert(language_names[VIME_KOREAN] == "korean");
 static_assert(language_names[VIME_ROMAJI] == "romaji");
 static_assert(language_names[latin] == "latin");
@@ -67,7 +68,9 @@ struct Entry {
 
 // All views point into a validated immutable image. No pointer, native-size
 // integer or compiler-dependent struct layout is stored on disk.
+struct Shuangpin;
 class Dictionary {
+    std::shared_ptr<const Shuangpin> scheme;
     std::shared_ptr<const uint8_t> storage;
     uint32_t count = 0;
     const uint8_t *offsets = nullptr;
@@ -85,6 +88,16 @@ class Dictionary {
     Word at(uint32_t i, bool surface) const;
     bool validate(std::span<const uint8_t> bytes);
 public:
+    bool select_scheme(std::string_view name);
+    bool uses_scheme() const { return bool(scheme); }
+    std::string encode_reading(std::string_view reading) const;
+    using Visitor = std::function<bool(const Word &)>;
+    void lookup_pairs(std::string_view keys, const Visitor &visit) const;
+    template<class F>
+    void lookup_keys(uint32_t language, std::string_view keys, F visit) const {
+        if (language == VIME_SHUANGPIN && scheme) lookup_pairs(keys, visit);
+        else lookup(language, keys, false, false, visit);
+    }
     bool load(std::span<const uint8_t> data);
     bool map_file(const char *file, const char *cache_directory = nullptr);
     uint32_t transition(uint32_t right, uint32_t left) const {
