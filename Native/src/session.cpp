@@ -2,6 +2,7 @@
 #include "caret.hpp"
 #include "japanese.hpp"
 #include "korean.hpp"
+#include "english.hpp"
 #include <optional>
 #include <algorithm>
 #include <atomic>
@@ -97,6 +98,14 @@ struct Composition {
     std::optional<Caret> caret;
     std::optional<KanaInput> japanese;
     std::optional<Hangul> hangul;
+    std::optional<English> english;
+    void update_english(English state, std::vector<Suggestion> suggestions) {
+        std::vector<Path> candidates;
+        for (auto &item : suggestions)
+            candidates.push_back({item.cost, std::move(item.text), std::move(item.reading), item.flags});
+        choices = std::move(candidates);
+        english = std::move(state);
+    }
     void update_korean(const Dictionary &dict, Hangul next, bool pad) {
         std::vector<Path> candidates;
         for (auto &item : next.compose(dict, pad))
@@ -108,7 +117,7 @@ struct Composition {
     uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
     std::string suffix(uint32_t consumed) const {
-        if (hangul) return {};
+        if (hangul || english) return {};
         if (japanese) return encode(std::u32string_view(japanese->keys).substr(consumed));
         return raw.substr(frames[consumed].byte_end);
     }
@@ -398,6 +407,30 @@ struct vime_session {
     uint32_t range = 0;
     std::string commit;
     uint32_t script = VIME_ORIGINAL;
+    struct DirectEdit { std::string replace, insert; bool ready = true; };
+    std::optional<DirectEdit> direct;
+
+    vime_status english_input(std::string_view text, bool erase) {
+        auto next = composition.english.value_or(English{});
+        DirectEdit edit;
+        if (erase) {
+            if (next.prefix.empty()) return VIME_OUT_OF_RANGE;
+            edit.replace = next.prefix.back();
+            next.prefix.pop_back();
+        } else {
+            std::u32string decoded;
+            if (text.empty() || text.size() > 4 * max_input) return VIME_INVALID_INPUT;
+            std::string checked(text);
+            for (auto &c : checked) if (c == '\n' || c == '\t' || c == '\r') c = ' ';
+            if (!decode(checked, decoded) || decoded.size() > max_input) return VIME_INVALID_INPUT;
+            edit.insert = text;
+            next.type(text);
+        }
+        composition.update_english(next, next.complete(*dictionary));
+        changed();
+        direct = std::move(edit);
+        return VIME_OK;
+    }
     struct Receipt {
         Composition before;
         uint64_t selected_revision;
@@ -496,6 +529,7 @@ struct vime_session {
 
     void changed(uint32_t limit = 0) {
         receipt.reset();
+        direct.reset();
         revision = next_revision.fetch_add(1);
         range = limit;
     }
@@ -503,6 +537,10 @@ struct vime_session {
     // Visit complete paths before prefix conversions. A trailing apostrophe
     // belongs to the consumed prefix, never to the next preedit.
     template<class F> void visit(F callback) const {
+        if (composition.english) {
+            callback(composition.choices, uint32_t(composition.english->prefix.size()));
+            return;
+        }
         if (composition.hangul) {
             callback(composition.choices, composition.hangul->count());
             return;
@@ -683,7 +721,7 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
     if (!out) return VIME_INVALID_ARGUMENT;
     *out = nullptr;
     if (!dictionary || !language || (language > VIME_JYUTPING && language != VIME_ROMAJI &&
-        language != VIME_KOREAN && language != VIME_CHEONJIIN)) return VIME_INVALID_ARGUMENT;
+        language != VIME_KOREAN && language != VIME_CHEONJIIN && language != VIME_ENGLISH)) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
         auto session = std::make_unique<vime_session>();
         session->dictionary = dictionary->data;
@@ -758,14 +796,21 @@ vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserte
     if (!s || !inserted) return VIME_INVALID_ARGUMENT;
     if (!s->receipt || revision != s->receipt->selected_revision || s->commit != inserted)
         return VIME_STALE;
-    s->composition = std::move(s->receipt->before);
-    s->changed(s->receipt->selected_range);
-    return VIME_OK;
+    return guarded([&]() -> vime_status {
+        std::optional<vime_session::DirectEdit> edit;
+        if (s->receipt->before.english)
+            edit.emplace(vime_session::DirectEdit{s->commit, s->receipt->before.english->prefix});
+        s->composition = std::move(s->receipt->before);
+        s->changed(s->receipt->selected_range);
+        s->direct = std::move(edit);
+        return VIME_OK;
+    });
 }
 
 void vime_reset(vime_session *session) {
     if (!session) return;
     session->composition.caret.reset();
+    session->composition.english.reset();
     session->composition.hangul.reset();
     session->composition.japanese.reset();
     session->composition.choices.clear();
@@ -815,11 +860,44 @@ vime_status vime_set_caret(vime_session *session, uint32_t offset) {
 vime_status vime_type(vime_session *session, const char *keys, size_t length) {
     if (!session || !keys) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
+        if (session->language == VIME_ENGLISH) return session->english_input({keys, length}, false);
         if (session->composition.caret || (session->composition.options & VIME_DISPLAY_READING))
             return session->edit({keys, length}, false);
         auto status = session->composition.append(*session->dictionary, session->language, {keys, length});
         if (status == VIME_OK) session->changed();
         return status;
+    });
+}
+
+vime_status vime_take_edit(vime_session *session, vime_edit *out) {
+    if (!session || !out) return VIME_INVALID_ARGUMENT;
+    *out = {};
+    if (!session->direct || !session->direct->ready) return VIME_STALE;
+    auto &edit = *session->direct;
+    *out = {edit.replace.c_str(), edit.insert.c_str(), session->revision};
+    edit.ready = false;
+    return VIME_OK;
+}
+
+vime_status vime_touch(vime_session *s, vime_point point, const vime_point *centres) {
+    if (!s || s->language != VIME_ENGLISH) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        auto state = s->composition.english.value_or(English{});
+        char key = state.touch(*s->dictionary, point, centres);
+        if (!key) return VIME_INVALID_INPUT;
+        return s->english_input({&key, 1}, false);
+    });
+}
+
+vime_status vime_glide(vime_session *s, const vime_point *points, size_t count, const vime_point *centres) {
+    if (!s || !points || s->language != VIME_ENGLISH) return VIME_INVALID_ARGUMENT;
+    if (count < 2 || count > 2048) return VIME_INVALID_INPUT;
+    return guarded([&]() -> vime_status {
+        auto candidates = glide(*s->dictionary, {points, count}, centres);
+        if (candidates.empty()) return VIME_INVALID_INPUT;
+        s->composition.update_english({}, std::move(candidates));
+        s->changed();
+        return VIME_OK;
     });
 }
 
@@ -837,6 +915,8 @@ vime_status vime_tap(vime_session *session, const char *key, uint32_t elapsed_ms
 vime_status vime_backspace(vime_session *session) {
     if (!session) return VIME_INVALID_ARGUMENT;
     auto &buffer = session->composition;
+    if (session->language == VIME_ENGLISH)
+        return guarded([&] { return session->english_input({}, true); });
     if (!buffer.size()) return VIME_OUT_OF_RANGE;
     if (buffer.hangul) return guarded([&]() -> vime_status {
         auto next = *buffer.hangul;
@@ -965,11 +1045,14 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                 next.map_caret(session->language, next.size(), {});
             }
         }
+        std::optional<vime_session::DirectEdit> edit;
+        if (old.english) edit.emplace(vime_session::DirectEdit{old.english->prefix, text});
         session->commit = std::move(text);
         vime_session::Receipt receipt{std::move(session->composition), revision, session->range};
         session->composition = std::move(next);
         session->changed();
         session->receipt.emplace(std::move(receipt));
+        session->direct = std::move(edit);
         *commit = session->commit.c_str();
         return VIME_OK;
     });

@@ -1,6 +1,6 @@
 # Vime Native
 
-C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖八种中文布局、日语假名与罗马字、韩语两套式与天地人的词典匹配、组合路径搜索、分段选词和退格。现有 Swift 引擎继续服务客户端。
+C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖八种中文布局、日语假名与罗马字、韩语两套式与天地人、英文直输与滑行识别。现有 Swift 引擎继续服务客户端。
 
 ## 构建和回放
 
@@ -128,6 +128,20 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 两套式支持兼容字母与现代分解字母，依次合成初声、中声与终声。后续元音会拆开复合终声。退格逐步撤销当前音节，之前已完成的音节整字删除。天地人使用 `vime_tap` 和相邻按键间隔，连续同键小于一秒时循环，`vime_type` 按 100 毫秒处理。退格撤销一个笔画或一组连按。
 
 首项保留原组字。后续候选分别来自字母前缀补全、按有无收音选择的助词、同排近键纠错和两套式键位对应的英文。`vime_candidate_flags` 可区分这些来源。
+
+### 英文直输和滑行
+
+英文使用 `--layouts english` 生成的词表，也可使用上述韩英合并包。`vime_type` 直输原文，预编辑为空。键入、退格、选词或撤销成功后，在下一条命令前调用一次 `vime_take_edit`。核对插入点前的 `replace_before`，把它替换为 `insert`。重复读取同一条编辑返回 `VIME_STALE`。在英文路径中这条编辑已包含 `vime_select` 的提交内容。邮箱、URL 和普通标点按原样写入。
+
+`vime_touch` 使用触点到键心的距离和词表前缀推断按键。`vime_glide` 接收 2 到 2,048 个轨迹点，按起点、终点、路径长度筛选词条，再将路径按弧长采样至 32 个点并结合词频排序。它只产生候选，宿主选择后才写入。`vime_glide_needs_space` 根据前文判断是否需要前导空格。两种输入可传入按 a 到 z 排列的 26 个键心，坐标单位为键宽。传空指针使用 QWERTY，Q 键中心为原点。
+
+```sh
+.build/native/vime-replay .build/native/ko.vdict english H e l l o
+.build/native/vime-replay .build/native/ko.vdict english dont :pick=0
+.build/native/vime-glide-tests .build/native/ko.vdict .build/wordlists/EnglishGlideLexicon.txt
+```
+
+扩展测试含 34 条常见词轨迹和 1 条镜像键盘轨迹，从前 5,000 个高频词中按频率加权抽样 400 次。键心偏移标准差为 0.22 个键宽，沿曲线加入采样噪声。测试要求首选至少 85%，前三至少 95%。这些是合成手势，设备上的真实轨迹另测。
 
 ## 解码与会话
 

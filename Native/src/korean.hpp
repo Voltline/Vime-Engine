@@ -2,11 +2,6 @@
 #include "dictionary.hpp"
 
 namespace vime {
-struct Suggestion {
-    std::string text, reading;
-    uint32_t cost, flags;
-};
-
 struct Hangul {
     struct Stroke { char32_t key; uint32_t taps; };
     std::vector<Stroke> strokes;

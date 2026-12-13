@@ -258,8 +258,9 @@ def japanese(source, readings):
 def english(source):
     for line in source("EnglishGlideLexicon.txt").read_text(encoding="utf-8").splitlines():
         word, frequency = line.split("\t")
-        if re.fullmatch("[a-zA-Z]{2,32}", word):
-            yield "latin", word.lower(), word, int(frequency) * 23, ""
+        if re.fullmatch("[a-zA-Z]+(?:'[a-zA-Z]+)*", word) and 2 <= len(word) <= 32:
+            key = word.lower().replace("'", "")
+            yield "latin", key, word, int(frequency) * 23, ""
 
 
 def jamo(word):

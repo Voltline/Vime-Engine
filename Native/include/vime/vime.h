@@ -53,7 +53,26 @@ void vime_session_destroy(vime_session *session);
 
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
-       VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_DISPLAY_READING = 1024 };
+       VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024 };
+/* English is direct input. Consume the edit once after each successful type,
+   backspace, select or restore and before the next command. Replace only the exact
+   prefix immediately before the current insertion point. For a selection
+   this edit includes the text returned by vime_select: apply it once only. */
+typedef struct {
+    const char *replace_before;
+    const char *insert;
+    uint64_t revision;
+} vime_edit;
+vime_status vime_take_edit(vime_session *session, vime_edit *out);
+/* Coordinates in key widths, origin at the Q key centre. Pass 26 centres
+   ordered a..z, or NULL for staggered QWERTY. Touch types the best key.
+   Glide produces a candidate list for explicit selection, with no edit. */
+typedef struct { float x, y; } vime_point;
+int32_t vime_glide_needs_space(const char *context_before);
+vime_status vime_glide(vime_session *session, const vime_point *path, size_t count,
+                       const vime_point *centres);
+vime_status vime_touch(vime_session *session, vime_point point, const vime_point *centres);
+
 /* Search results borrow text until the callback returns. Hosts apply emoji tone
    preference and platform availability after ranking. */
 vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *query, uint32_t limit,

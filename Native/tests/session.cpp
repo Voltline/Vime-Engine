@@ -486,6 +486,62 @@ static void chinese_edits(vime_dictionary *d) {
     vime_session_destroy(s);
 }
 
+static void english(vime_dictionary *d) {
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_ENGLISH, &s) == VIME_OK);
+    auto edit = [&](std::string_view replace, std::string_view insert) {
+        vime_edit item{};
+        CHECK(vime_take_edit(s, &item) == VIME_OK);
+        CHECK(item.revision && item.replace_before == replace && item.insert == insert);
+        CHECK(vime_take_edit(s, &item) == VIME_STALE);
+        CHECK(vime_preedit(s) == ""sv);
+    };
+    for (auto text : {"Hi, "sv, "USER@Example.com"sv, " https://Vime.test/ABC "sv,
+                      "中文 Hello, I'm here.\n"sv, "don't "sv}) {
+        type(s, text);
+        edit("", text);
+    }
+    type(s, "Hel");
+    edit("", "Hel");
+    auto word = get(s);
+    CHECK(word.text == "Hello"sv && word.consumed == 3);
+    CHECK(select(s, word) == "Hello");
+    edit("Hel", "Hello");
+    stale(s, word);
+    CHECK(vime_restore(s, word.revision, "Hello") == VIME_OK);
+    edit("Hello", "Hel");
+    CHECK(vime_backspace(s) == VIME_OK);
+    edit("l", "");
+    type(s, " dont");
+    edit("", " dont");
+    CHECK(select(s, get(s)) == "don't");
+    edit("dont", "don't");
+    vime_reset(s);
+    type(s, "HELO");
+    edit("", "HELO");
+    CHECK(vime_touch(s, {8, 0}, nullptr) == VIME_OK);
+    edit("", "o");
+    vime_reset(s);
+    type(s, "hlelo");
+    edit("", "hlelo");
+    CHECK(get(s).text == "hello"sv);
+    auto saved = get(s);
+    vime_point bad[]{{0, 0}, {0, 0}};
+    CHECK(vime_glide(s, bad, 2, nullptr) == VIME_INVALID_INPUT);
+    CHECK(get(s).revision == saved.revision);
+    vime_point path[]{{5.5f,1}, {2,0}, {8.5f,1}, {8.5f,1}, {8,0}};
+    CHECK(vime_glide(s, path, 5, nullptr) == VIME_OK);
+    stale(s, saved);
+    CHECK(get(s).text == "hello"sv);
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_GLIDE);
+    CHECK(select(s, get(s)) == "hello");
+    edit("", "hello");
+    CHECK(vime_glide_needs_space("Hi,") && vime_glide_needs_space("say \"hi\""));
+    for (auto before : {"", "Hi ", "say \"", "line\n", "('", "“"})
+        CHECK(!vime_glide_needs_space(before));
+    vime_session_destroy(s);
+}
+
 static void carets(vime_dictionary *d) {
     CHECK(vime_caret(nullptr) == 0 && vime_set_caret(nullptr, 0) == VIME_INVALID_ARGUMENT);
     vime_session *s;
@@ -696,6 +752,7 @@ int main(int argc, char **argv) {
     romaji(mapped);
     japanese_extras(mapped);
     korean(mapped);
+    english(mapped);
     carets(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;

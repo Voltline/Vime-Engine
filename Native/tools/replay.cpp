@@ -69,6 +69,9 @@ int main(int argc, char **argv) {
             std::cerr << "step " << i - 2 << " failed, status=" << status << '\n';
             return 1;
         }
+        vime_edit edit{};
+        if (layout == VIME_ENGLISH && vime_take_edit(s, &edit) == VIME_OK)
+            commit = edit.insert;
         std::cout << argv[i] << "\tcommit=" << (commit ? commit : "")
                   << "\tpreedit=" << vime_preedit(s) << '\n';
         std::cout << "  caret=" << vime_caret(s) << '\n';

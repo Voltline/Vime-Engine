@@ -34,6 +34,11 @@ bool is_key(uint32_t language, char32_t key);
 bool separator(uint32_t language, char32_t key);
 uint32_t checksum(std::span<const uint8_t> data);
 
+struct Suggestion {
+    std::string text, reading;
+    uint32_t cost, flags;
+};
+
 struct Word {
     uint32_t language;
     std::string_view key;
