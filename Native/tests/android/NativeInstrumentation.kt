@@ -10,6 +10,8 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import com.voltline.vime.engine.*
 import com.voltline.vime.ime.*
 import com.voltline.vime.keyboard.*
@@ -148,8 +150,19 @@ class NativeInstrumentation : Instrumentation() {
         field(0)
         keyboard.toggleEnglish()
         check(keyboard.holds["a"]?.contains("æ") == true)
-        type("hello")
+        type("hell")
+        val letters = KeyOverlay()
+        letters.letters['p'] = LetterSlot(Rect(0f, 0f, 100f, 100f), KeySpec(label = "p"))
+        letters.letters['o'] = LetterSlot(Rect(100f, 0f, 200f, 100f), KeySpec(label = "o"))
+        val center = checkNotNull(keyboard.resolveLetter(letters, 'p', Offset(50f, 50f), 100L))
+        check(center.letter == 'p' && !center.corrected)
+        val edge = Offset(99f, 50f)
+        val hit = checkNotNull(keyboard.resolveLetter(letters, 'p', edge, 100L))
+        check(hit.letter == 'o' && hit.corrected && hit.raw == 'p')
+        keyboard.letter(hit.letter.toString())
+        keyboard.letterTapDone(hit, edge)
         expect("hello")
+        report.appendLine("Letter center and edge correction OK")
         field(0, password = true)
         type("nihao")
         expect("nihao")

@@ -74,6 +74,50 @@ public final class AndroidHost {
         check(keys("{}").getJSONObject("holds").getJSONArray("a").getString(4).equals("æ"));
         state(NativeEngine.setMode(0, 0));
     }
+    static void checkTouch(String dir) throws Exception {
+        var path = java.nio.file.Path.of(dir, "native.vusr.touch");
+        var keys = new JSONArray();
+        for (int i = 0; i < 2; i++) keys.put(new JSONObject().put("l", i == 0 ? "p" : "o")
+            .put("x", i * 100).put("y", 0).put("w", 100).put("h", 100));
+        var probe = new JSONObject().put("x", 99).put("y", 50).put("touched", "p").put("keys", keys)
+            .put("bucket", "portrait").put("iki", 100).put("prior", true);
+        var sample = new JSONObject().put("x", 105).put("y", 50).put("letter", "o").put("raw", "o")
+            .put("body", new JSONArray("[100,0,100,100]")).put("bucket", "portrait");
+        check(NativeEngine.call("resolveLetterTap", 0, probe.toString()).equals("{}"));
+        NativeEngine.call("letterTapDone", 0, sample.toString());
+        state(NativeEngine.space());
+        state(NativeEngine.call("flushCalibration", 0, ""));
+        check(!java.nio.file.Files.exists(path));
+        state(NativeEngine.call("privateInput", 0, ""));
+        state(NativeEngine.call("toggleEnglish", 0, ""));
+        state(NativeEngine.type("hell"));
+        var resolved = new JSONObject(NativeEngine.call("resolveLetterTap", 0, probe.toString()));
+        check(resolved.getString("letter").equals("o") && resolved.getBoolean("corrected"));
+        probe.put("x", 50);
+        check(new JSONObject(NativeEngine.call("resolveLetterTap", 0, probe.toString())).getString("letter").equals("p"));
+        state(NativeEngine.space());
+        probe.put("x", 99).put("prior", false);
+        for (int i = 0; i < 20; i++) {
+            NativeEngine.call("letterTapDone", 0, sample.toString());
+            state(NativeEngine.space());
+        }
+        state(NativeEngine.call("flushCalibration", 0, ""));
+        var trained = java.nio.file.Files.readAllBytes(path);
+        check(trained.length == 28);
+        check(NativeEngine.start(dir, dir, dir));
+        state(NativeEngine.call("privateInput", 0, ""));
+        check(new JSONObject(NativeEngine.call("resolveLetterTap", 0, probe.toString())).getBoolean("calibrated"));
+        for (String bucket : new String[]{"oneHandedLeft", "oneHandedRight", "landscape"}) {
+            probe.put("bucket", bucket);
+            check(!new JSONObject(NativeEngine.call("resolveLetterTap", 0, probe.toString())).getBoolean("calibrated"));
+        }
+        check(NativeEngine.call("resolveLetterTap", 0, "{\"touched\":\"p\"}").equals("{}"));
+        state(NativeEngine.startInput());
+        NativeEngine.call("letterTapDone", 0, sample.toString());
+        state(NativeEngine.space());
+        state(NativeEngine.call("flushCalibration", 0, ""));
+        check(java.util.Arrays.equals(trained, java.nio.file.Files.readAllBytes(path)));
+    }
     static void checkGlide() throws Exception {
         var keys = new JSONObject();
         int row = 0;
@@ -110,6 +154,7 @@ public final class AndroidHost {
         System.out.println("Validation " + (ready - start) / 1000 + " us, reopen " + (reopened - ready) / 1000 + " us");
         state(NativeEngine.setMode(0, 0));
         state(NativeEngine.startInput());
+        checkTouch(args[0]);
         checkKeys();
         var prefs = new JSONObject();
         var config = new JSONObject().put("bool", prefs);

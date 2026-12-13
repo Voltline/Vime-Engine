@@ -33,7 +33,10 @@ bool positive_id(std::string_view text, uint64_t &out) {
 
 struct Edits {
     std::string items, fields;
+    bool boundary = false;
     void insert(std::string_view text) {
+        if (!text.empty() && !(text.size() == 1 && ((text[0] >= 'a' && text[0] <= 'z') ||
+            (text[0] >= 'A' && text[0] <= 'Z')))) boundary = true;
         if (!text.empty()) add(items, "{\"insert\":" + quote(text) + "}");
     }
     void remove(size_t count) {
@@ -114,6 +117,15 @@ struct vime_host {
     std::string response;
     KanaPad pad;
     KeyLabels labels;
+    Calibration calibration;
+    bool calibration_loaded = false;
+    std::string calibration_path() const { return store_path.empty() ? "" : store_path + ".touch"; }
+    void prepare_calibration() {
+        if (!calibration_loaded) {
+            calibration.load(calibration_path());
+            calibration_loaded = true;
+        }
+    }
     using Clock = KanaPad::Clock;
     std::optional<Clock::time_point> tap_time;
     int punctuation = -1;
@@ -140,6 +152,7 @@ struct vime_host {
 
     vime_status privacy(bool enabled) {
         if (private_input == enabled) return VIME_OK;
+        calibration.clear();
         reset();
         if (!enabled && !store) {
             vime_store *opened = nullptr;
@@ -348,6 +361,15 @@ struct vime_host {
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
         if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "flushCalibration") {
+            if (private_input) return VIME_OK;
+            return calibration.flush(calibration_path()) ? VIME_OK : VIME_IO_ERROR;
+        }
+        if (cmd == "calibrationBackspace") {
+            if (value) calibration.clear();
+            else calibration.backspace();
+            return VIME_OK;
+        }
         if (cmd == "catalogs") {
             edits.fields = ",\"catalogs\":" + catalogs(this);
             return VIME_OK;
@@ -450,6 +472,7 @@ struct vime_host {
         punctuation = -1;
         if (cmd != "kana") pad.last = -1;
         if (cmd == "startInput" || cmd == "clearComposition") {
+            calibration.clear();
             if (cmd == "startInput" && !private_input) return privacy(true);
             reset();
             return VIME_OK;
@@ -618,6 +641,31 @@ struct vime_host {
     }
 };
 
+std::string vime::resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
+                              std::span<const KeyBody> keys, bool prior, std::string_view held, int interval) {
+    if (!host || host->private_input) return "{}";
+    auto raw = std::find_if(keys.begin(), keys.end(), [&](auto &key) { return key.letter == touched; });
+    if (raw == keys.end()) return "{}";
+    host->prepare_calibration();
+    if (host->active() == 2) bucket |= 16;
+    auto hit = host->calibration.resolve(x, y, bucket, *raw, keys, interval, [&](char32_t key) {
+        return !prior || (bucket & 8) || plausible_key(host->session.get(), held, key);
+    });
+    auto &key = hit.body;
+    return "{\"letter\":" + quote(encode({&key.letter, 1})) + ",\"raw\":" + quote(encode({&touched, 1}))
+         + ",\"calibrated\":" + (hit.calibrated ? "true" : "false")
+         + ",\"corrected\":" + (hit.corrected ? "true" : "false")
+         + ",\"body\":[" + std::to_string(key.x) + "," + std::to_string(key.y) + ","
+         + std::to_string(key.w) + "," + std::to_string(key.h) + "]}";
+}
+
+void vime::record_tap(vime_host *host, Touch tap) {
+    if (!host || host->private_input) return;
+    host->prepare_calibration();
+    if (host->active() == 2) tap.bucket |= 16;
+    host->calibration.record(tap);
+}
+
 std::string vime::catalogs(const vime_host *host) {
     if (!host) return "{}";
     namespace data = catalog_data;
@@ -698,6 +746,12 @@ const char *vime_host_send(vime_host *host, const char *command, int32_t value,
     try {
         Edits edits;
         auto status = host->act(command, value, extra, text ? text : "", revision, edits);
+        if (!host->private_input && status == VIME_OK) {
+            if (std::string_view(command) == "backspace") host->calibration.backspace();
+            else if (edits.boundary) host->calibration.commit();
+            if (std::string_view(command) == "setMode" || std::string_view(command) == "toggleEnglish")
+                host->calibration.clear();
+        }
         return host->state(edits, status, std::string_view(command) == "expandedCandidates"
                            ? uint32_t(std::clamp(value, 1, 512)) : 0);
     } catch (...) { return nullptr; }

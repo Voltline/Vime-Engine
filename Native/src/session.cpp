@@ -797,6 +797,45 @@ vime_status vime::forget_word(vime_session *s, uint64_t revision, uint32_t index
     return status;
 }
 
+bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t key) {
+    if (!s || key < 'a' || key > 'z' || held.size() > 16 ||
+        held.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != held.npos) return true;
+    auto matches = [&](uint32_t index, std::string_view query) {
+        bool found = false;
+        s->dictionary->lookup(index, query, false, true, [&](const Word &) { found = true; return false; });
+        return found;
+    };
+    const auto &c = s->composition;
+    if (s->language == VIME_KOREAN && c.hangul && !c.hangul->strokes.empty()) {
+        std::u32string jamo;
+        for (auto &stroke : c.hangul->strokes) jamo += stroke.key;
+        for (char letter : held) jamo += korean_plain[qwerty.find(letter)];
+        if (!matches(VIME_KOREAN, encode(jamo))) return true;
+        jamo += korean_plain[qwerty.find(char(key))];
+        return matches(VIME_KOREAN, encode(jamo));
+    }
+    if (s->language == VIME_ROMAJI && c.japanese && !c.japanese->keys.empty()) {
+        KanaInput next;
+        next.keys = c.japanese->keys;
+        next.keys.append(held.begin(), held.end());
+        next.keys += key;
+        if (!transcribe(next, true)) return true;
+        return next.kana.empty() || next.kana.back() <= 127 || matches(VIME_JA, encode(next.kana));
+    }
+    std::string prefix;
+    if (s->language == VIME_ENGLISH && c.english) prefix = c.english->prefix;
+    else if (s->language == VIME_ZH && !c.caret && c.locks.empty()) prefix = c.raw;
+    else return true;
+    prefix.append(held);
+    for (auto &ch : prefix) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    if (prefix.empty() || prefix.size() > 32 || prefix.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != prefix.npos)
+        return true;
+    auto possible = [&] { return matches(latin, prefix) || (s->language == VIME_ZH && matches(VIME_ZH, prefix)); };
+    if (!possible()) return true;
+    prefix += char(key);
+    return possible();
+}
+
 vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
     return english_word(*s->dictionary, word);
 }

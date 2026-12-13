@@ -282,6 +282,14 @@ python3 tools/catalog.py "$cache" --fetch
 python3 tools/catalog.py "$cache" --check
 ```
 
+### Android 触点纠偏
+
+`resolveLetterTap` 接收当前键帽的矩形、按下位置、原始键、输入间隔和布局。返回实际字母、原始字母、命中矩形，以及是否经过空间校准或语言纠偏。距键中心的横纵距离都在键宽和键高的 35% 以内时保留原键。边缘触点先比较校准后的位置，再根据输入前缀检查邻键。私密输入直接返回空对象。九宫格和假名等面板只使用位置校准。
+
+按键生效后通过 `letterTapDone` 登记，单次退格最多追溯三个键，1.8 秒内改按相邻键可更新偏移。批量退格发送 `calibrationBackspace(1)` 清除未完成的样本。连续输入在收到非单个英文字母的写入时汇总，自动改判的键不作为正常命中样本。
+
+`flushCalibration` 把每键的样本数和归一化偏移写入应用数据目录的 `native.vusr.touch`，按横竖屏、单手左右、长音键行、数字面板和韩语分开。文件不记录按键顺序或文档内容，损坏时退回默认键位。私密输入期间不加载或更新此文件。当前回归使用构造的中心和边缘触点，实际误触率仍要在真机测量。
+
 ### 输入框隔离与学习确认
 
 每次 `startInput` 都清空前一输入框的会话并断开个人词库。默认不读写个人文件。确认输入框允许学习后，Swift 调用 `startInput(allowLearning: true)`，Android 在 `startInput()` 之后调用 `call("privateInput", 0, "")`。切换为私密模式用 `privateInput(1)`。进入下一个普通输入框时会重新读取文件，损坏的文件返回 `VIME_CORRUPT_STORE` 并保持私密模式。

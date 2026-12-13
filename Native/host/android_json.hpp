@@ -142,13 +142,64 @@ public:
         return bits;
     }
 
-    std::string glide(const vime_host *host) {
+    double scalar(jobject obj, const char *key, double fallback = NAN) {
+        auto get = method(object_type, "optDouble", "(Ljava/lang/String;D)D");
+        auto label = require(env->NewStringUTF(key));
+        auto n = env->CallDoubleMethod(obj, get, label, fallback);
+        env->DeleteLocalRef(label);
+        if (env->ExceptionCheck() || !std::isfinite(n) || std::abs(n) > 1000000) throw VIME_INVALID_INPUT;
+        return n;
+    }
+    char32_t letter(jobject obj, const char *name, Text text) {
+        auto value = optional_string(obj, name, text);
+        std::u32string chars;
+        if (!value || !decode(*value, chars) || chars.size() != 1 || chars.front() < 32) throw VIME_INVALID_INPUT;
+        return chars.front();
+    }
+    void arrays() {
         array_type = require(env->FindClass("org/json/JSONArray"));
-        object_value = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
         array_value = method(object_type, "optJSONArray", "(Ljava/lang/String;)Lorg/json/JSONArray;");
-        list = method(array_type, "optJSONArray", "(I)Lorg/json/JSONArray;");
         length = method(array_type, "length", "()I");
         coordinate = method(array_type, "optDouble", "(I)D");
+    }
+    std::string tap(vime_host *host, Text text, bool finished) {
+        arrays();
+        auto x = scalar(root, "x"), y = scalar(root, "y");
+        auto name = optional_string(root, "bucket", text);
+        unsigned bucket = name == "oneHandedLeft" ? 2 : name == "oneHandedRight" ? 3 :
+                          name == "landscape" || (!name && boolean(root, "landscape")) ? 1 : 0;
+        if (boolean(root, "prolonged")) bucket |= 4;
+        if (boolean(root, "pad")) bucket |= 8;
+        if (finished) {
+            auto body = field(root, array_value, "body");
+            if (size(body) != 4) throw VIME_INVALID_INPUT;
+            KeyBody key{letter(root, "letter", text), number(body, 0), number(body, 1), number(body, 2), number(body, 3)};
+            if (key.w < 1 || key.h < 1) throw VIME_INVALID_INPUT;
+            bool assigned = letter(root, "raw", text) != key.letter || boolean(root, "calibrated") ||
+                            boolean(root, "corrected");
+            record_tap(host, {x, y, bucket, key, assigned});
+            return "{}";
+        }
+        auto raw = letter(root, "touched", text);
+        auto bodies = field(root, array_value, "keys");
+        auto n = size(bodies);
+        if (n < 1 || n > 64) throw VIME_INVALID_INPUT;
+        auto at = method(array_type, "optJSONObject", "(I)Lorg/json/JSONObject;");
+        std::vector<KeyBody> keys;
+        for (int i = 0; i < n; ++i) {
+            auto obj = require(env->CallObjectMethod(bodies, at, i));
+            KeyBody key{letter(obj, "l", text), scalar(obj, "x"), scalar(obj, "y"), scalar(obj, "w"), scalar(obj, "h")};
+            env->DeleteLocalRef(obj);
+            if (key.w >= 1 && key.h >= 1) keys.push_back(key);
+        }
+        return resolve_tap(host, x, y, bucket, raw, keys, boolean(root, "prior"),
+                           optional_string(root, "held", text).value_or(""), int(scalar(root, "iki", -1)));
+    }
+
+    std::string glide(const vime_host *host) {
+        arrays();
+        object_value = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
+        list = method(array_type, "optJSONArray", "(I)Lorg/json/JSONArray;");
         auto letters = field(root, object_value, "keys");
         auto points = field(root, array_value, "points");
         auto scale = point(field(root, array_value, "size"));

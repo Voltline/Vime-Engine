@@ -2,9 +2,13 @@
 #include <vime/host.h>
 #include "dictionary.hpp"
 #include <map>
+#include "calibration.hpp"
 
 namespace vime {
 using SwipeMap = std::map<char, std::string>;
+std::string resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
+                        std::span<const KeyBody> keys, bool prior, std::string_view held, int interval);
+void record_tap(vime_host *host, Touch tap);
 std::string catalogs(const vime_host *host);
 std::string key_info(vime_host *host, const SwipeMap &custom, bool address);
 
