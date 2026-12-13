@@ -160,6 +160,25 @@ vime_status vime_lock_syllable(vime_session *session, const char *reading);
    adds a constraint after it. The getter joins locked readings with spaces. */
 vime_status vime_lock_next(vime_session *session, const char *reading);
 const char *vime_locked_syllable(const vime_session *session);
+/* Optional ranking. Copy the first count candidates on the serial owner,
+   then score the copies off-session. Only one same-span batch per revision.
+   A frozen, stale or late result cannot change the list. The deadline covers
+   copying and scoring. A session never waits for a scorer. */
+typedef struct {
+    uint64_t revision;
+    uint32_t count;
+    uint32_t consumed;
+} vime_rank_batch;
+vime_status vime_rank_begin(vime_session *session, uint32_t limit, uint32_t budget_us,
+                            vime_rank_batch *batch);
+/* Signed cost adjustments in original order. Lower wins, ties retain order.
+   On success read the new revision before selecting. */
+vime_status vime_rank_finish(vime_session *session, uint64_t revision,
+                             const int32_t *adjustments, uint32_t count);
+void vime_rank_freeze(vime_session *session);
+/* Drop optional score work and unused buffers, preserving visible candidates,
+   input, selection receipts, direct edits, store and dictionary. */
+void vime_trim(vime_session *session);
 uint32_t vime_candidate_count(const vime_session *session);
 vime_status vime_candidate_at(const vime_session *session, uint32_t index, vime_candidate *out);
 /* Submit the revision and index together. On success insert *commit once and

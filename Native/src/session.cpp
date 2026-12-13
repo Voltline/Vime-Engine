@@ -7,6 +7,7 @@
 #include <optional>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <tuple>
 
@@ -499,6 +500,12 @@ struct vime_session {
     std::shared_ptr<Personal> store;
     std::vector<Path> personalized;
     uint32_t personalized_keys = 0;
+    struct Ranking {
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point deadline{};
+        uint32_t count = 0;
+        bool frozen = false;
+    } ranking;
 
     uint32_t user_language() const {
         if (language == VIME_ROMAJI) return VIME_JA;
@@ -616,6 +623,7 @@ struct vime_session {
         direct.reset();
         revision = next_revision.fetch_add(1);
         range = limit;
+        ranking = {};
         personalized.clear();
         if (store) {
             // The visible revision stays frozen until another user action.
@@ -1164,6 +1172,78 @@ vime_status vime_lock_next(vime_session *session, const char *reading) {
 const char *vime_locked_syllable(const vime_session *session) {
     if (!session || session->composition.locked.empty()) return nullptr;
     return session->composition.locked.c_str();
+}
+
+vime_status vime_rank_begin(vime_session *s, uint32_t limit, uint32_t budget_us, vime_rank_batch *batch) {
+    if (!s || !batch || limit < 2 || limit > 32 || !budget_us) return VIME_INVALID_ARGUMENT;
+    *batch = {};
+    if (s->ranking.frozen || s->ranking.count) return VIME_STALE;
+    if (s->composition.cursor() != s->composition.input_size()) return VIME_UNSUPPORTED;
+    s->visit([&](const auto &paths, uint32_t keys) {
+        if (paths.empty()) return false;
+        if (paths.size() >= 2)
+            *batch = {s->revision, std::min(limit, uint32_t(paths.size())), keys};
+        return true;
+    });
+    if (!batch->count) return VIME_OUT_OF_RANGE;
+    s->ranking.count = batch->count;
+    s->ranking.deadline = vime_session::Ranking::Clock::now() + std::chrono::microseconds(budget_us);
+    return VIME_OK;
+}
+
+void vime_rank_freeze(vime_session *s) {
+    if (s) s->ranking.frozen = true;
+}
+
+vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *adjustments, uint32_t count) {
+    if (!s || !adjustments || !count) return VIME_INVALID_ARGUMENT;
+    auto &rank = s->ranking;
+    if (revision != s->revision || rank.frozen || !rank.count) return VIME_STALE;
+    if (count != rank.count) return VIME_INVALID_ARGUMENT;
+    rank.frozen = true;
+    using Clock = vime_session::Ranking::Clock;
+    if (Clock::now() >= rank.deadline) return VIME_STALE;
+    return guarded([&]() -> vime_status {
+        std::vector<Path> ordered;
+        uint32_t consumed = 0;
+        s->visit([&](const auto &paths, uint32_t n) {
+            if (paths.empty()) return false;
+            ordered = paths;
+            consumed = n;
+            return true;
+        });
+        if (ordered.size() < count) return VIME_STALE;
+        for (uint32_t i = 0; i < count; ++i)
+            ordered[i].cost = uint32_t(std::clamp<int64_t>(int64_t(ordered[i].cost) + adjustments[i], 0, UINT32_MAX));
+        std::stable_sort(ordered.begin(), ordered.begin() + count,
+                         [](const Path &a, const Path &b) { return a.cost < b.cost; });
+        if (Clock::now() >= rank.deadline) return VIME_STALE;
+        // Replace only the first group. Preserve any pending direct edit
+        // and undo receipt, which belong to the input transaction.
+        s->personalized = std::move(ordered);
+        s->personalized_keys = consumed;
+        s->revision = next_revision.fetch_add(1);
+        return VIME_OK;
+    });
+}
+
+void vime_trim(vime_session *s) {
+    if (!s) return;
+    vime_rank_freeze(s);
+    // Discard storage only where no borrowed text or key mapping can live.
+    if (s->personalized.empty()) std::vector<Path>().swap(s->personalized);
+    auto &buffer = s->composition;
+    if (buffer.prefix_frames.empty()) std::vector<Frame>().swap(buffer.prefix_frames);
+    if (buffer.choices.empty()) std::vector<Path>().swap(buffer.choices);
+    if (buffer.locks.empty()) std::vector<Composition::Lock>().swap(buffer.locks);
+    if (!buffer.size() && !buffer.caret && !buffer.japanese && !buffer.english && !buffer.hangul)
+        guarded([&] {
+            Composition fresh;
+            fresh.options = buffer.options;
+            fresh.date = buffer.date;
+            buffer = std::move(fresh);
+            return VIME_OK;
+        });
 }
 
 uint32_t vime_candidate_count(const vime_session *session) {
