@@ -103,12 +103,18 @@ static int replay(vime_dictionary *dictionary, std::string_view lang,
 }
 
 int main(int argc, char **argv) {
+    const char *cache = nullptr;
+    if (argc >= 3 && std::string_view(argv[1]) == "--cache-dir") {
+        cache = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
     if (argc < 4) {
-        std::cerr << "usage: vime-replay file.vdict zh|ja KEY|:back|:reset|:range=N|:caret=N|:pick=N|:choose=TEXT|:raw ...\n";
+        std::cerr << "usage: vime-replay [--cache-dir DIRECTORY] file.vdict zh|ja KEY|:back|:reset|:range=N|:caret=N|:pick=N|:choose=TEXT|:raw ...\n";
         return 2;
     }
     vime_dictionary *dictionary;
-    if (vime_dictionary_map(argv[1], &dictionary) != VIME_OK) {
+    if (vime_dictionary_map_cached(argv[1], cache, &dictionary) != VIME_OK) {
         std::cerr << "Cannot read dictionary\n";
         return 1;
     }

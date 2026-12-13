@@ -11,6 +11,7 @@ extern "C" {
    Revision zero is reserved for synchronous legacy index-only selection. */
 typedef struct vime_host vime_host;
 vime_host *vime_host_open(const char *dictionary_path);
+vime_host *vime_host_open_cached(const char *dictionary_path, const char *private_cache_directory);
 void vime_host_close(vime_host *host);
 const char *vime_host_send(vime_host *host, const char *command, int32_t value,
                            int32_t extra, const char *text, uint64_t revision);

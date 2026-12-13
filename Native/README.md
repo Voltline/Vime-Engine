@@ -188,6 +188,20 @@ python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
 4. `vime_candidate_at` 返回的 `revision` 与 `index` 必须配对传回 `vime_select`。更新输入、改变范围、选词或重置都会使旧选择失效。过期选择返回 `VIME_STALE`，不会产生第二次提交。
 5. 选词成功后插入一次返回的文字，用 `vime_preedit` 替换标记。提交后只重建剩余输入。所有返回字符串均由会话持有，宿主要在下一次修改前复制所需内容。
 
+## 安装后复用词库校验
+
+`vime_dictionary_map` 每次检查完整的词库。对安装在本机、只通过原子替换更新的只读文件，宿主可以在安装完成后调用 `vime_dictionary_map_cached(path, cacheDirectory, &dictionary)` 预先校验。校验成功后可以关闭句柄。键盘再次打开时给出相同的词库和应用私有缓存目录。Swift 可以使用 `NativeSession(dictionary: url, privateCache: cacheURL)`。JNI 使用 `start` 的第三个参数。
+
+缓存目录内的 `vime-native.validation` 只记录上次通过校验的词库格式、设备号、inode、长度、修改和状态变化时间、记录数与头部校验值。缓存命中时从映射文件读取索引边界和矩阵维度，逐条检查命中的词条。替换文件、缓存丢失或损坏时重新全量校验。无法写缓存时仍可使用有效的词库。外部导入文件、无法保证纳秒级时间戳和稳定文件标识的文件系统仍用全量校验。不要原地修改活动词库。
+
+```sh
+cache=$(mktemp -d)
+.build/native/vime-bench "$dir/all.vdict" --startup "$cache"
+.build/native/vime-replay --cache-dir "$cache" "$dir/all.vdict" zh n i h a o
+```
+
+2026-12-13 使用 194 MiB 完整词库测量了一轮宿主打开耗时。iOS 模拟器首开 1019 毫秒，再开 0.30 毫秒。Android 模拟器首开 653 毫秒，再开 3.39 毫秒。首开包含宿主初始化，再开复用了系统文件缓存。安装或升级后应在应用的资源准备阶段完成首次校验。
+
 ## 持续输入的宿主接口
 
 [宿主接口](host/include/vime/host.h) 每个实例持有一份映射词库和一个活动会话。`startInput` 用于新输入框。`setMode` 的两个参数沿用 Android 语言编号（中文 0、日语 1、韩语 2）和中文布局编号（全拼 0 至粤拼 7）。切换语言时先提交当前组合。`toggleEnglish` 进入直输模式，再次调用返回原语言。`setLeftContext` 用于核对英文替换的目标词，外部移动光标后需先更新上下文。

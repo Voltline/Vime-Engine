@@ -4,7 +4,18 @@ import Foundation
 @main
 struct AppleHost {
     static func main() throws {
-        let s = try NativeSession(dictionary: URL(fileURLWithPath: CommandLine.arguments[1]))
+        let dictionary = URL(fileURLWithPath: CommandLine.arguments[1])
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        _ = try NativeSession(dictionary: dictionary, privateCache: cache)
+        let ready = clock.now
+        let s = try NativeSession(dictionary: dictionary, privateCache: cache)
+        let reopened = clock.now
+        check(FileManager.default.fileExists(atPath: cache.appendingPathComponent("vime-native.validation").path))
+        print("Validation", start.duration(to: ready), "reopen", ready.duration(to: reopened))
         func check(_ condition: Bool) {
             if !condition { fatalError("Unexpected native session state") }
         }

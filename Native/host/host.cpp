@@ -332,10 +332,14 @@ struct vime_host {
 };
 
 vime_host *vime_host_open(const char *path) {
+    return vime_host_open_cached(path, nullptr);
+}
+
+vime_host *vime_host_open_cached(const char *path, const char *cache) {
     try {
         auto host = std::make_unique<vime_host>();
         vime_dictionary *dictionary = nullptr;
-        if (vime_dictionary_map(path, &dictionary) != VIME_OK) return nullptr;
+        if (vime_dictionary_map_cached(path, cache, &dictionary) != VIME_OK) return nullptr;
         host->dict.reset(dictionary);
         Edits edits;
         return host->change(0, 0, false, edits) == VIME_OK ? host.release() : nullptr;

@@ -26,7 +26,13 @@ public final class AndroidHost {
         throw new AssertionError(text);
     }
     public static void main(String[] args) throws Exception {
+        long start = System.nanoTime();
         check(NativeEngine.start(args[0], args[0], args[0]));
+        long ready = System.nanoTime();
+        check(new java.io.File(args[0], "vime-native.validation").isFile());
+        check(NativeEngine.start(args[0], args[0], args[0]));
+        long reopened = System.nanoTime();
+        System.out.println("Validation " + (ready - start) / 1000 + " us, reopen " + (reopened - ready) / 1000 + " us");
         state(NativeEngine.setMode(0, 0));
         state(NativeEngine.startInput());
         NativeEngine.setLeftContext("𠮷");

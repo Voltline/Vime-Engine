@@ -75,12 +75,18 @@ class Dictionary {
     const uint8_t *records = nullptr;
     const uint8_t *connections = nullptr;
     uint32_t classes = 0;
+    size_t record_bytes = 0;
+    bool cached = false;
+
+    static bool valid_record(const Word &word, std::u32string &decoded);
+    bool header(std::span<const uint8_t> bytes);
+    bool matrix(size_t end);
 
     Word at(uint32_t i, bool surface) const;
     bool validate(std::span<const uint8_t> bytes);
 public:
     bool load(std::span<const uint8_t> data);
-    bool map_file(const char *file);
+    bool map_file(const char *file, const char *cache_directory = nullptr);
     uint32_t transition(uint32_t right, uint32_t left) const {
         if (right >= classes || left >= classes) return 0;
         const auto *cell = connections + 2 * (right * classes + left);
@@ -100,6 +106,10 @@ public:
             const Word word = at(lo, surface);
             if (word.language != language || !(prefix ? value(word).starts_with(query) : value(word) == query))
                 break;
+            if (cached) {
+                std::u32string decoded;
+                if (!valid_record(word, decoded)) break;
+            }
             if (!visit(word)) break;
         }
     }

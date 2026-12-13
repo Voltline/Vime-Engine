@@ -28,7 +28,7 @@ adb_test() { adb -s "$ANDROID_SERIAL" "$@"; }
 remote=$(adb_test shell mktemp -d /data/local/tmp/vime-host.XXXXXXXX)
 [[ $remote =~ ^/data/local/tmp/vime-host\.[[:alnum:]]{8}$ ]] || exit 1
 cleanup() {
-    adb_test shell rm -f "$remote/probe.jar" "$remote/libVimeEngine.so" "$remote/native.vdict" "$remote/libc++_shared.so"
+    adb_test shell rm -f "$remote/probe.jar" "$remote/libVimeEngine.so" "$remote/native.vdict" "$remote/libc++_shared.so" "$remote/vime-native.validation"
     adb_test shell rmdir "$remote"
 }
 trap cleanup EXIT

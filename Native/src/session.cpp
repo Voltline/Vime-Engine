@@ -735,12 +735,16 @@ vime_status vime_dictionary_open(const uint8_t *bytes, size_t size, vime_diction
 }
 
 vime_status vime_dictionary_map(const char *path, vime_dictionary **out) {
+    return vime_dictionary_map_cached(path, nullptr, out);
+}
+
+vime_status vime_dictionary_map_cached(const char *path, const char *cache_directory, vime_dictionary **out) {
     if (!out) return VIME_INVALID_ARGUMENT;
     *out = nullptr;
     if (!path) return VIME_INVALID_ARGUMENT;
     return guarded([&]() -> vime_status {
         auto dictionary = std::make_shared<vime::Dictionary>();
-        if (!dictionary->map_file(path)) return VIME_BAD_DICTIONARY;
+        if (!dictionary->map_file(path, cache_directory)) return VIME_BAD_DICTIONARY;
         *out = new vime_dictionary{std::move(dictionary)};
         return VIME_OK;
     });

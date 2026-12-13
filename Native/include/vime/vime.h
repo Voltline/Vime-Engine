@@ -41,6 +41,12 @@ uint32_t vime_abi_version(void);
 vime_status vime_dictionary_open(const uint8_t *bytes, size_t size, vime_dictionary **out);
 /* Map a read-only pack. Replace files by rename; never modify a mapped file in place. */
 vime_status vime_dictionary_map(const char *path, vime_dictionary **out);
+/* Optional fast reopen for immutable, locally installed packs. Pass an
+   application-private cache directory. First open and file identity changes
+   run full validation. Use vime_dictionary_map for untrusted input or when
+   the storage does not maintain stable inode and nanosecond change times. */
+vime_status vime_dictionary_map_cached(const char *path, const char *cache_directory,
+                                       vime_dictionary **out);
 /* Callbacks borrow strings for the duration of a call. Lookup returns the most
    frequent readings for an exact surface or suffixes following a surface prefix. */
 typedef void (*vime_word_callback)(void *context, const char *text, const char *reading, uint32_t cost);

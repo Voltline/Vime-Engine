@@ -39,6 +39,26 @@ static void run(vime_dictionary *dictionary, const std::string &input, uint32_t 
 }
 
 int main(int argc, char **argv) {
+    if (argc == 4 && std::string_view(argv[2]) == "--startup") {
+        for (int i = 0; i <= 10; ++i) {
+            auto start = Clock::now();
+            vime_dictionary *d;
+            check(vime_dictionary_map_cached(argv[1], argv[3], &d));
+            auto mapped = Clock::now();
+            vime_session *s;
+            check(vime_session_create(d, VIME_ZH, &s));
+            check(vime_type(s, "nihao", 5));
+            vime_candidate c;
+            check(vime_candidate_at(s, 0, &c));
+            const auto elapsed = Clock::now() - start;
+            using Micros = std::chrono::duration<double, std::micro>;
+            std::cout << i << " map_us=" << Micros(mapped - start).count()
+                      << " first_choice_us=" << Micros(elapsed).count() << '\n';
+            vime_session_destroy(s);
+            vime_dictionary_close(d);
+        }
+        return 0;
+    }
     if (argc != 2 && argc != 3) return 2;
     vime_dictionary *dictionary;
     check(vime_dictionary_map(argv[1], &dictionary));

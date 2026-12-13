@@ -36,8 +36,9 @@ public final class NativeSession {
     public enum Failure: Error { case dictionary, request, invalidText, stale, engine(Int32) }
     private let host: OpaquePointer
 
-    public init(dictionary: URL) throws {
-        guard dictionary.isFileURL, let handle = vime_host_open(dictionary.path) else {
+    public init(dictionary: URL, privateCache: URL? = nil) throws {
+        guard dictionary.isFileURL, privateCache?.isFileURL != false,
+              let handle = vime_host_open_cached(dictionary.path, privateCache?.path) else {
             throw Failure.dictionary
         }
         host = handle

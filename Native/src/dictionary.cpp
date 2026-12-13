@@ -1,5 +1,6 @@
 #include "dictionary.hpp"
 #include <cstring>
+#include <cstdio>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -105,23 +106,56 @@ static uint32_t read32(const uint8_t *p) {
 
 Word Dictionary::at(uint32_t i, bool surface) const {
     if (surface) i = read32(reverse + 4 * i);
-    const auto *p = records + read32(offsets + 4 * i);
+    if (i >= count) return {};
+    const size_t offset = read32(offsets + 4 * i);
+    if (record_bytes < 16 || offset > record_bytes - 16) return {};
+    const auto *p = records + offset;
+    if (offset + 16 + p[1] + p[2] + p[3] > record_bytes) return {};
     const auto *key = reinterpret_cast<const char *>(p + 16);
     return {p[0], {key, p[1]}, {key + p[1], p[2]}, {key + p[1] + p[2], p[3]},
             read32(p + 4), read32(p + 8) | (uint64_t(read32(p + 12)) << 32)};
 }
 
-bool Dictionary::validate(std::span<const uint8_t> bytes) {
+bool Dictionary::header(std::span<const uint8_t> bytes) {
     if (bytes.size() < 16 || bytes.size() > max_bytes ||
         std::memcmp(bytes.data(), "VDIC", 4) || read32(bytes.data() + 4) != format_version)
         return false;
     count = read32(bytes.data() + 8);
-    if (!count || count > max_words || bytes.size() < 16 + 8 * count ||
-        read32(bytes.data() + 12) != checksum(bytes.subspan(16))) return false;
+    if (!count || count > max_words || bytes.size() < 16 + 8 * count) return false;
     offsets = bytes.data() + 16;
     reverse = offsets + count * 4;
     records = reverse + count * 4;
-    const size_t size = bytes.size() - (16 + count * 8);
+    record_bytes = bytes.size() - (16 + count * 8);
+    classes = 0;
+    connections = nullptr;
+    cached = false;
+    return record_bytes >= count * 16;
+}
+
+bool Dictionary::matrix(size_t end) {
+    if (end > record_bytes) return false;
+    if (end < record_bytes) {
+        if (record_bytes - end < 4) return false;
+        classes = read32(records + end);
+        if (!classes || classes > max_classes || record_bytes - end != 4 + 2 * classes * classes) return false;
+        connections = records + end + 4;
+    }
+    record_bytes = end;
+    return true;
+}
+
+bool Dictionary::valid_record(const Word &word, std::u32string &decoded) {
+    if (word.key.empty() || word.cost > 1'000'000 || !valid_label(word.reading) ||
+        !valid_label(word.text) || !decode(word.key, decoded) || decoded.size() > max_reading) return false;
+    if (!word.inflected() && ((word.breaks & 1) || (decoded.size() < 64 && word.breaks >> decoded.size())))
+        return false;
+    for (auto key : decoded) if (!is_key(word.language, key)) return false;
+    return true;
+}
+
+bool Dictionary::validate(std::span<const uint8_t> bytes) {
+    if (!header(bytes) || read32(bytes.data() + 12) != checksum(bytes.subspan(16))) return false;
+    const size_t size = record_bytes;
     size_t next = 0;
     uint32_t max_class = 0;
     Word previous{};
@@ -133,25 +167,13 @@ bool Dictionary::validate(std::span<const uint8_t> bytes) {
         next += 16 + p[1] + p[2] + p[3];
         if (next > size) return false;
         const auto word = at(i, false);
-        if (word.key.empty() || word.cost > 1'000'000 || !valid_label(word.reading) ||
-            !valid_label(word.text) || !decode(word.key, decoded) || decoded.size() > max_reading) return false;
-        if (word.inflected()) {
-            max_class = std::max({max_class, word.left(), word.right()});
-        } else if ((word.breaks & 1) || (decoded.size() < 64 && word.breaks >> decoded.size())) {
-            return false;
-        }
-        for (auto key : decoded) if (!is_key(word.language, key)) return false;
+        if (!valid_record(word, decoded)) return false;
+        if (word.inflected()) max_class = std::max({max_class, word.left(), word.right()});
         if (std::tie(previous.language, previous.key, previous.cost) >
             std::tie(word.language, word.key, word.cost)) return false;
         previous = word;
     }
-    if (next != size) {
-        if (size - next < 4) return false;
-        classes = read32(records + next);
-        if (!classes || classes > max_classes || size - next != 4 + 2 * classes * classes) return false;
-        connections = records + next + 4;
-    }
-    if (max_class && max_class >= classes) return false;
+    if (!matrix(next) || (max_class && max_class >= classes)) return false;
     // Verify permutation and order after all variable-length records are safe.
     std::vector<bool> seen(count);
     previous = {};
@@ -175,7 +197,47 @@ bool Dictionary::load(std::span<const uint8_t> data) {
     return validate({storage.get(), data.size()});
 }
 
-bool Dictionary::map_file(const char *file) {
+namespace {
+// A receipt only applies to the same immutable file in trusted local storage.
+// Derive all offsets and dimensions from the mapped bytes, never the receipt.
+std::string identity(const struct stat &s, uint32_t words, uint32_t hash) {
+#ifdef __APPLE__
+    auto modified = s.st_mtimespec, changed = s.st_ctimespec;
+#else
+    auto modified = s.st_mtim, changed = s.st_ctim;
+#endif
+    return "VimeValidation1 " + std::to_string(format_version) + " " + std::to_string(s.st_dev) +
+        " " + std::to_string(s.st_ino) + " " + std::to_string(s.st_size) +
+        " " + std::to_string(modified.tv_sec) + " " + std::to_string(modified.tv_nsec) +
+        " " + std::to_string(changed.tv_sec) + " " + std::to_string(changed.tv_nsec) +
+        " " + std::to_string(words) + " " + std::to_string(hash) + "\n";
+}
+
+bool matches(const std::string &path, std::string_view expected) {
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return false;
+    char buffer[256];
+    struct stat info{};
+    const bool valid = !fstat(fd, &info) && S_ISREG(info.st_mode) && info.st_size == off_t(expected.size())
+        && expected.size() < sizeof(buffer) && read(fd, buffer, sizeof(buffer)) == ssize_t(expected.size())
+        && std::string_view(buffer, expected.size()) == expected;
+    close(fd);
+    return valid;
+}
+
+void persist(const std::string &path, std::string_view receipt, const struct stat &source) {
+    struct stat existing{};
+    if (!lstat(path.c_str(), &existing) && (!S_ISREG(existing.st_mode) ||
+        (existing.st_dev == source.st_dev && existing.st_ino == source.st_ino))) return;
+    auto temporary = path + ".XXXXXX";
+    int fd = mkstemp(temporary.data());
+    if (fd < 0) return;
+    bool wrote = write(fd, receipt.data(), receipt.size()) == ssize_t(receipt.size());
+    if (close(fd) || !wrote || rename(temporary.c_str(), path.c_str())) unlink(temporary.c_str());
+}
+} // namespace
+
+bool Dictionary::map_file(const char *file, const char *cache_directory) {
     int fd = open(file, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
     struct stat info{};
@@ -187,6 +249,21 @@ bool Dictionary::map_file(const char *file) {
     if (mapping == MAP_FAILED) return false;
     storage = std::shared_ptr<const uint8_t>(static_cast<uint8_t *>(mapping),
         [size](const uint8_t *p) { munmap(const_cast<uint8_t *>(p), size); });
-    return validate({storage.get(), size});
+    std::span<const uint8_t> bytes(storage.get(), size);
+    if (!cache_directory || !*cache_directory) return validate(bytes);
+    if (!header(bytes)) return false;
+    std::string path = std::string(cache_directory) + "/vime-native.validation";
+    auto stamp = identity(info, count, read32(bytes.data() + 12));
+    if (matches(path, stamp)) {
+        const size_t last = read32(offsets + (count - 1) * 4);
+        if (last > record_bytes - 16) return false;
+        const auto *p = records + last;
+        if (!matrix(last + 16 + p[1] + p[2] + p[3])) return false;
+        cached = true;
+        return true;
+    }
+    if (!validate(bytes)) return false;
+    persist(path, stamp, info);
+    return true;
 }
 } // namespace vime
