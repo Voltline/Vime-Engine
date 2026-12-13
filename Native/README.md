@@ -359,7 +359,7 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 设置页使用 `dictionary`，`lang` 为 `zh` 或 `ja`。`list` 返回版本 1 的 JSON 词典，`save` 用完整 `archive` 字符串替换该语言的登记词。中文拼音拆成至多 16 个音节，生成全拼与首字母索引。日语读音接受罗马字、平假名和片假名，支持 `word` 与 `shortcut`。每种语言最多 1,024 项、1 MiB。列表按内容生成稳定的 UUID，编辑词条或从旧客户端导入后标识可能改变。
 
-`import` 合并 Vime JSON 或制表符文本。支持 UTF-8 和带字节序标记的 UTF-16。`export` 输出 JSON、中文文本或 Mozc 文本。`importScel` 将细胞词库写入中文学习记录，最多读取 32 MiB、五万条。只接受客户端缓存目录内约定前缀的临时文件。文件解析完整后再加锁合并，失败时保留原库。旧版的日语 Shift_JIS 和 macOS 属性列表词典仍需单独处理。
+`import` 合并 Vime JSON 或制表符文本。支持 UTF-8 和带字节序标记的 UTF-16。`export` 输出 JSON、中文文本或 Mozc 文本。`importScel` 将细胞词库写入中文学习记录，最多读取 32 MiB、五万条。只接受客户端缓存目录内约定前缀的临时文件。文件解析完整后再加锁合并，失败时保留原库。日语文本没有字节序标记且无法按 UTF-8 解码时尝试 Shift_JIS。macOS 文本替换词典支持二进制和 XML 属性列表，读取数组各项中的 `shortcut` 作为读音、`phrase` 作为表记。缺失字段或非法读音计入跳过数。XML 使用 Android 的流式解析器，禁用文档类型处理，不加载外部资源。词典导入上限为 4 MiB。
 
 ### Android 学习记录
 

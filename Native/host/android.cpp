@@ -3,6 +3,7 @@
 #include "dictionary.hpp"
 #include "english.hpp"
 #include "android_json.hpp"
+#include "android_import.hpp"
 #include "calculation.hpp"
 #include "interchange.hpp"
 #include "backup_keys.hpp"
@@ -228,10 +229,8 @@ std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
     if (operation == "save") read_archive(env, rows, text(env, json.string("archive")));
     else if (operation == "import") {
         vime::ExchangeFile file(cache_directory, text(env, json.string("path")), "vime_dict_import_");
-        auto doc = vime::decode_document(file.read(4 * 1024 * 1024));
-        auto pos = doc.find_first_not_of(" \n\r\t");
-        if (pos != doc.npos && doc[pos] == '{') read_archive(env, rows, std::move(doc));
-        else rows.parse_lines(doc);
+        auto archive = vime::AndroidImport(env, text, result).parse(rows, file.read(4 * 1024 * 1024));
+        if (archive) read_archive(env, rows, std::move(*archive));
     } else throw VIME_INVALID_INPUT;
     unsigned added = 0;
     auto status = store.edit([&](vime::PersonalWords &words) {

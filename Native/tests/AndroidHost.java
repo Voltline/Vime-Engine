@@ -203,6 +203,35 @@ public final class AndroidHost {
             check(dictionary("import","zh",new JSONObject().put("path",temp.toString())).getInt("added") == 1);
             check(dictionary("export","ja",new JSONObject().put("format","mozc").put("path",out.toString())).getBoolean("ok"));
             check(new String(java.nio.file.Files.readAllBytes(out), "UTF-8").equals("かな\t試験\t短縮よみ\t\n"));
+            var request = new JSONObject().put("path",temp.toString());
+            java.nio.file.Files.write(temp, "にほん\t日本\t固有名詞\n".getBytes("Shift_JIS"));
+            check(dictionary("import","ja",request).getInt("added") == 1);
+            String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+                + "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+                + "<plist version=\"1.0\"><array><dict>\n<key>phrase</key><string>犬&amp;猫</string>"
+                + "<key>shortcut</key><string>いぬ</string>\n</dict></array></plist>\n";
+            java.nio.file.Files.write(temp, xml.getBytes("UTF-8"));
+            check(dictionary("import","ja",request).getInt("added") == 1);
+            var binary = java.util.Base64.getDecoder().decode("YnBsaXN0MDCiAQbSAgMEBVZwaHJhc2VYc2hvcnRjdXRjcyvYPdwxYjBtMFPRAwdUc2tpcAgLEBcgJywvAAAAAAAAAQEAAAAAAAAACAAAAAAAAAAAAAAAAAAAADQ=");
+            java.nio.file.Files.write(temp, binary);
+            var report = dictionary("import","ja",request);
+            check(report.getInt("added") == 1 && report.getInt("skipped") == 1);
+            check(dictionary("import","ja",request).getInt("added") == 0);
+            String imported = dictionary("list","ja",empty).getJSONArray("entries").toString();
+            check(imported.contains("猫🐱") && imported.contains("犬&猫") && imported.contains("日本"));
+            byte[] saved = java.nio.file.Files.readAllBytes(java.nio.file.Path.of(dir,"native.vusr"));
+            for (byte[] invalid : new byte[][] {
+                    java.util.Arrays.copyOf(binary, binary.length - 1),
+                    xml.replace("</array>", "").getBytes("UTF-8"),
+                    xml.replace("<!DOCTYPE", "<!ENTITY x 'bad'><!DOCTYPE").getBytes("UTF-8"),
+                    new byte[] {(byte)0x82, (byte)0xa0, 9, (byte)0x82}}) {
+                java.nio.file.Files.write(temp, invalid);
+                check(dictionary("import","ja",request).has("error"));
+                check(java.util.Arrays.equals(saved, java.nio.file.Files.readAllBytes(java.nio.file.Path.of(dir,"native.vusr"))));
+            }
+            archive.put("entries", new JSONArray().put(ja));
+            check(dictionary("save","ja",save.put("archive",archive.toString())).getBoolean("ok"));
             check(dictionary("export","zh",new JSONObject().put("path",out.toString())).has("error"));
             check(dictionary("export","zh",new JSONObject().put("path",dir+"/native.vusr")).has("error"));
         } finally {
