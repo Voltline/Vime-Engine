@@ -301,7 +301,7 @@ struct Composition {
                 bool digits = true;
                 while (start && end - start < 32) {
                     const auto c = input->keys[start - 1];
-                    if (c >= U'0' && c <= U'9') { --start; continue; }
+                    if (japanese_digit(c)) { --start; continue; }
                     if (!(options & VIME_MIXED_ENGLISH) || !((c >= U'a' && c <= U'z') ||
                                                           (c >= U'A' && c <= U'Z'))) break;
                     digits = false;

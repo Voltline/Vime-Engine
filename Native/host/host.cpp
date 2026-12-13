@@ -749,7 +749,15 @@ struct vime_host {
         if (active() == 1 || grid_limit) response += ",\"range\":" + quote(kana_range(s));
         if (lock) response += ",\"syllable\":" + quote(lock);
         if (active() == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
-        if (active() == 1) response += ",\"mode\":\"あ\",\"prolonged\":\"ー\"";
+        if (active() == 1) {
+            response += ",\"mode\":\"あ\",\"prolonged\":\"ー\",\"convertsNumbers\":true";
+            std::u32string digits;
+            if (decode(vime_preedit(s), digits)) {
+                std::string forms;
+                for (auto &form : number_forms(digits)) add(forms, quote(form));
+                if (!forms.empty()) response += ",\"numberForms\":[" + forms + "]";
+            }
+        }
         if (composing()) response += ",\"space\":\"选词\",\"enter\":\"确认\"";
         response += '}';
         return response.c_str();

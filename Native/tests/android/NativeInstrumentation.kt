@@ -178,6 +178,24 @@ class NativeInstrumentation : Instrumentation() {
         report.appendLine("Cantonese mixed tone keys OK")
 
         field(1)
+        check(keyboard.state.convertsNumbers)
+        keyboard.prefs.japaneseNumberForms = true
+        "123".forEach { keyboard.numberKey(it.toString()) }
+        check(keyboard.state.numberForms == listOf("百二十三", "一二三", "壱百弐拾参"))
+        keyboard.chooseNumberForm("壱百弐拾参")
+        expect("壱百弐拾参")
+        field(1)
+        keyboard.numberKey("5")
+        type("kiro")
+        choose("5kg")
+        expect("5kg")
+        field(1)
+        keyboard.prefs.japaneseNumberForms = false
+        keyboard.numberKey("7")
+        check(!keyboard.state.composing)
+        expect("7")
+        report.appendLine("Japanese numbers, units and direct digit input OK")
+        field(1)
         type("nihongo")
         choose("日本語")
         expect("日本語")

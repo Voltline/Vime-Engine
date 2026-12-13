@@ -63,12 +63,13 @@ bool transcribe(KanaInput &input, bool romaji) {
     bool pending_n = false;
     for (size_t i = 0; i < keys.size();) {
         char32_t c = keys[i];
+        if (c == U'－' || c == U'‐' || (!romaji && c == U'-')) c = U'ー';
         if (is_key(VIME_JA, c)) {
             if (c >= U'ァ' && c <= U'ヶ') c -= 0x60;
             emit({&c, 1}, ++i);
             continue;
         }
-        if ((c >= U'0' && c <= U'9') || (c >= U'A' && c <= U'Z')) {
+        if (japanese_digit(c) || (c >= U'A' && c <= U'Z')) {
             emit({&c, 1}, ++i);
             continue;
         }
@@ -127,6 +128,67 @@ static std::string date_text(uint32_t date, int delta) {
     return std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
 }
 
+// Group by powers of ten thousand without parsing into a fixed-size integer.
+std::vector<std::string> number_forms(std::u32string_view keys) {
+    if (keys.empty() || keys.size() > 20 || !std::all_of(keys.begin(), keys.end(), japanese_digit))
+        return {};
+    std::u32string ordinary, formal, sequence;
+    bool nonzero = false;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        unsigned digit = keys[i] - (keys[i] >= U'０' ? U'０' : U'0');
+        char32_t glyph = U"〇一二三四五六七八九"[digit];
+        sequence += glyph;
+        size_t power = keys.size() - i - 1, place = power % 4;
+        if (digit) {
+            nonzero = true;
+            if (!place || digit != 1) ordinary += glyph;
+            formal += U"零壱弐参四五六七八九"[digit];
+            if (place) {
+                ordinary += U"十百千"[place - 1];
+                formal += U"拾百千"[place - 1];
+            }
+        }
+        if (!place && power && nonzero) {
+            ordinary += U"万億兆京"[power / 4 - 1];
+            formal += U"萬億兆京"[power / 4 - 1];
+            nonzero = false;
+        }
+    }
+    if (sequence == U"〇") return {"〇", "零"};
+    if (sequence.front() == U'〇') return {encode(sequence)};
+    std::vector<std::string> forms{encode(ordinary)};
+    if (sequence != ordinary) forms.push_back(encode(sequence));
+    if (formal != ordinary && formal != sequence) forms.push_back(encode(formal));
+    return forms;
+}
+
+static std::vector<std::string> unit_forms(std::u32string_view kana) {
+    static const std::unordered_map<std::string_view, std::vector<std::string_view>> units{
+        {"きろ", {"km", "kg"}}, {"きろめーとる", {"km"}}, {"めーとる", {"m"}},
+        {"せんち", {"cm"}}, {"せんちめーとる", {"cm"}}, {"みり", {"mm", "mg", "mL"}},
+        {"みりめーとる", {"mm"}}, {"へいほうめーとる", {"m²"}}, {"へいべい", {"m²"}},
+        {"へいほうきろめーとる", {"km²"}}, {"りっぽうめーとる", {"m³"}}, {"りゅうべい", {"m³"}},
+        {"へくたーる", {"ha"}}, {"ぐらむ", {"g"}}, {"きろぐらむ", {"kg"}}, {"みりぐらむ", {"mg"}},
+        {"とん", {"t"}}, {"りっとる", {"L"}}, {"みりりっとる", {"mL"}}, {"しーしー", {"cc"}},
+        {"えん", {"円", "¥", "￥"}}, {"どる", {"$"}}, {"ゆーろ", {"€"}}, {"ぽんど", {"£"}},
+        {"うぉん", {"₩"}}, {"ぱーせんと", {"%", "％"}}, {"ど", {"℃", "°"}}, {"せっし", {"℃"}},
+        {"かし", {"℉"}}, {"じそく", {"km/h"}}, {"へくとぱすかる", {"hPa"}}, {"ばいと", {"B"}},
+        {"きろばいと", {"KB"}}, {"めがばいと", {"MB"}}, {"ぎがばいと", {"GB"}}, {"てらばいと", {"TB"}},
+        {"へるつ", {"Hz"}}, {"きろへるつ", {"kHz"}}, {"めがへるつ", {"MHz"}}, {"ぎがへるつ", {"GHz"}},
+        {"わっと", {"W"}}, {"きろわっと", {"kW"}}, {"ぼると", {"V"}}, {"あんぺあ", {"A"}},
+        {"かろりー", {"cal"}}, {"きろかろりー", {"kcal"}}, {"でしべる", {"dB"}}
+    };
+    size_t first = 0;
+    while (first < kana.size() && japanese_digit(kana[first])) ++first;
+    if (first == kana.size() || kana.size() - first > 10) return {};
+    auto found = units.find(encode(kana.substr(first)));
+    if (found == units.end()) return {};
+    auto prefix = encode(kana.substr(0, first));
+    std::vector<std::string> results;
+    for (auto suffix : found->second) results.push_back(prefix + std::string(suffix));
+    return results;
+}
+
 std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
                                          uint32_t options, uint32_t date) {
     std::vector<JapaneseChoice> result;
@@ -157,16 +219,30 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
         const int delta = reading == "きのう" ? -1 : reading == "あした" ? 1 : 0;
         result.push_back({date_text(date, delta), reading, VIME_CALENDAR, 5000, 2});
     }
-    if (original.find_first_not_of("0123456789") == original.npos) {
-        std::u32string wide, numerals;
+    if (std::all_of(input.keys.begin(), input.keys.end(), japanese_digit)) {
+        std::u32string wide, narrow, numerals;
         for (auto c : input.keys) {
-            wide += c + 0xfee0;
-            numerals += U"〇一二三四五六七八九"[c - U'0'];
+            auto digit = c - (c >= U'０' ? U'０' : U'0');
+            narrow += U'0' + digit;
+            wide += U'０' + digit;
+            numerals += U"〇一二三四五六七八九"[digit];
         }
-        result.push_back({original, original, VIME_LITERAL, 0, 0});
-        result.push_back({encode(wide), original, VIME_LITERAL, 1, 1});
-        result.push_back({encode(numerals), original, VIME_LITERAL, 2, 2});
+        auto append = [&](std::string value) {
+            auto rank = result.size();
+            result.push_back({std::move(value), original, VIME_LITERAL, uint32_t(rank), rank});
+        };
+        append(original);
+        if (encode(wide) != original) append(encode(wide));
+        if (encode(narrow) != original) append(encode(narrow));
+        if (input.keys.size() <= 20) {
+            append(encode(numerals));
+            for (auto &form : number_forms(input.keys))
+                if (form != encode(numerals)) append(std::move(form));
+        }
     } else {
+        size_t rank = 2;
+        for (auto &unit : unit_forms(input.kana))
+            result.push_back({std::move(unit), reading, VIME_LITERAL, 5000, rank++});
         std::u32string katakana(input.kana);
         for (auto &c : katakana) if (c >= U'ぁ' && c <= U'ゖ') c += 0x60;
         if (std::all_of(input.kana.begin(), input.kana.end(), [](auto c) { return c >= 128; })) {

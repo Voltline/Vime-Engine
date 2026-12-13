@@ -109,7 +109,16 @@ int main(int argc, char **argv) {
     CHECK(contains(unlocked, "\"deleteTaken\":\"\"") && contains(unlocked, "\"text\":\"你好\""));
     CHECK(contains(send("deleteStep", "", 1), "\"syllable\":\"mi\""));
     send("startInput");
-    send("setMode", "", 1);
+    CHECK(contains(send("setMode", "", 1), "\"convertsNumbers\":true"));
+    CHECK(contains(send("type", "123"), "\"numberForms\":[\"百二十三\",\"一二三\",\"壱百弐拾参\"]"));
+    send("clearComposition");
+    CHECK(contains(send("type", "０0７"), "\"numberForms\":[\"〇〇七\"]"));
+    send("clearComposition");
+    CHECK(contains(send("type", "0"), "\"numberForms\":[\"〇\",\"零\"]"));
+    send("clearComposition");
+    CHECK(contains(send("type", "10000000000000000000"), "\"千京\""));
+    CHECK(!contains(send("type", "0"), "\"numberForms\""));
+    send("clearComposition");
     send("type", "kyou");
     send("deleteStepsBegin");
     CHECK(contains(send("deleteStep", "", -1), "\"preedit\":\"きょ\""));

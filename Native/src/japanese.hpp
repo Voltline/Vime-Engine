@@ -18,6 +18,10 @@ struct JapaneseChoice {
     uint32_t cost;
     size_t rank;
 };
+inline bool japanese_digit(char32_t c) {
+    return (c >= U'0' && c <= U'9') || (c >= U'０' && c <= U'９');
+}
+std::vector<std::string> number_forms(std::u32string_view keys);
 bool valid_date(uint32_t date);
 std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
                                          uint32_t options, uint32_t date);

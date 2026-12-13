@@ -186,6 +186,15 @@ static void japanese_extras(vime_dictionary *d) {
     CHECK(select(s, get(s)) == "Swift日本語");
     type(s, "123");
     CHECK(select(s, get(s, 2)) == "一二三");
+    for (auto [keys, expected] : {std::pair{"１２3", "壱百弐拾参"}, {"10005", "一万五"},
+                                  {"5kiro", "5kg"}, {"９みり", "９mL"}, {"きろ", "km"},
+                                  {"ぱ－せんと", "％"}, {"10pa-sento", "10%"}}) {
+        type(s, keys);
+        uint32_t i = 0;
+        while (i < vime_candidate_count(s) && std::string_view(get(s, i).text) != expected) ++i;
+        CHECK(i < vime_candidate_count(s));
+        CHECK(select(s, get(s, i)) == expected && vime_preedit(s) == ""sv);
+    }
     type(s, "ashita");
     bool matched = false;
     for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
