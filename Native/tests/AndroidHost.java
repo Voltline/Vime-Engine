@@ -45,6 +45,20 @@ public final class AndroidHost {
         String suffix = NativeEngine.call("moveCaret", 8, "");
         check(commit(NativeEngine.select(index(suffix, "世界"))).equals("你还世界"));
         check(commit(NativeEngine.insertLiteral("𠮷👩‍💻\"\\\n")).equals("𠮷👩‍💻\"\\\n"));
+        state(NativeEngine.type("nihao"));
+        JSONObject grid = state(NativeEngine.call("expandedCandidates", 1, ""));
+        check(grid.getJSONArray("candidates").length() == 1);
+        check(state(NativeEngine.call("candidateActions", 0, "expanded"))
+                .getJSONArray("characters").getString(1).equals("好"));
+        JSONObject search = state(NativeEngine.call("emojiSearch", 0, "neko"));
+        check(search.getString("reading").equals("ねこ") && search.getJSONArray("results").length() > 0);
+        check(commit(NativeEngine.call("chooseCharacter", 0, "expanded:0")).equals("你"));
+        state(NativeEngine.type("ni"));
+        state(NativeEngine.call("expandedCandidates", 300, ""));
+        state(NativeEngine.type("hao"));
+        check(new JSONObject(NativeEngine.call("selectExpanded", 0, "")).getInt("status") == 5);
+        preedit(NativeEngine.call("state", 0, ""), "nihao", 5);
+        state(NativeEngine.startInput());
         state(NativeEngine.setMode(0, 1));
         state(NativeEngine.type("64426"));
         state(NativeEngine.chooseSyllable("ni"));
@@ -55,6 +69,10 @@ public final class AndroidHost {
         state(NativeEngine.setMode(1, 0));
         preedit(NativeEngine.kana(1, 0), "か", 1);
         preedit(NativeEngine.kanaModifier(), "が", 1);
+        state(NativeEngine.call("clearComposition", 0, ""));
+        state(NativeEngine.type("kyou"));
+        check(state(NativeEngine.call("adjustRange", -1, "")).getString("range").equals("きょ｜う"));
+        check(state(NativeEngine.call("adjustRange", 1, "")).getString("range").equals("きょう｜"));
         state(NativeEngine.call("clearComposition", 0, ""));
         state(NativeEngine.type("nihongo"));
         state(NativeEngine.space());

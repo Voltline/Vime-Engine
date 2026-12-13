@@ -1,5 +1,6 @@
 #include "chinese.hpp"
 #include "caret.hpp"
+#include "presentation.hpp"
 #include "japanese.hpp"
 #include "korean.hpp"
 #include "english.hpp"
@@ -718,6 +719,52 @@ struct vime_session {
         return found;
     }
 };
+
+std::string vime::chinese_literal(const vime_session *s) {
+    const auto &c = s->composition;
+    return c.caret ? c.caret->prefix + c.raw : c.raw;
+}
+
+vime_status vime::adjust_range(vime_session *s, int delta) {
+    if (s->language != VIME_JA && s->language != VIME_ROMAJI) return VIME_UNSUPPORTED;
+    const auto &c = s->composition;
+    if (!delta || !c.japanese || !c.size()) return vime_set_range(s, 0);
+    const auto &ends = c.japanese->ends;
+    const auto at = s->range ? std::find(ends.begin(), ends.end(), s->range) - ends.begin()
+                             : std::ptrdiff_t(c.size());
+    auto target = std::clamp<int64_t>(int64_t(at) + delta, 1, c.size());
+    if (!s->range && delta == -1 && !c.frames.back().paths.empty()) {
+        // First contraction selects the leading word of the best lexical path.
+        const auto &reading = c.frames.back().paths.front().reading;
+        auto split = reading.find(' ');
+        if (split != std::string::npos) {
+            auto it = std::find_if(c.frames.begin() + 1, c.frames.end(), [&](const Frame &frame) {
+                return frame.byte_end == split;
+            });
+            if (it != c.frames.end()) target = it - c.frames.begin();
+        }
+    }
+    // Never cut a multi-kana romaji key sequence (kyo, nya, ...).
+    while (target > 1 && !ends[target] && delta < 0) --target;
+    while (!ends[target] && target < int64_t(c.size())) ++target;
+    return vime_set_range(s, ends[target]);
+}
+
+std::string vime::kana_suffix(const vime_session *s, uint32_t consumed) {
+    const auto &c = s->composition;
+    if (!c.japanese || !consumed || consumed >= c.input_size()) return {};
+    const auto &ends = c.japanese->ends;
+    auto it = std::find(ends.begin(), ends.end(), consumed);
+    return it == ends.end() ? std::string{} : c.japanese->display.substr(c.frames[it - ends.begin()].byte_end);
+}
+
+std::string vime::kana_range(const vime_session *s) {
+    const auto &c = s->composition;
+    if (!c.japanese || !c.size()) return {};
+    auto suffix = kana_suffix(s, s->range);
+    const auto &reading = c.japanese->display;
+    return reading.substr(0, reading.size() - suffix.size()) + "｜" + suffix;
+}
 
 extern "C" {
 uint32_t vime_abi_version() { return VIME_ABI_VERSION; }

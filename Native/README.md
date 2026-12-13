@@ -220,7 +220,7 @@ let corrected = try session.send("type", text: "i")
 let chosen = try session.select(0, in: corrected)
 ```
 
-Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主偏好、候选菜单、自动学习与异步模型调度仍需接入，未实现的命令返回 `VIME_UNSUPPORTED`。
+Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主偏好、忘词、自动学习与异步模型调度仍需接入，未实现的命令返回 `VIME_UNSUPPORTED`。
 
 按[跨平台评测](evaluation/README.md#原生跨平台评测)准备完整语言包与两个构建目录。Android 构建目录需额外启用 JNI 和共享 C++ 运行时。测试读取实际客户端的 Kotlin 声明，使用 JDK 17 以上、Kotlin 2.2、Android SDK 36 与构建工具 36.1.0。
 
@@ -231,6 +231,13 @@ bash Native/tests/android-host.sh "$dir/android" "$dir/all.vdict" "$ANDROID_NATI
 ```
 
 iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只在指定设备的临时目录运行，结束后清除本次测试文件。
+
+### 候选面板和日语文节
+
+- `expandedCandidates` 接收请求条数（1 至 512），返回 `candidates`、`revision` 和 `range`。`selectExpanded` 只能选择上次返回的列表内的项。关闭时发送 `setExpanded(0)`。输入变化或列表已关闭时，旧索引返回 `VIME_STALE`，不会产生编辑。
+- 中文长按候选时调用 `candidateActions`，传候选索引和来源（普通候选传空串，展开面板传 `expanded`）。当候选覆盖全部输入且包含 2 至 8 个汉字时，`characters` 列出可单独上屏的字。`chooseCharacter` 传同一候选索引，文本参数用从零开始的字序号，例如 `1` 或 `expanded:1`。支持版本号的调用方同时传原帧的 `revision`。
+- 日语 `adjustRange(-1)` 首次优先定位首个词，再次按可切分的假名边界缩短。`+1` 延长，`0` 恢复整句。`range` 用 `｜` 标出转换边界，例如 `かな｜へんかん`。预览只替换前段，未转换部分仍保留在输入中。
+- `emojiSearch` 接收最多 64 个字符，返回 `reading` 和 `results`。查询不会改变组合、光标或候选版本。
 
 ## 平台验证
 

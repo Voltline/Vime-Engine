@@ -27,6 +27,10 @@ public struct NativeFrame: Decodable, Sendable {
     public let candidates: [Candidate]
     public let syllables: [String]
     public let syllable: String?
+    public let range: String?
+    public let characters: [String]?
+    public let reading: String?
+    public let results: [String]?
     public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
 }
 
