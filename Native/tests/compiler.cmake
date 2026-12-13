@@ -41,3 +41,12 @@ execute_process(COMMAND "${REPLAY}" complete.vdict ja か に RESULT_VARIABLE rc
 if(NOT rc EQUAL 0 OR NOT output MATCHES "0\\] 科に / か に  keys=2 cost=9")
     message(FATAL_ERROR "Class transitions failed ${output}")
 endif()
+
+compile(caret "zh\tji\t𠮷\t2\nzh\thao\t好\t3\n" TRUE)
+execute_process(COMMAND "${REPLAY}" caret.vdict zh jihao :caret=2 :pick=0 :caret=1 :caret=5 :pick=0
+                RESULT_VARIABLE rc OUTPUT_VARIABLE output)
+if(NOT rc EQUAL 0 OR NOT output MATCHES "preedit=𠮷hao\n  caret=5" OR
+   NOT output MATCHES ":caret=1\tcommit=\tpreedit=𠮷hao\n  caret=2" OR
+   NOT output MATCHES "commit=𠮷好\tpreedit=\n  caret=0")
+    message(FATAL_ERROR "UTF-16 caret regression ${output}")
+endif()

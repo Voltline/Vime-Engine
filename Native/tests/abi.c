@@ -9,6 +9,9 @@ int c_api_smoke(vime_dictionary *dictionary) {
     vime_candidate candidate;
     const char *commit = NULL;
     int ok = vime_type(session, "ni", 2) == VIME_OK &&
+             vime_caret(session) == 2 &&
+             vime_set_caret(session, 1) == VIME_OK && vime_caret(session) == 1 &&
+             vime_set_caret(session, UINT32_MAX) == VIME_OK && vime_caret(session) == 2 &&
              vime_candidate_at(session, 0, &candidate) == VIME_OK &&
              vime_select(session, candidate.revision, candidate.index, &commit) == VIME_OK &&
              strcmp(commit, "你") == 0;

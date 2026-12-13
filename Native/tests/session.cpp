@@ -486,6 +486,164 @@ static void chinese_edits(vime_dictionary *d) {
     vime_session_destroy(s);
 }
 
+static void carets(vime_dictionary *d) {
+    CHECK(vime_caret(nullptr) == 0 && vime_set_caret(nullptr, 0) == VIME_INVALID_ARGUMENT);
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    auto move = [&](uint32_t requested, uint32_t actual) {
+        CHECK(vime_set_caret(s, requested) == VIME_OK);
+        CHECK(vime_caret(s) == actual);
+    };
+    auto state = [&](std::string_view text, uint32_t pos) {
+        CHECK(vime_preedit(s) == text && vime_caret(s) == pos);
+    };
+    type(s, "nihaoshijie");
+    state("nihaoshijie", 11);
+    const auto initial = get(s);
+    move(UINT32_MAX, 11);
+    CHECK(get(s).revision == initial.revision);
+    move(2, 2); // immediately before the h of hao
+    stale(s, initial);
+    CHECK(get(s).text == "你"sv && get(s).consumed == 2);
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("nhaoshijie", 1);
+    type(s, "i");
+    state("nihaoshijie", 2);
+    move(5, 5);
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("nihashijie", 4);
+    type(s, "i");
+    state("nihaishijie", 5);
+    CHECK(get(s).text == "你还"sv);
+    CHECK(vime_set_range(s, 8) == VIME_OK && get(s).consumed == 5);
+    CHECK(vime_set_range(s, 2) == VIME_OK && get(s).consumed == 2);
+    move(8, 8);
+    CHECK(get(s).consumed == 2);
+    CHECK(vime_set_range(s, 0) == VIME_OK && get(s).consumed == 8);
+    move(5, 5);
+    const auto chosen = get(s);
+    CHECK(select(s, chosen).empty());
+    state("你还shijie", 8);
+    CHECK(vime_restore(s, chosen.revision, "") == VIME_OK);
+    state("nihaishijie", 5);
+    CHECK(select(s, get(s)).empty());
+    move(0, 2);
+    CHECK(vime_candidate_count(s) == 0);
+    CHECK(vime_backspace(s) == VIME_OUT_OF_RANGE);
+    state("你还shijie", 2);
+    type(s, "ni");
+    state("你还nishijie", 4);
+    CHECK(select(s, get(s)).empty());
+    state("你还你shijie", 9);
+    CHECK(get(s).text == "世界"sv);
+    CHECK(select(s, get(s)) == "你还你世界");
+    state("", 0);
+
+    type(s, "nihao");
+    move(2, 2);
+    CHECK(select(s, get(s)).empty());
+    state("你hao", 4);
+    move(0, 1);
+    move(UINT32_MAX, 4);
+    for (int i = 0; i < 3; ++i) CHECK(vime_backspace(s) == VIME_OK);
+    state("你", 1);
+    CHECK(select(s, get(s)) == "你");
+    state("", 0);
+
+    type(s, "xi'an");
+    move(2, 2);
+    CHECK(get(s).consumed == 2); // the separator belongs to the suffix
+    CHECK(select(s, get(s)).empty());
+    state("西'an", 4);
+    CHECK(select(s, get(s)) == "西安");
+    type(s, "nihao");
+    move(0, 0);
+    CHECK(!vime_candidate_count(s));
+    type(s, "shi");
+    state("shinihao", 3);
+    auto old = get(s);
+    CHECK(vime_type(s, "a!", 2) == VIME_INVALID_INPUT);
+    CHECK(vime_type(s, std::string(128, 'i').data(), 128) == VIME_INVALID_INPUT);
+    state("shinihao", 3);
+    CHECK(get(s).revision == old.revision);
+    vime_reset(s);
+    state("", 0);
+    type(s, "nihao");
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "你");
+    state("hao", 3);
+    vime_session_destroy(s);
+
+    CHECK(vime_session_create(d, VIME_NINE_KEY, &s) == VIME_OK);
+    type(s, "64426");
+    state("64426", 5);
+    CHECK(vime_lock_syllable(s, "ni") == VIME_OK && vime_lock_next(s, "hao") == VIME_OK);
+    move(3, 4); // after the first key of hao in the original raw display
+    state("ni hao", 4);
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("ni26", 2);
+    CHECK(vime_locked_syllable(s) == "ni"sv);
+    type(s, "4");
+    state("ni hao", 4);
+    move(6, 6);
+    CHECK(vime_lock_next(s, "hao") == VIME_OK);
+    CHECK(vime_backspace(s) == VIME_OK && vime_locked_syllable(s) == "ni"sv);
+    state("ni hao", 6);
+    move(1, 1);
+    type(s, "2");
+    CHECK(!vime_locked_syllable(s));
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("ni hao", 1);
+    move(3, 3);
+    CHECK(get(s).text == "你"sv && get(s).consumed == 2);
+    CHECK(select(s, get(s)).empty());
+    state("你hao", 4);
+    CHECK(select(s, get(s)) == "你好");
+    vime_session_destroy(s);
+
+    CHECK(vime_session_create(d, VIME_SHUANGPIN, &s) == VIME_OK);
+    move(0, 0);
+    type(s, "nihc");
+    state("ni hao", 6);
+    move(4, 4);
+    move(5, 6);
+    move(5, 4);
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("nic", 2);
+    type(s, "h");
+    state("ni hao", 4);
+    move(1000, 6);
+    CHECK(get(s).consumed == 4 && select(s, get(s)) == "你好");
+    vime_session_destroy(s);
+
+    struct Example { uint32_t layout; const char *keys; const char *insert; uint32_t index; };
+    for (auto item : {Example{VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "ㄧ", 2},
+                      Example{VIME_CANGJIE, "onf", "n", 2}, Example{VIME_QUICK, "of", "o", 1},
+                      Example{VIME_WUBI, "wqi", "q", 2}, Example{VIME_JYUTPING, "neihou", "i", 3},
+                      Example{VIME_JA, "かなへんかん", "な", 2}}) {
+        CHECK(vime_session_create(d, item.layout, &s) == VIME_OK);
+        type(s, item.keys);
+        const auto end = vime_caret(s);
+        move(item.index, item.index);
+        CHECK(vime_backspace(s) == VIME_OK && vime_caret(s) == item.index - 1);
+        type(s, item.insert);
+        state(item.keys, item.index);
+        if (item.layout == VIME_JA) {
+            CHECK(select(s, get(s)).empty());
+            state("仮名へんかん", 6);
+            CHECK(select(s, get(s)) == "仮名変換");
+        } else {
+            move(end, end);
+            CHECK(vime_candidate_count(s) > 0);
+        }
+        vime_session_destroy(s);
+    }
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+    type(s, "kyou");
+    CHECK(vime_set_caret(s, 1) == VIME_UNSUPPORTED);
+    state("きょう", 3);
+    vime_session_destroy(s);
+}
+
 static void invalid_index(std::vector<uint8_t> bytes, size_t offset) {
     // Check structural validation even with a valid checksum.
     bytes[offset] ^= 1;
@@ -521,6 +679,7 @@ int main(int argc, char **argv) {
     romaji(mapped);
     japanese_extras(mapped);
     korean(mapped);
+    carets(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

@@ -26,6 +26,11 @@ def native(exe, dictionary, case):
                 raise ValueError(line)
             if int(item[1]) < 5:
                 frames[-1]["candidates"].append(item[2])
+        elif line.startswith("  caret="):
+            # Legacy captures have no caret field. Explicit caret scenarios
+            # opt into recording the additional state.
+            if any(step.startswith(":caret=") for step in case["actions"]):
+                frames[-1]["caret"] = int(line.split("=", 1)[1])
         elif line.startswith("  syllables="):
             frames[-1]["syllables"] = line.split("=", 1)[1].split()
         else:

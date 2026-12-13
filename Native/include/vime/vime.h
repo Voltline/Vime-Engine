@@ -18,7 +18,7 @@ typedef int32_t vime_status;
 enum {
     VIME_OK = 0, VIME_INVALID_ARGUMENT = 1, VIME_BAD_DICTIONARY = 2,
     VIME_INVALID_INPUT = 3, VIME_OUT_OF_RANGE = 4, VIME_STALE = 5,
-    VIME_NO_MEMORY = 6
+    VIME_NO_MEMORY = 6, VIME_UNSUPPORTED = 7
 };
 
 typedef struct vime_dictionary vime_dictionary;
@@ -77,13 +77,26 @@ vime_status vime_reconvert(vime_session *session, const char *surface);
 vime_status vime_restore(vime_session *session, uint64_t selected_revision, const char *inserted);
 void vime_reset(vime_session *session);
 const char *vime_preedit(const vime_session *session);
-/* Append a nonempty UTF-8 span atomically. Backspace edits only the preedit. */
+/* Offsets are UTF-16 code units from the start of vime_preedit(), including
+   any fixed, selected text. Before the first set, the caret is at the end.
+   The setter returns VIME_OK even for an out-of-bounds offset. Read back the
+   actual nearest legal position with vime_caret(). The fixed prefix is never
+   editable. Supports all Chinese layouts and VIME_JA. Other layouts return
+   VIME_UNSUPPORTED. Always read preedit and caret together after a change.
+   On the first set the offset refers to the current display. Nine-key and
+   shuangpin can then expand raw keys to spaced readings for caret editing. */
+vime_status vime_set_caret(vime_session *session, uint32_t offset);
+uint32_t vime_caret(const vime_session *session);
+/* Insert a nonempty UTF-8 span atomically at the caret. Backspace removes
+   one input key before it, after undoing a lock at that position. */
 vime_status vime_type(vime_session *session, const char *keys, size_t length);
 /* Cheonjiin taps carry elapsed time since the last tap. At 1000 ms the
    consonant starts a new cycle. vime_type uses 100 ms for scripted input. */
 vime_status vime_tap(vime_session *session, const char *key, uint32_t elapsed_ms);
 vime_status vime_backspace(vime_session *session);
-/* Restrict to an exact prefix. Zero restores all lengths. Typing clears it. */
+/* Restrict to an exact prefix in raw keys. With an active caret the shorter
+   of this count and the keys before the caret wins. Zero removes the explicit
+   range. Typing clears the range. The fixed prefix is excluded from counts. */
 vime_status vime_set_range(vime_session *session, uint32_t count);
 /* Next unlocked pinyin choices for the current input. A lock does not commit text.
    Backspace at the same position undoes the lock before removing any keys. */
@@ -96,7 +109,10 @@ const char *vime_locked_syllable(const vime_session *session);
 uint32_t vime_candidate_count(const vime_session *session);
 vime_status vime_candidate_at(const vime_session *session, uint32_t index, vime_candidate *out);
 /* Submit the revision and index together. On success insert *commit once and
-   replace the marked text with vime_preedit(). On failure *commit is NULL. */
+   replace the marked text with vime_preedit(). For a middle selection with
+   keys remaining, *commit is empty. The selected text stays fixed in the
+   preedit until the last selection commits it together with the suffix.
+   On failure *commit is NULL. */
 vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index,
                         const char **commit);
 

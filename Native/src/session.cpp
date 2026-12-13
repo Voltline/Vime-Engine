@@ -1,4 +1,5 @@
 #include "chinese.hpp"
+#include "caret.hpp"
 #include "japanese.hpp"
 #include "korean.hpp"
 #include <optional>
@@ -19,6 +20,7 @@ struct Path {
     uint32_t flags = 0;
     uint32_t right = 0;
     mutable std::string display{};
+    std::vector<uint8_t> widths{};
 
     bool operator<(const Path &rhs) const {
         return std::tie(cost, text, reading) < std::tie(rhs.cost, rhs.text, rhs.reading);
@@ -65,6 +67,16 @@ struct Frame {
         if (paths.size() == beam && paths.back().cost < cost) return;
         Path path{cost, prefix.text, prefix.reading};
         path.flags = prefix.flags | flags;
+        if (word.language == VIME_SHUANGPIN || word.language == VIME_NINE_KEY) {
+            path.widths = prefix.widths;
+            size_t start = 0;
+            for (size_t end = 1; end <= word.key.size(); ++end) {
+                if (end == word.key.size() || ((word.breaks >> (word.key.size() - end)) & 1)) {
+                    path.widths.push_back(uint8_t(end - start));
+                    start = end;
+                }
+            }
+        }
         path.text += word.text;
         if (!path.reading.empty()) path.reading += ' ';
         path.reading += word.reading;
@@ -82,6 +94,7 @@ struct Frame {
 
 struct Composition {
     uint32_t options = 0;
+    std::optional<Caret> caret;
     std::optional<KanaInput> japanese;
     std::optional<Hangul> hangul;
     void update_korean(const Dictionary &dict, Hangul next, bool pad) {
@@ -128,6 +141,49 @@ struct Composition {
     std::vector<Frame> frames{{0, 0, {{0, "", ""}}}};
 
     size_t size() const { return hangul ? hangul->count() : frames.size() - 1; }
+    size_t cursor() const { return caret ? caret->index : input_size(); }
+    const std::string &display() const {
+        if (caret) return caret->display;
+        if (hangul) return hangul->display;
+        return japanese ? japanese->display : raw;
+    }
+
+    // Construct from the same winning path used for conversion. Widths
+    // come from the word's spelling, not its rendered syllable length.
+    void map_caret(uint32_t language, size_t position, std::string prefix) {
+        Caret next(std::move(prefix));
+        const auto text = std::string_view(japanese ? japanese->display : raw);
+        size_t index = 0;
+        auto literal = [&] {
+            auto start = frames[index].byte_end;
+            next.literal(text.substr(start, frames[index + 1].byte_end - start));
+            ++index;
+        };
+        if (language == VIME_SHUANGPIN || language == VIME_NINE_KEY) {
+            size_t end = size();
+            while (end && frames[end].paths.empty()) --end;
+            if (end) {
+                const auto &path = frames[end].paths.front();
+                std::string_view remaining = path.reading;
+                for (auto width : path.widths) {
+                    auto syllable = remaining.substr(0, remaining.find(' '));
+                    if (!width || syllable.empty() || syllable.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != syllable.npos)
+                        break;
+                    const auto begin = index;
+                    while (index < end && frames[index + 1].separator) literal();
+                    if (index + width > end) break;
+                    if (begin && begin == index) next.separate();
+                    next.syllable(syllable, width, language == VIME_SHUANGPIN);
+                    index += width;
+                    remaining.remove_prefix(std::min(remaining.size(), syllable.size() + 1));
+                }
+            }
+        }
+        while (index < size()) literal();
+        next.place(position);
+        caret.emplace(std::move(next));
+    }
+
     size_t before_separator(size_t n) const {
         return n && frames[n].separator ? n - 1 : n;
     }
@@ -286,7 +342,8 @@ struct Composition {
         return VIME_OK;
     }
 
-    vime_status append(const Dictionary &dictionary, uint32_t language, std::string_view text, uint32_t elapsed = 100) {
+    vime_status append(const Dictionary &dictionary, uint32_t language, std::string_view text, uint32_t elapsed = 100,
+                       bool editing = false) {
         if (text.empty() || text.size() > 4 * max_input) return VIME_INVALID_INPUT;
         std::u32string keys;
         if (!decode(text, keys) || input_size() + keys.size() > max_input) return VIME_INVALID_INPUT;
@@ -304,7 +361,7 @@ struct Composition {
         bool boundary = !size() || frames.back().separator;
         for (char32_t c : keys) {
             const bool mark = separator(language, c);
-            if (mark ? boundary : !is_key(language, c)) return VIME_INVALID_INPUT;
+            if (mark ? (boundary && !editing) : !is_key(language, c)) return VIME_INVALID_INPUT;
             boundary = mark;
         }
         const size_t old = frames.size();
@@ -357,7 +414,8 @@ struct vime_session {
     std::vector<std::string> syllables(size_t start) const {
         std::vector<std::string> result;
         if (language != VIME_NINE_KEY && language != VIME_ZH) return result;
-        auto input = std::string_view(composition.raw).substr(start);
+        if (start >= composition.cursor()) return result;
+        auto input = std::string_view(composition.raw).substr(start, composition.cursor() - start);
         const size_t end = std::min<size_t>(6, input.substr(0, input.find("'")).size());
         for (size_t n = end; n > 0; --n) {
             dictionary->lookup(language, input.substr(0, n), false, false, [&](const Word &word) {
@@ -382,10 +440,55 @@ struct vime_session {
             // Full pinyin and nine-key each consume one ASCII key per letter.
             const size_t end = start + reading.size();
             if (end > composition.size()) return VIME_INVALID_INPUT;
-            next.constrain({std::string(reading), start, end, composition.size()});
+            next.constrain({std::string(reading), start, end, composition.cursor()});
         }
-        const auto status = next.append(*dictionary, language, composition.raw);
+        const auto status = next.append(*dictionary, language, composition.raw, 100, composition.caret.has_value());
         if (status != VIME_OK) return status;
+        if (composition.caret)
+            next.map_caret(language, composition.cursor(), composition.caret->prefix);
+        composition = std::move(next);
+        changed();
+        return VIME_OK;
+    }
+
+    // Rebuild edits as a transaction: invalid input or allocation failure
+    // leaves the display, prefix, locks and outstanding selection intact.
+    vime_status edit(std::string_view insertion, bool erase) {
+        const auto &old = composition;
+        const auto index = old.cursor();
+        if (erase && !index) return VIME_OUT_OF_RANGE;
+        std::u32string keys;
+        if (!erase && (insertion.empty() || insertion.size() > 4 * max_input ||
+                       !decode(insertion, keys))) return VIME_INVALID_INPUT;
+        const auto start = index - size_t(erase);
+        std::u32string original;
+        if (old.japanese) original = old.japanese->keys;
+        else if (!decode(old.raw, original)) return VIME_INVALID_INPUT;
+        if (!erase && language != VIME_JA) {
+            bool mark = !index || separator(language, original[index - 1]);
+            for (auto c : keys) {
+                if (mark && separator(language, c)) return VIME_INVALID_INPUT;
+                mark = separator(language, c);
+            }
+            if (mark && index < original.size() && separator(language, original[index]))
+                return VIME_INVALID_INPUT;
+        }
+        original.replace(start, size_t(erase), keys);
+        Composition next;
+        next.options = old.options;
+        next.date = old.date;
+        for (auto lock : old.locks) {
+            if (lock.end > start) break;
+            if (erase && lock.undo_at > start) --lock.undo_at;
+            next.constrain(std::move(lock));
+        }
+        if (!original.empty()) {
+            const auto status = next.append(*dictionary, language, encode(original), 100, true);
+            if (status != VIME_OK) return status;
+        }
+        next.map_caret(language, start + keys.size(), old.caret->prefix);
+        if (original.empty() && !next.caret->prefix.empty())
+            next.choices.push_back({0, next.caret->prefix, next.caret->prefix, VIME_LITERAL});
         composition = std::move(next);
         changed();
         return VIME_OK;
@@ -404,20 +507,27 @@ struct vime_session {
             callback(composition.choices, composition.hangul->count());
             return;
         }
+        const auto cursor = composition.cursor();
+        const auto limit = range ? std::min<size_t>(range, cursor) : cursor;
+        if (composition.caret && !composition.size() && !composition.caret->prefix.empty()) {
+            callback(composition.choices, 0);
+            return;
+        }
+        if (!limit) return;
         if (composition.japanese) {
             for (size_t i = composition.size(); i; --i) {
                 auto consumed = composition.japanese->ends[i];
-                if (!consumed || (range && consumed != range)) continue;
+                if (!consumed || consumed > limit || (range && consumed != limit)) continue;
                 const auto &paths = i == composition.size() ? composition.choices : composition.frames[i].paths;
                 if (callback(paths, consumed)) return;
                 if (range) return;
             }
             return;
         }
-        const size_t end = range ? range : composition.size();
+        const size_t end = limit;
         for (size_t i = composition.before_separator(end); i; --i) {
             const auto &paths = composition.frames[i].paths;
-            const bool separator = i < composition.size() && composition.frames[i + 1].separator;
+            const bool separator = i < (composition.caret ? limit : cursor) && composition.frames[i + 1].separator;
             if (!paths.empty() && callback(paths, uint32_t(i + separator))) return;
             if (range) return;
         }
@@ -607,7 +717,7 @@ vime_status vime_set_date(vime_session *s, uint32_t date) {
 }
 
 const char *vime_live_preedit(const vime_session *s) {
-    if (!s || !s->composition.japanese || s->range || s->composition.choices.empty())
+    if (!s || !s->composition.japanese || s->composition.caret || s->range || s->composition.choices.empty())
         return vime_preedit(s);
     return s->composition.choices.front().text.c_str();
 }
@@ -653,6 +763,7 @@ vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserte
 
 void vime_reset(vime_session *session) {
     if (!session) return;
+    session->composition.caret.reset();
     session->composition.hangul.reset();
     session->composition.japanese.reset();
     session->composition.choices.clear();
@@ -665,15 +776,43 @@ void vime_reset(vime_session *session) {
 }
 
 const char *vime_preedit(const vime_session *session) {
-    if (!session) return nullptr;
+    return session ? session->composition.display().c_str() : nullptr;
+}
+
+uint32_t vime_caret(const vime_session *session) {
+    if (!session) return 0;
     const auto &buffer = session->composition;
-    if (buffer.hangul) return buffer.hangul->display.c_str();
-    return buffer.japanese ? buffer.japanese->display.c_str() : buffer.raw.c_str();
+    return buffer.caret ? buffer.caret->offset : utf16_length(buffer.display());
+}
+
+vime_status vime_set_caret(vime_session *session, uint32_t offset) {
+    if (!session) return VIME_INVALID_ARGUMENT;
+    if (!chinese_layout(session->language) && session->language != VIME_JA)
+        return VIME_UNSUPPORTED;
+    return guarded([&]() -> vime_status {
+        auto &buffer = session->composition;
+        if (!buffer.caret) {
+            // Before opting in these layouts display one BMP scalar per key.
+            const auto index = std::min<size_t>(offset, buffer.input_size());
+            if (index == buffer.input_size() && index) return VIME_OK;
+            buffer.map_caret(session->language, index, {});
+        } else {
+            auto &caret = *buffer.caret;
+            if (offset == caret.offset) return VIME_OK;
+            auto index = caret.nearest(offset);
+            if (offset == caret.offset && index == caret.index) return VIME_OK;
+            caret.index = index;
+            caret.offset = offset;
+        }
+        session->changed(session->range);
+        return VIME_OK;
+    });
 }
 
 vime_status vime_type(vime_session *session, const char *keys, size_t length) {
     if (!session || !keys) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
+        if (session->composition.caret) return session->edit({keys, length}, false);
         auto status = session->composition.append(*session->dictionary, session->language, {keys, length});
         if (status == VIME_OK) session->changed();
         return status;
@@ -702,15 +841,16 @@ vime_status vime_backspace(vime_session *session) {
         session->changed();
         return VIME_OK;
     });
-    if (buffer.japanese) return guarded([&] {
+    if (buffer.japanese && !buffer.caret) return guarded([&] {
         auto keys = buffer.japanese->keys;
         keys.pop_back();
         auto status = buffer.reshape(*session->dictionary, session->language, std::move(keys));
         if (status == VIME_OK) session->changed();
         return status;
     });
-    if (!buffer.locks.empty() && buffer.size() == buffer.locks.back().undo_at)
+    if (!buffer.locks.empty() && buffer.cursor() == buffer.locks.back().undo_at)
         return guarded([&] { return session->lock({}, buffer.locks.size() - 1); });
+    if (buffer.caret) return guarded([&] { return session->edit({}, true); });
     buffer.frames.pop_back();
     buffer.raw.resize(buffer.frames.back().byte_end);
     session->changed();
@@ -805,10 +945,21 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                 lock.undo_at -= consumed;
                 next.constrain(std::move(lock));
             }
-            auto status = next.append(*session->dictionary, session->language, remaining);
+            auto status = next.append(*session->dictionary, session->language, remaining, 100,
+                                      old.caret.has_value());
             if (status != VIME_OK) return status;
         }
-        session->commit = session->render(*path);
+        auto text = session->render(*path);
+        if (old.caret && old.size()) {
+            text.insert(0, old.caret->prefix);
+            if (!remaining.empty() && (old.cursor() < old.size() || !old.caret->prefix.empty())) {
+                const size_t position = old.cursor() > consumed && old.cursor() < old.size()
+                                      ? old.cursor() - consumed : next.size();
+                next.map_caret(session->language, position, std::move(text));
+                text.clear();
+            }
+        }
+        session->commit = std::move(text);
         vime_session::Receipt receipt{std::move(session->composition), revision, session->range};
         session->composition = std::move(next);
         session->changed();

@@ -74,6 +74,25 @@ func replayHangul() -> [String] {
 4. **刷新候选**。每次操作后读取预编辑和候选。`onCandidatesChange` 也会通知异步更新。`publishesCandidatesSynchronously` 为真时，同一轮按键内可能已经回调，可合并界面刷新。点选时只把按钮所持有的 `selectionToken` 交给 `chooseCandidate(_:)`。列表过期或令牌缺失时等待新结果。
 5. **更换上下文**。切换会话时解除旧回调。新输入框开始时使用 `reset(preservingContext: false)` 隔离上下文。外部光标或文档变更可通过 `didApplyEdits([])` 通知会话。离开某语言时调用 `releaseLanguageModels()`，资源空闲时用 `releaseInactiveResources()`，内存警告走 `handleMemoryPressure()`。
 
+## 未上屏文字里的光标
+
+本节是 [Native C ABI](../Native/include/vime/vime.h) 的宿主接入约定。八种中文布局和日语假名支持中间编辑。罗马字和韩语返回 `VIME_UNSUPPORTED`。现有 Swift 引擎与两端键盘尚未接入。
+
+`vime_set_caret(session, offset)` 接收相对当前 `vime_preedit(session)` 起点的 UTF-16 偏移。越界或点进已选前缀会夹到最近的合法位置。调用成功后重新读取 `vime_preedit` 和 `vime_caret`，一起刷新文本、光标和候选版本。双拼、九宫格可以在空会话先设置偏移 0，启用显示读音。不要自行按拼音字母数推算原始键数。
+
+光标前的输入参与选词。`vime_set_range` 用可编辑部分的按键数限制范围，和光标同时生效时取较短区间。中间选词返回空的 `commit`，已选汉字仍在预编辑里，只更新组合文本。后缀选完时才一次插入完整结果。删除最后一个可编辑键后若还保留已选前缀，可选择该前缀确认上屏。宿主要避免把这段文字重复插入。
+
+### Android
+
+1. 在 `onUpdateSelection` 中先匹配并忽略本次输入法自己下发的回调。只处理当前编辑器仍有效、`candidatesStart >= 0`、`candidatesStart <= newSelStart <= candidatesEnd` 且 `newSelStart == newSelEnd` 的情况。选中了文字或光标离开组合区时，交给宿主现有的选区处理流程。
+2. 把 `newSelStart - candidatesStart` 传给 `vime_set_caret`。组合区起点和显示偏移都以 UTF-16 计。光标变化可能改变候选范围，应重新读取候选，不沿用上次的令牌。
+3. 下发时在同一批编辑里先 `setComposingText(preedit, 1)`，再 `setSelection(start + caret, start + caret)`。`start` 是更新后组合区的绝对起点，`caret` 取自 `vime_caret()`。组合区清空时结束组合。
+4. 发起写入前记录编辑器代次、预期组合区与选区。系统可能分别回报组合文本写入后的末尾位置和最终位置，也可能只回报最终位置。只忽略本次写入匹配的回调，确认最终位置、切换编辑器或收到其他选区时清理记录，避免把用户下一次点击当作回写。
+
+### iOS
+
+实际测试中，键盘扩展拿不到用户点击未上屏文字后的光标偏移，`documentContext` 也可能为空。由拖动空格的手势产生移动量，以 `vime_caret()` 为起点计算目标偏移，向左移动先夹到零，再调用 `vime_set_caret`。用实际返回的位置设置 `setMarkedText(preedit, selectedRange: NSRange(location: Int(vime_caret(session)), length: 0))`。组合期间只移动标记内的光标，结束后恢复普通文档光标操作。
+
 ## 资源放置
 
 启动顺序会影响资源定位。[KeyboardResourceBundle](../Sources/VimeCore/Input/KeyboardResourceBundle.swift) 将 `keyboardResources` 缓存在静态属性中。Android 应先配置路径，再访问词库或创建会话。iOS 主包含 `KoreanLexicon.bin` 时直接使用主包，否则尝试寻找内嵌的 `VimeKeyboard.appex`，最后回到主包。

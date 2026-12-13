@@ -26,6 +26,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
     if (command == ":date") return vime_set_date(s, value);
     if (command == ":script") return vime_set_script(s, value);
     if (command == ":options") return vime_set_options(s, value);
+    if (command == ":caret") return vime_set_caret(s, value);
     if (command == ":range") return vime_set_range(s, value);
     if (command != ":pick") return VIME_INVALID_ARGUMENT;
     vime_candidate candidate{};
@@ -70,6 +71,7 @@ int main(int argc, char **argv) {
         }
         std::cout << argv[i] << "\tcommit=" << (commit ? commit : "")
                   << "\tpreedit=" << vime_preedit(s) << '\n';
+        std::cout << "  caret=" << vime_caret(s) << '\n';
         std::cout << "  syllables=";
         if (vime_syllables(s, [](void *, const char *, const char *reading, uint32_t) {
                 std::cout << ' ' << reading;
