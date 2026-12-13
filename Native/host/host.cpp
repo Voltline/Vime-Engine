@@ -3,6 +3,7 @@
 #include "caret.hpp"
 #include "chinese.hpp"
 #include "kana.hpp"
+#include "keyboard.hpp"
 #include "presentation.hpp"
 #include "android_commands.hpp"
 #include "japanese.hpp"
@@ -16,26 +17,6 @@ constexpr uint32_t layouts[] = {VIME_ZH, VIME_NINE_KEY, VIME_SHUANGPIN, VIME_BOP
                                 VIME_CANGJIE, VIME_QUICK, VIME_WUBI, VIME_JYUTPING};
 constexpr std::string_view names[] = {"chinese", "japanese", "korean", "english"};
 
-std::string quote(std::string_view value) {
-    std::string out = "\"";
-    for (unsigned char c : value) {
-        if (c < 32) {
-            constexpr char digits[] = "0123456789abcdef";
-            out += "\\u00";
-            out += digits[c >> 4];
-            out += digits[c & 15];
-        } else {
-            if (c == '"' || c == '\\') out += '\\';
-            out += char(c);
-        }
-    }
-    return out + '"';
-}
-
-void add(std::string &list, const std::string &value) {
-    if (!list.empty()) list += ',';
-    list += value;
-}
 bool ideograph(char32_t c) {
     return (c >= 0x3400 && c <= 0x4dbf) || (c >= 0x4e00 && c <= 0x9fff) ||
            (c >= 0xf900 && c <= 0xfaff) || (c >= 0x20000 && c <= 0x2ee5f) ||
@@ -120,7 +101,7 @@ struct vime_host {
     }
 
     vime_status configure(int bits) {
-        if (bits < 0 || bits >= (VIME_PREF_KATAKANA << 1)) return VIME_INVALID_ARGUMENT;
+        if (bits < 0 || bits >= (VIME_PREF_JA_PERIOD << 1)) return VIME_INVALID_ARGUMENT;
         preferences = bits;
         explicit_script = true;
         live = bits & VIME_PREF_LIVE;
@@ -131,6 +112,7 @@ struct vime_host {
     std::optional<uint32_t> highlighted;
     std::string response;
     KanaPad pad;
+    KeyLabels labels;
     using Clock = KanaPad::Clock;
     std::optional<Clock::time_point> tap_time;
     int punctuation = -1;
@@ -359,6 +341,10 @@ struct vime_host {
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
         if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "keyInfo") {
+            edits.fields = "," + labels.fields(active(), layout, preferences, dict.get(), {}, value != 0);
+            return VIME_OK;
+        }
         if (cmd == "configure") return configure(value);
         if (cmd == "dismissSuggestions") {
             if (active() == 3) reset();
@@ -547,7 +533,8 @@ struct vime_host {
         if (cmd == "kanaAdvance") return VIME_OK;
         if (cmd == "kanaPunctuation" && value >= 0 && value < 5) {
             confirm(edits);
-            edits.insert(encode(std::u32string_view(U"、。？！…").substr(value, 1)));
+            edits.insert(value < 2 ? punctuation_mark(1, preferences, value == 1) :
+                         encode(std::u32string_view(U"？！…").substr(value - 2, 1)));
             return VIME_OK;
         }
         if (cmd == "cheonjiin" && active() == 2) {
@@ -619,6 +606,12 @@ struct vime_host {
         return response.c_str();
     }
 };
+
+std::string vime::key_info(vime_host *host, const SwipeMap &custom, bool address) {
+    if (!host) return "{}";
+    return "{" + host->labels.fields(host->active(), host->layout, host->preferences,
+                                    host->dict.get(), custom, address) + "}";
+}
 
 std::string vime::lookup_reading(const vime_host *host, bool japanese, std::string_view text) {
     if (!host || host->private_input || host->composing() || host->active() != int(japanese)) return {};

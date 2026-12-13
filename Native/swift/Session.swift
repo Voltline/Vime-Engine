@@ -5,6 +5,10 @@ public struct NativePreferences: OptionSet, Sendable {
     public let rawValue: Int32
     public init(rawValue: Int32) { self.rawValue = rawValue }
 
+    public static let asciiChineseSymbols = Self(rawValue: Int32(VIME_PREF_ASCII_CHINESE))
+    public static let asciiJapaneseSymbols = Self(rawValue: Int32(VIME_PREF_ASCII_JAPANESE))
+    public static let japaneseComma = Self(rawValue: Int32(VIME_PREF_JA_COMMA))
+    public static let japanesePeriod = Self(rawValue: Int32(VIME_PREF_JA_PERIOD))
     public static let liveConversion = Self(rawValue: Int32(VIME_PREF_LIVE))
     public static let fullWidthSpace = Self(rawValue: Int32(VIME_PREF_WIDE_SPACE))
     public static let traditionalChinese = Self(rawValue: Int32(VIME_PREF_TRADITIONAL))
@@ -34,6 +38,18 @@ public struct NativeFrame: Decodable, Sendable {
         public let selected: Bool?
     }
 
+    public struct Keys: Decodable, Sendable {
+        public let hints: [String: String]?
+        public let semicolon: Bool?
+        public let roots: [String: String]?
+        public let bopomofo: [[String]]?
+        public let korean: [String: [String]]?
+    }
+    public let keys: Keys?
+    public let swipes: [String: String]?
+    public let holds: [String: [String]]?
+    public let comma: String?
+    public let period: String?
     public let status: Int32
     public let edits: [Edit]
     public let language: String

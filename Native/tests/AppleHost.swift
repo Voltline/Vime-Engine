@@ -26,6 +26,12 @@ struct AppleHost {
             }
             return try s.select(index, in: frame)
         }
+        check(try s.send("keyInfo").holds?["v"] == ["ü", "ǖ", "ǘ", "ǚ", "ǜ"])
+        _ = try s.send("setMode", value: 0, extra: 2)
+        check(try s.send("keyInfo").keys?.hints?["c"] == "ao")
+        _ = try s.send("setMode", value: 2)
+        check(try s.send("keyInfo").keys?.korean?["q"] == ["ㅂ", "ㅃ"])
+        _ = try s.send("setMode", value: 0)
         _ = try s.configure([.traditionalLayouts, .fuzzyRetroflex, .fullWidthSpace])
         let fuzzy = try s.send("type", text: "zongguo")
         check(fuzzy.candidates.contains { $0.text == "中国" && $0.flags & 8 != 0 })

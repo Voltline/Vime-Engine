@@ -720,6 +720,43 @@ struct vime_session {
     }
 };
 
+// Labels follow the actual two-key spellings in this dictionary, including
+// non-default layouts. Probe only single syllables, once per host.
+std::vector<std::pair<char, std::string>> vime::shuangpin_hints(const vime_dictionary *dictionary) {
+    using Label = std::tuple<char, bool, size_t, std::string_view>;
+    std::vector<Label> labels;
+    for (char first : qwerty) {
+        for (char last : std::string_view("abcdefghijklmnopqrstuvwxyz;")) {
+            const char code[] = {first, last};
+            int remaining = 256;
+            dictionary->data->lookup(VIME_SHUANGPIN, {code, 2}, false, false, [&](const Word &w) {
+                auto syllable = w.reading;
+                if (syllable.size() >= 2 && syllable.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == syllable.npos) {
+                    bool retroflex = syllable.starts_with("zh") || syllable.starts_with("ch") || syllable.starts_with("sh");
+                    if (retroflex) labels.emplace_back(first, false, 2, syllable.substr(0, 2));
+                    const bool vowel = std::string_view("aeo").find(syllable.front()) != std::string_view::npos;
+                    if (!vowel) {
+                        auto final = syllable.substr(retroflex ? 2 : 1);
+                        if (final.size() > 1 && final.front() != 'v')
+                            labels.emplace_back(last, true, final.size(), final);
+                    }
+                }
+                return --remaining > 0;
+            });
+        }
+    }
+    std::sort(labels.begin(), labels.end());
+    labels.erase(std::unique(labels.begin(), labels.end()), labels.end());
+    std::vector<std::pair<char, std::string>> result;
+    for (auto &[key, final, length, text] : labels) {
+        if (result.empty() || result.back().first != key) result.emplace_back(key, "");
+        auto &hint = result.back().second;
+        if (!hint.empty()) hint += ' ';
+        hint += text;
+    }
+    return result;
+}
+
 std::pair<std::string, std::string> vime::selection_reading(const vime_session *s, std::string_view text) {
     std::u32string characters;
     if (text.empty() || text.size() > 120 || !decode(text, characters) || characters.size() > 30) return {};

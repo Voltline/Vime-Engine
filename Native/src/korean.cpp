@@ -227,8 +227,8 @@ std::vector<Suggestion> Hangul::compose(const Dictionary &dict, bool pad) {
         });
     }
     if (keys.size() <= 32) {
-        constexpr auto physical = U"ㅂㅈㄷㄱㅅㅛㅕㅑㅐㅔㅁㄴㅇㄹㅎㅗㅓㅏㅣㅋㅌㅊㅍㅠㅜㅡ"sv;
-        constexpr auto letters = "qwertyuiopasdfghjklzxcvbnm"sv;
+        constexpr auto physical = korean_plain;
+        constexpr auto letters = qwerty;
         std::string latin_keys;
         for (size_t i = 0; i < keys.size(); ++i) {
             auto pos = physical.find(keys[i]);

@@ -118,6 +118,7 @@ class NativeInstrumentation : Instrumentation() {
         keyboard.selectExpanded(keyboard.expanded.first { it.text == "你好" }.index)
         expect("你好")
         field(0, 2)
+        check(keyboard.layoutKeys.hints["c"] == "ao")
         type("nihc")
         choose("你好")
         expect("你好")
@@ -128,7 +129,8 @@ class NativeInstrumentation : Instrumentation() {
         choose("日本語")
         expect("日本語")
         field(2)
-        type("ㅎㅏㄴㄱㅡㄹ")
+        check(keyboard.layoutKeys.korean["q"] == listOf("ㅂ", "ㅃ"))
+        "gksrmf".forEach { keyboard.letter(it.toString()) }
         expect("한글")
         keyboard.backspace()
         expect("한그")
@@ -136,6 +138,7 @@ class NativeInstrumentation : Instrumentation() {
 
         field(0)
         keyboard.toggleEnglish()
+        check(keyboard.holds["a"]?.contains("æ") == true)
         type("hello")
         expect("hello")
         field(0, password = true)

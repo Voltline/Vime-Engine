@@ -26,6 +26,44 @@ public final class AndroidHost {
             if (items.getJSONObject(i).getString("text").equals(text)) return i;
         throw new AssertionError(text);
     }
+    static JSONObject keys(String request) throws Exception {
+        return new JSONObject(NativeEngine.call("keyInfo", 0, request));
+    }
+    static void checkKeys() throws Exception {
+        String custom = new JSONObject().put("swipes", new JSONObject()
+                .put("q", "").put("w", "𠮷").put("e", "?")).toString();
+        var zh = keys(custom);
+        var symbols = zh.getJSONObject("swipes");
+        check(!symbols.has("q") && symbols.getString("w").equals("𠮷") && symbols.getString("e").equals("？"));
+        check(zh.getJSONObject("holds").getJSONArray("v").getString(3).equals("ǚ"));
+        check(keys("{\"address\":true}").getJSONObject("swipes").getString("k").equals("\""));
+        state(NativeEngine.setMode(0, 2));
+        var flypy = keys("{}").getJSONObject("keys");
+        check(!flypy.getBoolean("semicolon"));
+        var hints = flypy.getJSONObject("hints");
+        check(hints.getString("c").equals("ao") && hints.getString("k").equals("ing uai"));
+        state(NativeEngine.setMode(0, 3));
+        var rows = keys("{}").getJSONObject("keys").getJSONArray("bopomofo");
+        check(rows.length() == 4 && rows.getJSONArray(0).getString(2).equals("ˇ"));
+        for (int layout : new int[]{4, 5, 6}) {
+            state(NativeEngine.setMode(0, layout));
+            var roots = keys("{}").getJSONObject("keys").getJSONObject("roots");
+            check(roots.getString("a").equals(layout == 6 ? "工" : "日"));
+            check(roots.has("z") == (layout != 6));
+        }
+        state(NativeEngine.setMode(1, 0));
+        state(NativeEngine.call("setPreferences", 0,
+            "{\"bool\":{\"vime.japaneseFullWidthSymbols\":false},\"string\":{\"vime.japanesePunctuation\":\"、．\"}}"));
+        check(keys("{}").getString("period").equals("．"));
+        check(keys("{}").getJSONObject("swipes").getString("a").equals("-"));
+        check(commit(NativeEngine.kanaPunctuation(1)).equals("．"));
+        state(NativeEngine.setMode(2, 0));
+        var jamo = keys("{}").getJSONObject("keys").getJSONObject("korean");
+        check(jamo.length() == 26 && jamo.getJSONArray("q").getString(1).equals("ㅃ"));
+        state(NativeEngine.call("toggleEnglish", 0, ""));
+        check(keys("{}").getJSONObject("holds").getJSONArray("a").getString(4).equals("æ"));
+        state(NativeEngine.setMode(0, 0));
+    }
     static void checkGlide() throws Exception {
         var keys = new JSONObject();
         int row = 0;
@@ -62,6 +100,7 @@ public final class AndroidHost {
         System.out.println("Validation " + (ready - start) / 1000 + " us, reopen " + (reopened - ready) / 1000 + " us");
         state(NativeEngine.setMode(0, 0));
         state(NativeEngine.startInput());
+        checkKeys();
         var prefs = new JSONObject();
         var config = new JSONObject().put("bool", prefs);
         prefs.put("vime.fuzzyRetroflex", true).put("vime.fullWidthSpace", true);

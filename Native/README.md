@@ -263,6 +263,14 @@ Swift 可调用 `try session.configure([.traditionalLayouts, .fuzzyRetroflex, .p
 - 全拼纠错、模糊音、日语拼音查字和片假名英语从下一段输入生效。当前输入、光标、音节锁定和未确认的选词保留。繁简、台湾字形、日语实时转换与空格宽度可以立即切换。注音、仓颉、速成和粤拼共用独立繁简开关。
 - 这里的设置只控制原生宿主支持的上述选项。模型重排、时区、双拼方案等仍需调用方单独接入。
 
+### 键位与标点
+
+`keyInfo` 返回当前布局的 `keys`、上滑符号 `swipes`、长按字符 `holds`、逗号和句号。Swift 调用 `try session.send("keyInfo")`，地址栏传 `value: 1`。Android 传入 `{"address":false,"swipes":{"q":"","w":"@"}}`，空串关闭该键的上滑符号，未指定的键使用默认值。地址栏采用英文标点映射。
+
+全拼提供声调，英文提供重音字符。韩语两套式每键返回普通和 Shift 两个字母。注音按大千键位返回四行，仓颉、速成和五笔返回字根。双拼从当前词典的单音节记录生成声韵提示，按宿主缓存。分号键仅在词典使用该键时出现。切换双拼方案仍需载入相应词典，微型词库的提示覆盖范围取决于单音节样本。
+
+Android 设置中的 `vime.chinesePunctuation` 与 `vime.japaneseFullWidthSymbols` 控制上滑符号的本地化。`vime.japanesePunctuation` 可选「、。」「，．」「、．」「，。」并同步到假名标点按键。
+
 ### 输入框隔离与学习确认
 
 每次 `startInput` 都清空前一输入框的会话并断开个人词库。默认不读写个人文件。确认输入框允许学习后，Swift 调用 `startInput(allowLearning: true)`，Android 在 `startInput()` 之后调用 `call("privateInput", 0, "")`。切换为私密模式用 `privateInput(1)`。进入下一个普通输入框时会重新读取文件，损坏的文件返回 `VIME_CORRUPT_STORE` 并保持私密模式。

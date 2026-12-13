@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <array>
 #include <cmath>
+#include <optional>
 #include "android_commands.hpp"
 
 namespace vime {
@@ -75,7 +76,45 @@ public:
         return value;
     }
 
-    int preferences() {
+    using Text = std::string (*)(JNIEnv *, jstring);
+    jobject optional_object(const char *key) {
+        auto get = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
+        auto label = require(env->NewStringUTF(key));
+        auto obj = env->CallObjectMethod(root, get, label);
+        env->DeleteLocalRef(label);
+        if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+        return obj;
+    }
+
+    std::optional<std::string> optional_string(jobject object, const char *name, Text text) {
+        if (!object) return {};
+        auto get = method(object_type, "opt", "(Ljava/lang/String;)Ljava/lang/Object;");
+        auto label = require(env->NewStringUTF(name));
+        auto value = env->CallObjectMethod(object, get, label);
+        env->DeleteLocalRef(label);
+        if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+        if (!value) return {};
+        auto type = require(env->FindClass("java/lang/String"));
+        bool valid = env->IsInstanceOf(value, type);
+        env->DeleteLocalRef(type);
+        if (!valid) throw VIME_INVALID_INPUT;
+        auto string = text(env, static_cast<jstring>(value));
+        env->DeleteLocalRef(value);
+        return string;
+    }
+
+    std::string keys(vime_host *host, Text text) {
+        SwipeMap custom;
+        if (auto swipes = optional_object("swipes")) {
+            for (char key = 'a'; key <= 'z'; ++key) {
+                char name[] = {key, 0};
+                if (auto value = optional_string(swipes, name, text)) custom.emplace(key, std::move(*value));
+            }
+        }
+        return key_info(host, custom, boolean(root, "address"));
+    }
+
+    int preferences(Text text) {
         auto get = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
         auto flags = field(root, get, "bool");
         int bits = 0;
@@ -93,6 +132,12 @@ public:
         apply("vime.correctionSpellingHints", VIME_PREF_SPELLING);
         apply("vime.pinyinLookupInJapanese", VIME_PREF_PINYIN_KANJI, true);
         apply("vime.katakanaEnglish", VIME_PREF_KATAKANA, true);
+        if (!boolean(flags, "vime.chinesePunctuation", true)) bits |= VIME_PREF_ASCII_CHINESE;
+        if (!boolean(flags, "vime.japaneseFullWidthSymbols", true)) bits |= VIME_PREF_ASCII_JAPANESE;
+        if (auto marks = optional_string(optional_object("string"), "vime.japanesePunctuation", text)) {
+            if (*marks == "，。" || *marks == "，．") bits |= VIME_PREF_JA_COMMA;
+            if (*marks == "、．" || *marks == "，．") bits |= VIME_PREF_JA_PERIOD;
+        }
         return bits;
     }
 

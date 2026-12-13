@@ -4,6 +4,7 @@
 #include "english.hpp"
 
 namespace vime {
+std::vector<std::pair<char, std::string>> shuangpin_hints(const vime_dictionary *dictionary);
 // Presentation helpers shared by the Swift and JNI adapters.
 std::pair<std::string, std::string> selection_reading(const vime_session *session, std::string_view text);
 bool pending_learning(const vime_session *session);
