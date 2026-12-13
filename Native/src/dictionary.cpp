@@ -41,7 +41,7 @@ uint32_t checksum(std::span<const uint8_t> data) {
 bool is_key(uint32_t language, char32_t key) {
     switch (language) {
     case s2t: case t2s: case tw: case twvar: case hk: return key > ' ';
-    case latin: return key >= 'a' && key <= 'z';
+    case initials: case latin: return key >= 'a' && key <= 'z';
     case VIME_NINE_KEY: return key >= '2' && key <= '9';
     case VIME_BOPOMOFO: return key >= 0x3105 && key <= 0x3129;
     case VIME_JA: return (key >= 0x3041 && key <= 0x3096) ||

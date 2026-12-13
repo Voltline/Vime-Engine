@@ -88,6 +88,37 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
     return best.back() ? best.back()->keys : std::string{};
 }
 
+std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input) {
+    // One ambiguous initial or final per word. Verify the actual syllable
+    // boundary on the dictionary side, e.g. don't treat the n in an as l.
+    struct Pair { std::string_view a, b; bool onset; };
+    static constexpr Pair pairs[] = {
+        {"z", "zh", true}, {"s", "sh", true}, {"c", "ch", true},
+        {"l", "n", true}, {"f", "h", true}, {"an", "ang", false},
+        {"en", "eng", false}, {"in", "ing", false}
+    };
+    std::vector<Correction> result;
+    for (const auto &pair : pairs) {
+        for (auto from : {pair.a, pair.b}) {
+            const auto to = from == pair.a ? pair.b : pair.a;
+            for (size_t pos = 0; (pos = input.find(from, pos)) != input.npos; ++pos) {
+                auto key = std::string(input).replace(pos, from.size(), to);
+                const auto boundary = pair.onset ? pos : pos + to.size();
+                int count = 0;
+                dict.lookup(VIME_ZH, key, false, false, [&](const Word &word) {
+                    if (boundary && boundary < key.size() &&
+                        !(word.breaks & (uint64_t{1} << (key.size() - boundary)))) return true;
+                    for (size_t j = pos + 1; j < pos + to.size(); ++j)
+                        if (word.breaks & (uint64_t{1} << (key.size() - j))) return true;
+                    result.push_back({word, 1800});
+                    return ++count < 8;
+                });
+            }
+        }
+    }
+    return result;
+}
+
 std::vector<Correction> corrections(const Dictionary &dict, std::string_view input) {
     // Search one edit away only. Keep the original span even when the corrected
     // spelling has a different length. Exact candidates compete separately.

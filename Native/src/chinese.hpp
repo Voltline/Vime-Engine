@@ -9,5 +9,6 @@ struct Correction {
     Word word;
     uint32_t penalty;
 };
+std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input);
 std::vector<Correction> corrections(const Dictionary &dict, std::string_view input);
 } // namespace vime

@@ -17,6 +17,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
     if (pos == action.npos) return VIME_INVALID_ARGUMENT;
     const auto command = action.substr(0, pos);
     if (command == ":reconvert") return vime_reconvert(s, action.data() + pos + 1);
+    if (command == ":next") return vime_lock_next(s, action.data() + pos + 1);
     if (command == ":syllable") return vime_lock_syllable(s, action.data() + pos + 1);
     uint32_t value;
     auto end = action.data() + action.size();

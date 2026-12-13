@@ -50,7 +50,7 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
                                 vime_session **out);
 void vime_session_destroy(vime_session *session);
 
-enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2 };
+enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8 };
 /* Opt in on an empty full-pinyin session. Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
@@ -69,10 +69,13 @@ vime_status vime_type(vime_session *session, const char *keys, size_t length);
 vime_status vime_backspace(vime_session *session);
 /* Restrict to an exact prefix. Zero restores all lengths. Typing clears it. */
 vime_status vime_set_range(vime_session *session, uint32_t count);
-/* Leading pinyin choices for the current input. A lock does not commit text.
+/* Next unlocked pinyin choices for the current input. A lock does not commit text.
    Backspace at the same position undoes the lock before removing any keys. */
 vime_status vime_syllables(const vime_session *session, vime_word_callback callback, void *context);
 vime_status vime_lock_syllable(vime_session *session, const char *reading);
+/* vime_lock_syllable replaces the first constraint. The following operation
+   adds a constraint after it. The getter joins locked readings with spaces. */
+vime_status vime_lock_next(vime_session *session, const char *reading);
 const char *vime_locked_syllable(const vime_session *session);
 uint32_t vime_candidate_count(const vime_session *session);
 vime_status vime_candidate_at(const vime_session *session, uint32_t index, vime_candidate *out);

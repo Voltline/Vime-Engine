@@ -51,7 +51,29 @@ struct Composition {
     uint32_t options = 0;
     std::string raw;
     std::string locked;
-    size_t lock_position = 0;
+    struct Lock { std::string syllable; size_t begin, end, undo_at; };
+    std::vector<Lock> locks;
+
+    size_t unlocked() const {
+        if (locks.empty()) return 0;
+        const auto end = locks.back().end;
+        return end + (end < raw.size() && raw[end] == '\'');
+    }
+    void constrain(Lock item) {
+        if (!locked.empty()) locked += ' ';
+        locked += item.syllable;
+        locks.push_back(std::move(item));
+    }
+    bool allows(size_t begin, std::string_view reading) const {
+        for (const auto &lock : locks) {
+            if (lock.begin < begin) continue;
+            const size_t delimiter = reading.find(' ');
+            if (reading.substr(0, delimiter) != lock.syllable) return false;
+            if (delimiter == reading.npos) break;
+            reading.remove_prefix(delimiter + 1);
+        }
+        return true;
+    }
     // Frame zero is the empty path. Each subsequent frame consumes one scalar.
     std::vector<Frame> frames{{0, 0, {{0, "", ""}}}};
 
@@ -80,8 +102,28 @@ struct Composition {
             const auto &prefixes = frames[before_separator(i - 1)].paths;
             if (prefixes.empty()) continue;
             const std::string_view query(begin, size_t(std::end(keys) - begin));
-            if ((options & VIME_MIXED_ENGLISH) && !required && query.size() >= 2 &&
-                query.size() <= 32 && (i != 1 || locked.empty())) {
+            const bool free = i - 1 >= unlocked();
+            if ((options & VIME_INITIALS) && free && letters >= 2 && letters <= 8) {
+                dictionary.lookup(initials, query, false, false, [&](Word word) {
+                    word.cost += 4000;
+                    auto &paths = frames.back().paths;
+                    if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
+                        return false;
+                    if ((required & word.breaks) == required)
+                        for (const auto &prefix : prefixes)
+                            frames.back().offer(prefix, word, VIME_INITIALS);
+                    return true;
+                });
+            }
+            if ((options & VIME_FUZZY) && free && !required && letters <= 14) {
+                for (auto alternative : fuzzy(dictionary, query)) {
+                    alternative.word.cost += alternative.penalty;
+                    for (const auto &prefix : prefixes)
+                        frames.back().offer(prefix, alternative.word, VIME_FUZZY);
+                }
+            }
+            if ((options & VIME_MIXED_ENGLISH) && free && !required &&
+                query.size() >= 2 && query.size() <= 32) {
                 dictionary.lookup(latin, query, false, false, [&](Word word) {
                     word.cost += 9000;
                     for (const auto &prefix : prefixes)
@@ -94,8 +136,7 @@ struct Composition {
                 auto &paths = frames.back().paths;
                 if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
                     return false;
-                if (i == 1 && !locked.empty() &&
-                    word.reading.substr(0, word.reading.find(' ')) != locked) return true;
+                if (!free && !allows(i - 1, word.reading)) return true;
                 if ((required & word.breaks) == required)
                     for (const auto &prefix : prefixes) frames.back().offer(prefix, word);
                 return true;
@@ -166,14 +207,14 @@ struct vime_session {
         return path.display;
     }
 
-    std::vector<std::string> syllables() const {
+    std::vector<std::string> syllables(size_t start) const {
         std::vector<std::string> result;
         if (language != VIME_NINE_KEY && language != VIME_ZH) return result;
-        std::string_view input = composition.raw;
+        auto input = std::string_view(composition.raw).substr(start);
         const size_t end = std::min<size_t>(6, input.substr(0, input.find("'")).size());
         for (size_t n = end; n > 0; --n) {
             dictionary->lookup(language, input.substr(0, n), false, false, [&](const Word &word) {
-                if (word.reading.find(' ') == word.reading.npos &&
+                if (word.reading.size() == n && word.reading.find(' ') == word.reading.npos &&
                     std::find(result.begin(), result.end(), word.reading) == result.end())
                     result.emplace_back(word.reading);
                 return true;
@@ -182,11 +223,20 @@ struct vime_session {
         return result;
     }
 
-    vime_status lock(std::string_view reading) {
+    vime_status lock(std::string_view reading, size_t keep = 0) {
         Composition next;
         next.options = composition.options;
-        next.locked = reading;
-        next.lock_position = composition.size();
+        for (size_t i = 0; i < keep; ++i) next.constrain(composition.locks[i]);
+        if (!reading.empty()) {
+            const size_t start = keep ? composition.unlocked() : 0;
+            const auto available = syllables(start);
+            if (std::find(available.begin(), available.end(), reading) == available.end())
+                return VIME_INVALID_INPUT;
+            // Full pinyin and nine-key each consume one ASCII key per letter.
+            const size_t end = start + reading.size();
+            if (end > composition.size()) return VIME_INVALID_INPUT;
+            next.constrain({std::string(reading), start, end, composition.size()});
+        }
         const auto status = next.append(*dictionary, language, composition.raw);
         if (status != VIME_OK) return status;
         composition = std::move(next);
@@ -301,7 +351,7 @@ void vime_session_destroy(vime_session *session) { delete session; }
 
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
     if (!s || s->language != VIME_ZH || s->composition.size() ||
-        (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH))) return VIME_INVALID_ARGUMENT;
+        (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | VIME_FUZZY))) return VIME_INVALID_ARGUMENT;
     s->composition.options = flags;
     s->changed();
     return VIME_OK;
@@ -351,6 +401,7 @@ void vime_reset(vime_session *session) {
     session->composition.frames.resize(1);
     session->composition.raw.clear();
     session->composition.locked.clear();
+    session->composition.locks.clear();
     session->commit.clear();
     session->changed();
 }
@@ -372,8 +423,8 @@ vime_status vime_backspace(vime_session *session) {
     if (!session) return VIME_INVALID_ARGUMENT;
     auto &buffer = session->composition;
     if (!buffer.size()) return VIME_OUT_OF_RANGE;
-    if (!buffer.locked.empty() && buffer.size() == buffer.lock_position)
-        return guarded([&] { return session->lock({}); });
+    if (!buffer.locks.empty() && buffer.size() == buffer.locks.back().undo_at)
+        return guarded([&] { return session->lock({}, buffer.locks.size() - 1); });
     buffer.frames.pop_back();
     buffer.raw.resize(buffer.frames.back().byte_end);
     session->changed();
@@ -390,18 +441,19 @@ vime_status vime_set_range(vime_session *session, uint32_t count) {
 vime_status vime_syllables(const vime_session *session, vime_word_callback callback, void *context) {
     if (!session || !callback) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
-        for (const auto &value : session->syllables()) callback(context, value.c_str(), value.c_str(), 0);
+        for (const auto &value : session->syllables(session->composition.unlocked())) callback(context, value.c_str(), value.c_str(), 0);
         return VIME_OK;
     });
 }
 
 vime_status vime_lock_syllable(vime_session *session, const char *reading) {
     if (!session || !reading || !*reading) return VIME_INVALID_ARGUMENT;
-    return guarded([&]() -> vime_status {
-        const auto options = session->syllables();
-        if (std::find(options.begin(), options.end(), reading) == options.end()) return VIME_INVALID_INPUT;
-        return session->lock(reading);
-    });
+    return guarded([&] { return session->lock(reading); });
+}
+
+vime_status vime_lock_next(vime_session *session, const char *reading) {
+    if (!session || !reading || !*reading) return VIME_INVALID_ARGUMENT;
+    return guarded([&] { return session->lock(reading, session->composition.locks.size()); });
 }
 
 const char *vime_locked_syllable(const vime_session *session) {
@@ -453,6 +505,13 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         Composition next;
         next.options = old.options;
         if (!remaining.empty()) {
+            for (auto lock : old.locks) {
+                if (lock.begin < consumed) continue;
+                lock.begin -= consumed;
+                lock.end -= consumed;
+                lock.undo_at -= consumed;
+                next.constrain(std::move(lock));
+            }
             auto status = next.append(*session->dictionary, session->language, remaining);
             if (status != VIME_OK) return status;
         }

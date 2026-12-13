@@ -198,9 +198,21 @@ static void chinese_layouts(vime_dictionary *d) {
     CHECK(vime_backspace(s) == VIME_OK && !vime_locked_syllable(s));
     CHECK(vime_preedit(s) == "64426"sv && get(s).text == "你好"sv);
     CHECK(vime_lock_syllable(s, "ni") == VIME_OK);
+    CHECK(vime_lock_next(s, "gan") == VIME_OK);
+    CHECK(vime_locked_syllable(s) == "ni gan"sv && get(s).text == "你敢"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_locked_syllable(s) == "ni"sv);
+    CHECK(vime_lock_next(s, "hao") == VIME_OK && get(s).text == "你好"sv);
+    CHECK(vime_lock_next(s, "hao") == VIME_INVALID_INPUT);
+    CHECK(vime_backspace(s) == VIME_OK && vime_locked_syllable(s) == "ni"sv);
     CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "你");
     CHECK(!vime_locked_syllable(s) && vime_preedit(s) == "426"sv);
     CHECK(select(s, get(s)) == "好");
+    type(s, "64'426");
+    CHECK(vime_lock_next(s, "ni") == VIME_OK && vime_lock_next(s, "gan") == VIME_OK);
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "你");
+    CHECK(vime_locked_syllable(s) == "gan"sv && get(s).text == "敢"sv);
+    CHECK(vime_backspace(s) == VIME_OK && !vime_locked_syllable(s));
+    CHECK(get(s).text == "好"sv);
     vime_session_destroy(s);
 
     struct Case { uint32_t language; const char *keys; const char *text; };
@@ -285,6 +297,15 @@ static void chinese_edits(vime_dictionary *d) {
     type(s, "nihaoswift");
     CHECK(vime_candidate_flags(s, get(s).revision, 0) & VIME_MIXED_ENGLISH);
     CHECK(select(s, get(s)) == "你好Swift");
+    CHECK(vime_set_options(s, VIME_FUZZY | VIME_INITIALS) == VIME_OK);
+    type(s, "nh");
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_INITIALS);
+    CHECK(select(s, get(s)) == "你好");
+    type(s, "zongguo");
+    CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_FUZZY);
+    CHECK(select(s, get(s)) == "中国");
+    type(s, "lihao");
+    CHECK(select(s, get(s)) == "你好");
     vime_session_destroy(s);
 }
 

@@ -170,6 +170,8 @@ def records(layouts, source, scheme):
             reading = " ".join(syllables)
             if "zh" in layouts:
                 yield "zh", reading, text, weight, ""
+                if len(syllables) > 1:
+                    yield "initials", reading, text, weight, " ".join(s[0] for s in syllables)
             if "nineKey" in layouts:
                 yield "nineKey", reading, text, weight, reading.translate(DIGITS)
             if "shuangpin" in layouts:
