@@ -3,7 +3,7 @@ import Foundation
 /// Link with swift/Session.swift and the simulator's vime-host and vime archives.
 @main
 struct AppleHost {
-    static func main() throws {
+    @MainActor static func main() async throws {
         let dictionary = URL(fileURLWithPath: CommandLine.arguments[1])
         let cache = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
@@ -26,6 +26,15 @@ struct AppleHost {
             }
             return try s.select(index, in: frame)
         }
+        _ = try s.startInput(allowLearning: true)
+        let unranked = try s.send("type", text: "ni")
+        let reordered = try await s.rerank(unranked, budgetMicroseconds: 1_000_000) { batch in
+            var costs = Array(repeating: Int32(0), count: batch.candidates.count)
+            costs[1] = -50000
+            return costs
+        }
+        check(reordered?.candidates.first?.text == unranked.candidates[1].text)
+        _ = try s.startInput()
         check(try s.send("calculation", text: "合計は １＋１＝").equation == "１＋１＝2")
         check(try s.send("calculation", text: "2026-12-13").result == nil)
         _ = try s.send("type", text: "nihaoshijie")

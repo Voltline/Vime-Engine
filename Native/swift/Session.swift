@@ -27,6 +27,15 @@ public struct NativePreferences: OptionSet, Sendable {
     public static let katakanaEnglish = Self(rawValue: Int32(VIME_PREF_KATAKANA))
 }
 
+/// Immutable copies for an off-session scorer. Costs are signed deltas in
+/// candidate order. Only the owner may publish a result or freeze the list.
+public struct NativeRanking: Sendable {
+    public let language: String
+    public let reading: String
+    public let candidates: [String]
+    public let revision: UInt64
+}
+
 public struct NativeFrame: Decodable, Sendable {
     public struct Edit: Decodable, Sendable {
         public let insert: String?
@@ -88,6 +97,8 @@ public struct NativeFrame: Decodable, Sendable {
     public let completions: [String]?
     public let emoji: [String]?
     public let contraction: String?
+    public let rankCount: Int?
+    public let rankReading: String?
     public let learningRevision: UInt64?
     public let forget: String?
     public let reconvert: String?
@@ -140,6 +151,58 @@ public final class NativeSession {
     public func acknowledge(_ frame: NativeFrame, eventID: UInt64) throws -> NativeFrame {
         guard let revision = frame.learningRevision else { throw Failure.stale }
         return try send("acknowledge", text: String(eventID), revision: revision)
+    }
+
+    /// No work is submitted for a private field, unsupported layout, or
+    /// a caret inside the composition. A stale frame never starts a batch.
+    public func beginRanking(_ frame: NativeFrame, budgetMicroseconds: Int32) throws -> NativeRanking? {
+        guard frame.revision != 0 else { return nil }
+        do {
+            let current = try send("rankBegin", value: budgetMicroseconds, revision: frame.revision)
+            guard let count = current.rankCount, (2...8).contains(count),
+                  count <= current.candidates.count else { throw Failure.request }
+            return NativeRanking(language: current.language, reading: current.rankReading ?? "",
+                                 candidates: current.candidates.prefix(count).map(\.text),
+                                 revision: current.revision)
+        } catch Failure.engine(4), Failure.engine(7) {
+            return nil
+        } catch Failure.stale {
+            return nil
+        }
+    }
+
+    public func finishRanking(_ batch: NativeRanking, costs: [Int32]) throws -> NativeFrame? {
+        guard costs.count == batch.candidates.count else { throw Failure.request }
+        do {
+            return try send("rankFinish", text: costs.map(String.init).joined(separator: ","),
+                            revision: batch.revision)
+        } catch Failure.stale {
+            return nil
+        }
+    }
+
+    public func freezeRanking(_ frame: NativeFrame) throws {
+        if frame.revision != 0 { _ = try send("rankFreeze", revision: frame.revision) }
+    }
+
+    /// For hosts whose serial owner is the main actor. A model with mutable
+    /// state should serialize score calls on its own actor.
+    @MainActor
+    public func rerank(_ frame: NativeFrame, budgetMicroseconds: Int32,
+                       score: @escaping @Sendable (NativeRanking) async throws -> [Int32]) async throws -> NativeFrame? {
+        try Task.checkCancellation()
+        guard let job = try beginRanking(frame, budgetMicroseconds: budgetMicroseconds) else { return nil }
+        let worker = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try await score(job)
+        }
+        let costs = try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+        try Task.checkCancellation()
+        return try finishRanking(job, costs: costs)
     }
 
     public func select(_ index: Int, in frame: NativeFrame) throws -> NativeFrame {

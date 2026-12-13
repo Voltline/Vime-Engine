@@ -3,6 +3,38 @@ import XCTest
 import VimeNative
 
 final class SessionTests: XCTestCase {
+    @MainActor
+    func testAsynchronousRanking() async throws {
+        guard let path = ProcessInfo.processInfo.environment["VIME_TEST_PACK"] else {
+            throw XCTSkip("Set VIME_TEST_PACK to a compiled demo or full dictionary")
+        }
+        let session = try NativeSession(dictionary: URL(fileURLWithPath: path))
+        let secret = try session.send("type", text: "ni")
+        XCTAssertNil(try session.beginRanking(secret, budgetMicroseconds: 1_000_000))
+        _ = try session.startInput(allowLearning: true)
+        let initial = try session.send("type", text: "ni")
+        let ranked = try await session.rerank(initial, budgetMicroseconds: 1_000_000) { job in
+            var costs = Array(repeating: Int32(0), count: job.candidates.count)
+            costs[1] = -50000
+            return costs
+        }
+        let changed = try XCTUnwrap(ranked)
+        XCTAssertEqual(changed.candidates.first?.text, initial.candidates[1].text)
+        XCTAssertTrue(changed.edits.isEmpty)
+        XCTAssertThrowsError(try session.select(0, in: initial))
+        let frame = try session.send("type", text: "hao")
+        XCTAssertNil(try session.beginRanking(initial, budgetMicroseconds: 1_000_000))
+        let job = try XCTUnwrap(session.beginRanking(frame, budgetMicroseconds: 1_000_000))
+        try session.freezeRanking(frame)
+        XCTAssertNil(try session.finishRanking(job, costs: job.candidates.map { _ in 0 }))
+        _ = try session.startInput(allowLearning: true)
+        let plain = try session.send("type", text: "ni")
+        let old = try XCTUnwrap(session.beginRanking(plain, budgetMicroseconds: 1_000_000))
+        _ = try session.startInput()
+        _ = try session.send("type", text: "ni")
+        XCTAssertNil(try session.finishRanking(old, costs: old.candidates.map { _ in 0 }))
+    }
+
     func testMissingPack() {
         XCTAssertThrowsError(try NativeSession(dictionary: URL(fileURLWithPath: "/missing-pack.vdict")))
     }

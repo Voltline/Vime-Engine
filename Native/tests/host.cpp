@@ -42,6 +42,32 @@ int main(int argc, char **argv) {
     CHECK(contains(send("type", "nihd"), "你好"));
     send("startInput");
     send("setMode", "", 0);
+    send("type", "ni");
+    send("rankBegin", "", 1000000, 0, 0, 7); // private field
+    send("startInput");
+    send("privateInput", "", 0);
+    auto current = revision(send("type", "ni"));
+    send("rankBegin", "", 1000000, 0, current + 1, 5);
+    CHECK(contains(send("rankBegin", "", 1000000, 0, current), "\"rankCount\":2"));
+    send("rankFinish", "1,", 0, 0, current, 1);
+    auto changed = send("rankFinish", "100,0", 0, 0, current);
+    CHECK(revision(changed) != current && contains(changed, "\"candidates\":[{\"text\":\"尼\""));
+    send("select", "", 0, 0, current, 5);
+    send("clearComposition");
+    current = revision(send("type", "ni"));
+    send("rankBegin", "", 1000000, 0, current);
+    send("setExpanded", "", 1);
+    send("setExpanded", "", 0);
+    send("rankFinish", "100,0", 0, 0, current, 5);
+    send("type", "hao");
+    send("setCaret", "", 2);
+    send("rankBegin", "", 1000000, 0, 0, 7);
+    send("clearComposition");
+    send("setMode", "", 0, 7);
+    send("type", "si");
+    send("rankBegin", "", 1000000, 0, 0, 7);
+    send("startInput");
+    send("setMode", "", 0);
     const std::pair<const char *, const char *> sums[] = {
         {"1+1", "2"}, {"1+2*3", "7"}, {"(1+2)*3", "9"}, {"0.1+0.2", "0.3"},
         {"-2*-3", "6"}, {"10/4", "2.5"}, {"200*10%", "20"}, {"50%", "0.5"},

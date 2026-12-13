@@ -330,6 +330,20 @@ public final class AndroidHost {
         check(math.getString("result").equals("20") && math.getString("equation").equals("２００×１０％＝20"));
         for (String invalid : new String[]{"2026/12/6", "123-4567-8901", "A1+2", "2/0", "1+2 "})
             check(NativeEngine.call("calculation", 0, invalid).equals("{}"));
+        state(NativeEngine.type("ni"));
+        check(new JSONObject(NativeEngine.call("rankBegin", 1000000, "")).getInt("status") == 7);
+        state(NativeEngine.startInput());
+        state(NativeEngine.call("privateInput", 0, ""));
+        var unranked = state(NativeEngine.type("ni"));
+        var batch = state(NativeEngine.call("rankBegin", 1000000, ""));
+        check(batch.getLong("revision") == unranked.getLong("revision"));
+        String adjustments = batch.getLong("revision") + ":0,-50000" + ",0".repeat(batch.getInt("rankCount") - 2);
+        var reordered = state(NativeEngine.call("rankFinish", 0, adjustments));
+        check(reordered.getJSONArray("edits").length() == 0);
+        check(reordered.getJSONArray("candidates").getJSONObject(0).getString("text").equals(
+            unranked.getJSONArray("candidates").getJSONObject(1).getString("text")));
+        check(new JSONObject(NativeEngine.call("rankFinish", 0, adjustments)).getInt("status") == 5);
+        state(NativeEngine.startInput());
         checkTouch(args[0]);
         checkSwipeDeletion();
         checkKeys();

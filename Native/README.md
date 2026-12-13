@@ -165,6 +165,10 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 3. 在原队列调用 `vime_rank_finish`，传回批次版本和按原顺序排列的有符号代价增量。代价相加后限制到无符号 32 位范围，代价较低的在前，相同时保持顺序。成功时重新读取候选版本。旧版本、超时和重复提交返回 `VIME_STALE`。
 4. 首屏固定或触摸开始时调用 `vime_rank_freeze`，迟到的分数会被丢弃。输入变化后可为新版本建立批次。内存压力下调用 `vime_trim` 取消待处理批次，释放未使用的会话缓冲。已有候选、撤销记录和未领取的直输编辑仍然有效。
 
+Swift 主线程宿主可调用 `try await session.rerank(frame, budgetMicroseconds: budget, score: score)`。闭包收到 `NativeRanking`，包含语言、日语读音、候选副本和版本号，按原顺序返回各项的 `Int32` 代价增量。入口在后台任务执行评分，回到主线程核验版本和时限。返回 `nil` 时保留原列表。可变模型应使用独立的串行执行器。其他宿主可以分开调用 `beginRanking` 与 `finishRanking`。触摸候选时调用 `freezeRanking`，展开面板、查看候选操作和内存回收也会冻结排序。
+
+通过 JSON 接入时，调用 `rankBegin`，`value` 传正数微秒预算。复制返回帧的前 `rankCount` 个候选、`rankReading` 和 `revision`。评分后调用 `rankFinish`，文本为十进制版本号、冒号和逗号分隔的有符号代价，例如 `42:100,0`。调用 `rankFreeze` 固定当前顺序。私密输入、光标中间、形码和粤拼不提交模型。切换输入框、继续输入或超时后的旧批次无法改写候选。
+
 可选目标 `vime-model` 使用仓库内的 VimeML INT8 推理库和 SentencePiece。默认构建只含词典引擎。开启 `-DVIME_MODEL=ON` 时需要保留仓库的 `AndroidSupport/Sources/VimeMLRuntime` 和 `Dependencies/VimeSentencePiece`。权重和分词器由宿主提供。`vime_scorer_open` 接收通过资源清单校验的 VML1 权重路径和对应分词器。中文使用 zh-v2，日语使用 ja-v6。接口见 [scorer.h](model/include/vime/scorer.h)。
 
 `vime_scorer_score` 每批接受 2 至 16 项。中文按左侧上下文与候选联合分词，从所有序列共有的边界累计对数概率。日语按上下文、平假名读音、输出标记、候选与结束标记评分。每次只缓存一个相同前缀的 KV。切换输入框调用 `vime_scorer_reset`，离开对应语言或内存不足时调用 `vime_scorer_close` 释放模型和工作线程。资源加载失败、输入无法精确分词、超过令牌预算时沿用词典顺序。

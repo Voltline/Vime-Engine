@@ -1,5 +1,6 @@
 #include <vime/host.h>
 #include "dictionary.hpp"
+#include "rank.hpp"
 #include "caret.hpp"
 #include "chinese.hpp"
 #include "kana.hpp"
@@ -66,6 +67,7 @@ struct vime_host {
     bool traditional = false, live = false, private_input = true;
     int preferences = VIME_PREF_TRADITIONAL_LAYOUTS;
     bool explicit_script = false;
+    bool expanded = false;
     uint32_t applied_options = 0;
     std::string applied_scheme;
 
@@ -165,6 +167,7 @@ struct vime_host {
         vime_reset(session.get());
         highlighted.reset();
         grid_count = 0;
+        expanded = false;
         tap_time.reset();
         punctuation = -1;
         pad.last = -1;
@@ -396,7 +399,47 @@ struct vime_host {
 
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
-        if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "rankBegin") {
+            if (value <= 0) return VIME_INVALID_ARGUMENT;
+            RankInput job;
+            auto status = rank_input(this, revision, uint32_t(value), job);
+            if (status != VIME_OK) return status;
+            edits.fields = ",\"rankCount\":" + std::to_string(job.candidates.size())
+                + ",\"rankReading\":" + quote(job.reading);
+            return VIME_OK;
+        }
+        if (cmd == "rankFinish") {
+            std::string_view list(text);
+            // JNI's numeric argument is 32 bits. Carry the original
+            // revision as a decimal prefix in that binding.
+            if (!revision) {
+                auto colon = list.find(':');
+                if (colon == list.npos || !positive_id(list.substr(0, colon), revision))
+                    return VIME_INVALID_ARGUMENT;
+                list.remove_prefix(colon + 1);
+            }
+            int32_t costs[8]{};
+            uint32_t count = 0;
+            for (;;) {
+                if (list.empty() || count == std::size(costs)) return VIME_INVALID_ARGUMENT;
+                auto end = list.data() + list.size();
+                auto parsed = std::from_chars(list.data(), end, costs[count++]);
+                if (parsed.ec != std::errc{}) return VIME_INVALID_ARGUMENT;
+                if (parsed.ptr == end) break;
+                if (*parsed.ptr != ',') return VIME_INVALID_ARGUMENT;
+                list.remove_prefix(size_t(parsed.ptr - list.data()) + 1);
+            }
+            return vime_rank_finish(s, revision, costs, count);
+        }
+        if (cmd == "rankFreeze" || cmd == "expandedCandidates" || cmd == "candidateActions" ||
+            cmd == "deleteStepsBegin" || cmd == "hostChanged" || (cmd == "setExpanded" && value)) {
+            if (revision && cmd == "rankFreeze") {
+                vime_candidate item{};
+                if (vime_candidate_at(s, 0, &item) != VIME_OK || revision != item.revision) return VIME_STALE;
+            }
+            vime_rank_freeze(s);
+        }
+        if (cmd == "state" || cmd == "expandedCandidates" || cmd == "rankFreeze") return VIME_OK;
         if (cmd == "deleteStepsBegin" || cmd == "deleteStep") {
             tap_time.reset();
             pad.last = -1;
@@ -476,6 +519,7 @@ struct vime_host {
             return VIME_OK;
         }
         if (cmd == "setExpanded") {
+            expanded = value != 0;
             if (!value) grid_count = 0;
             return VIME_OK;
         }
@@ -578,6 +622,7 @@ struct vime_host {
             }
             auto n = std::min(60u, vime_candidate_count(s));
             if (active() == 1 && n) {
+                vime_rank_freeze(s);
                 highlighted = highlighted ? (*highlighted + 1) % n : live && n > 1 ? 1u : 0u;
                 return VIME_OK;
             }
@@ -710,6 +755,45 @@ struct vime_host {
         return response.c_str();
     }
 };
+
+vime_status vime::rank_input(vime_host *host, uint64_t expected, uint32_t budget_us, RankInput &out) {
+    out = {};
+    if (!host || !budget_us) return VIME_INVALID_ARGUMENT;
+    if (host->private_input || host->expanded || host->grid_count || host->highlighted ||
+        !host->composing()) return VIME_UNSUPPORTED;
+    const auto layout = host->layout;
+    if (layout != VIME_ROMAJI && layout != VIME_ZH && layout != VIME_NINE_KEY &&
+        layout != VIME_SHUANGPIN && layout != VIME_BOPOMOFO) return VIME_UNSUPPORTED;
+    auto *s = host->session.get();
+    vime_candidate item{};
+    if (vime_candidate_at(s, 0, &item) != VIME_OK) return VIME_OUT_OF_RANGE;
+    if (expected && expected != item.revision) return VIME_STALE;
+    vime_rank_batch batch{};
+    auto status = vime_rank_begin(s, 8, budget_us, &batch);
+    if (status != VIME_OK) return status;
+    RankInput job;
+    job.revision = batch.revision;
+    job.language = layout == VIME_ROMAJI ? VIME_JA : VIME_ZH;
+    if (job.language == VIME_JA) {
+        job.reading = item.reading;
+        std::erase(job.reading, ' ');
+    }
+    for (uint32_t i = 0; i < batch.count; ++i) {
+        if (vime_candidate_at(s, i, &item) != VIME_OK || item.revision != batch.revision ||
+            item.consumed != batch.consumed) return VIME_STALE;
+        job.candidates.emplace_back(item.text);
+    }
+    out = std::move(job);
+    return VIME_OK;
+}
+
+const char *vime::apply_rank(vime_host *host, uint64_t revision, std::span<const int32_t> costs) {
+    if (!host || host->private_input || host->expanded || host->grid_count || host->highlighted ||
+        costs.empty() || costs.size() > 8) return nullptr;
+    if (vime_rank_finish(host->session.get(), revision, costs.data(), uint32_t(costs.size())) != VIME_OK)
+        return nullptr;
+    return host->state({}, VIME_OK, 0);
+}
 
 void vime::observe_document(vime_host *host, std::string id, std::string before, std::string after) {
     if (!host) return;
