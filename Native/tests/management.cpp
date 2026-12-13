@@ -87,6 +87,9 @@ int main(int argc, char **argv) {
     CHECK(map.at("items").as<V::Array>()[0].as<std::string>() == "😀");
     CHECK(map.at("offset").as<int64_t>() == -199);
     CHECK(portable_setting("vime.heightFactor") && !portable_setting("vime.customSkinID"));
+    CHECK(portable_setting("vime.toolbarItems") && portable_setting("vime.brandGearBadge"));
+    CHECK(portable_setting("vime.deleteSwipeSwapped") && portable_setting("vime.taiwanTraditional"));
+    CHECK(!portable_setting("vime.clipboardSuggestions") && !portable_setting("vime.skinRevision"));
     auto rejected = [](std::string_view raw) {
         try { plist::Reader(raw).parse(); return false; }
         catch (decltype(VIME_INVALID_INPUT)) { return true; }

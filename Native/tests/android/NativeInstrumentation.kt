@@ -96,12 +96,24 @@ class NativeInstrumentation : Instrumentation() {
 
     private fun exercise() {
         field(0)
+        keyboard.prefs.toolbarItems = listOf("dismiss", "emoji", "edit")
+        keyboard.prefs.brandGearBadge = true
         val backup = PortableSettings.export(keyboard.prefs)
         val exported = org.json.JSONObject(backup)
         check(exported.getString("format") == "vime-settings-backup")
         val restored = PortableSettings.prepare(backup, emptySet())
         check(restored.settings.getInt("language") == 0)
-        report.appendLine("Portable preferences round trip OK")
+        val shared = org.json.JSONObject(NativeEngine.call("settingsArchive", 1, backup)).getJSONObject("settings")
+        check(shared.getJSONArray("vime.toolbarItems").toString() == """["emoji","edit","dismiss"]""")
+        check(shared.getBoolean("vime.brandGearBadge"))
+        keyboard.prefs.toolbarItems = ToolbarItems.defaults
+        keyboard.prefs.brandGearBadge = false
+        val defaults = PortableSettings.export(keyboard.prefs)
+        check(keyboard.prefs.importBackupJson(backup))
+        check(keyboard.prefs.toolbarItems == listOf("emoji", "edit", "dismiss") && keyboard.prefs.brandGearBadge)
+        check(keyboard.prefs.importBackupJson(defaults))
+        check(keyboard.prefs.toolbarItems == ToolbarItems.defaults && !keyboard.prefs.brandGearBadge)
+        report.appendLine("Portable preferences, toolbar and default reset OK")
         keyboard.literal("𠮷")
         type("nihaoshijie")
         expect("𠮷nihaoshijie")

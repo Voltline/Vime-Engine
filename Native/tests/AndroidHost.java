@@ -129,12 +129,19 @@ public final class AndroidHost {
         check(fromApple.getJSONArray("defaults").length() == 1 &&
               fromApple.getJSONArray("defaults").getString(0).equals("vime.kanaLayout"));
         values.put("vime.customSkinID","private").put("vime.numberSymbols",new JSONArray().put("€").put("%"));
+        var toolbar = new JSONArray().put("emoji").put("edit").put("dismiss");
+        values.put("vime.toolbarItems", toolbar).put("vime.brandGearBadge", true)
+              .put("vime.deleteSwipeSwapped", true).put("vime.taiwanTraditional", false)
+              .put("vime.clipboardSuggestions", true);
         var backup = settings(0, values.toString());
         check(backup.getString("format").equals("vime-settings-backup"));
         check(backup.has("japaneseDictionary") && backup.has("chineseDictionary"));
         var restored = settings(1, backup.toString()).getJSONObject("settings");
         check(restored.getJSONArray("vime.numberSymbols").getString(0).equals("€") && !restored.has("vime.customSkinID"));
         check(restored.getBoolean("vime.sound") && restored.getDouble("vime.heightFactor") == 1.07);
+        check(restored.getJSONArray("vime.toolbarItems").toString().equals(toolbar.toString()));
+        check(restored.getBoolean("vime.brandGearBadge") && restored.getBoolean("vime.deleteSwipeSwapped"));
+        check(!restored.getBoolean("vime.taiwanTraditional") && !restored.has("vime.clipboardSuggestions"));
         check(backup.getString("settings").startsWith("YnBsaXN0MD"));
         var clear = new JSONObject().put("archive","{\"version\":1,\"entries\":[]}");
         check(dictionary("save","zh",clear).getBoolean("ok"));
