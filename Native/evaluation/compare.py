@@ -18,8 +18,12 @@ def native(exe, dictionary, case):
         raise RuntimeError(f'{case["id"]} crashed with signal {-run.returncode}')
     if run.returncode:
         return {"error": run.stderr.strip() or "unsupported layout"}
+    return parse_frames(run.stdout, case)
+
+
+def parse_frames(output, case):
     frames = []
-    for line in run.stdout.splitlines():
+    for line in output.splitlines():
         if line.startswith("  ["):
             item = re.fullmatch(r"  \[(\d+)\] (.+) / (.+)  keys=(\d+) cost=(\d+)", line)
             if not item:

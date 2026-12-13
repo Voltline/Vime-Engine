@@ -21,3 +21,50 @@ python3 "$ev/compare.py" --native .build/native/vime-replay .build/native/demo.v
 - 每组从新会话开始。关闭学习、神经排序、实时转换和联想，左侧上下文为空。日语同步查询，中文等待当前候选返回。这里测量文档编辑指令与首次就绪的候选，实际宿主渲染及模型耗时需在客户端测量。
 - `platforms.json` 另存历史的两端候选样例。iOS 参考来自 Vime-Android `789de36` 的 `docs/ios-candidates.txt`，输入源为 iOS `a47e1fa`。Android 来自拆分试验在 arm64 模拟器上的仪器测试，按相同键串、模型开关和日期占位符对比，20 组前五顺序一致。该批使用异步候选与实时转换，和逐键基线分开统计。
 - 设备验收仍需记录真机型号、系统、构建类型、资源版本、冷热启动与内存压力分组，比较同一台设备的旧版与新版。模拟器与桌面数据不能用于判定这些性能门槛。
+
+## 原生跨平台评测
+
+这里直接运行由同一份 C++ 源码构建的回放程序。每个模式只映射一次词典，每条用例单独建会话。比较全部按键的预编辑、UTF-16 光标、提交、音节列表和每项候选的文字、读音、消费范围与代价。模型模式只在最后一步重排相同消费范围的前八项。报告单列评分数、耗时和跨平台浮点分差。
+
+在 Apple Silicon 上从仓库根目录运行。准备 CMake、Ninja、Android NDK、adb、simlease、Python 3 及 msgpack。用环境变量 R 指向含 VimeML 权重的资源目录，ANDROID_SERIAL 指向测试模拟器。中文、日语各使用一份 model.vimeml 和一个 SentencePiece 分词器。两端用同一组文件。整个过程无需构建键盘客户端。
+
+```sh
+ev=Native/evaluation
+dir="$PWD/.build/matrix"
+mkdir -p "$dir"
+cmake -S Native -B "$dir/host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVIME_MODEL=ON -DVIME_MODEL_RESOURCES="$R"
+cmake --build "$dir/host" -j 4
+ctest --test-dir "$dir/host" --output-on-failure
+python3 -B Native/tools/language_pack.py "$dir/all.vdict" --cache "$dir/words" --fetch \
+  --compiler "$dir/host/vime-dictc" --layouts zh nineKey shuangpin bopomofo cangjie quick wubi jyutping ja korean english
+cmake -S Native -B "$dir/sim" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVIME_HOST_TOOLS=OFF -DVIME_REPLAY=ON -DVIME_MODEL=ON \
+  -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0
+cmake --build "$dir/sim" -j 4
+cmake -S Native -B "$dir/android" -G Ninja -DCMAKE_BUILD_TYPE=Release -DVIME_HOST_TOOLS=OFF -DVIME_REPLAY=ON -DVIME_MODEL=ON \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static
+cmake --build "$dir/android" -j 4
+python3 -B "$ev/capture_matrix.py" "$dir/host/vime-replay" "$dir/all.vdict" "$R" "$dir"
+python3 -B "$ev/capture_matrix.py" "$dir/android/vime-replay" "$dir/all.vdict" "$R" "$dir" --android "$ANDROID_SERIAL"
+bash "$ev/ios-matrix.sh" "$dir/sim/vime-replay.app/vime-replay" "$dir/all.vdict" "$R" "$dir"
+python3 -B "$ev/matrix.py" --captures "$dir"
+```
+
+iOS 脚本用 `simlease run` 取得设备，仅使用租约中的 `SIMLEASE_UDID`，命令退出时归还。Android 脚本创建单独的临时目录，结束时清理本次传入的文件。离线重排按每项与最高对数概率之差的 256 倍增加词典代价，单项上限 50000。30 秒截止时间用于记录慢请求，宿主需要按自身首屏预算提前冻结。
+
+### 2026-12-13 首轮记录
+
+完整词典 SHA-256 为 `e4c8591821c192dec09ec177caa647da518e36a076045072d2047d3c99986114`。使用中文 V2、日语 V6 的 VML1 INT8 权重，空上下文，关闭学习。macOS、iOS 27.3 模拟器、Android arm64 模拟器各运行三种模式。每种模式的 48 条用例、289 步状态跨平台一致。
+
+| 模式 | 批次 / 评分项 | 首选命中 | 前五命中 | 编辑通过 | 前五发生变化 | 最大对数分差 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 词典 | 0 | 40/44 | 44/44 | 4/4 | 0 | 0 |
+| 中文重排 | 29 / 216 | 40/44 | 44/44 | 4/4 | 18 | 0.0001 |
+| 日语重排 | 12 / 96 | 40/44 | 44/44 | 4/4 | 9 | 0.00001 |
+
+| 评分耗时（毫秒） | 中文 p50 / p95 / p99 | 日语 p50 / p95 / p99 |
+| --- | --- | --- |
+| macOS | 9.64 / 14.26 / 15.48 | 14.04 / 18.26 / 18.26 |
+| iOS 模拟器 | 12.07 / 20.66 / 22.12 | 24.34 / 39.09 / 39.09 |
+| Android 模拟器 | 17.76 / 29.05 / 34.24 | 31.21 / 42.71 / 42.71 |
+
+时间包含候选复制、分词、模型评分与提交新顺序，不含资源加载和宿主绘制。表中是一轮串行测量。另一轮 Android 模拟器日语 p95 达到 181 毫秒。样本小且受主机负载影响，真机预算仍需单独测量。当前语料的首选没有改善，默认保留词典模式。

@@ -154,7 +154,11 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 3. 在原队列调用 `vime_rank_finish`，传回批次版本和按原顺序排列的有符号代价增量。代价相加后限制到无符号 32 位范围，代价较低的在前，相同时保持顺序。成功时重新读取候选版本。旧版本、超时和重复提交返回 `VIME_STALE`。
 4. 首屏固定或触摸开始时调用 `vime_rank_freeze`，迟到的分数会被丢弃。输入变化后可为新版本建立批次。内存压力下调用 `vime_trim` 取消待处理批次，释放未使用的会话缓冲。已有候选、撤销记录和未领取的直输编辑仍然有效。
 
-[评分和增量测试](tests/ranking.cpp) 用确定的代价增量检验过期处理、消费范围和顺序，并在逐键输入和退格后与新建会话的全量结果对照。可用 `.build/native/vime-rank-tests /path/to/all.vdict` 在完整语言包上复测。实际模型的首选收益和设备预算需要另测。
+可选目标 `vime-model` 使用仓库内的 VimeML INT8 推理库和 SentencePiece。默认构建只含词典引擎。开启 `-DVIME_MODEL=ON` 时需要保留仓库的 `AndroidSupport/Sources/VimeMLRuntime` 和 `Dependencies/VimeSentencePiece`。权重和分词器由宿主提供。`vime_scorer_open` 接收通过资源清单校验的 VML1 权重路径和对应分词器。中文使用 zh-v2，日语使用 ja-v6。接口见 [scorer.h](model/include/vime/scorer.h)。
+
+`vime_scorer_score` 每批接受 2 至 16 项。中文按左侧上下文与候选联合分词，从所有序列共有的边界累计对数概率。日语按上下文、平假名读音、输出标记、候选与结束标记评分。每次只缓存一个相同前缀的 KV。切换输入框调用 `vime_scorer_reset`，离开对应语言或内存不足时调用 `vime_scorer_close` 释放模型和工作线程。资源加载失败、输入无法精确分词、超过令牌预算时沿用词典顺序。
+
+[评分和增量测试](tests/ranking.cpp) 用确定的代价增量检验过期处理、消费范围和顺序，并在逐键输入和退格后与新建会话的全量结果对照。可用 `.build/native/vime-rank-tests /path/to/all.vdict` 在完整语言包上复测。见[跨平台模型评测](evaluation/README.md#原生跨平台评测)。
 
 ## 个人词库与迁移
 
@@ -220,7 +224,7 @@ cmake --build .build/native-android
 
 [会话测试](tests/session.cpp) 按每一步输入和退格与小词表穷举结果比对，另测分段选择、失效令牌、词典截断、位翻转和非法编码。[编译器测试](tests/compiler.cmake) 核对确定性、去重和错误输入。[基准程序](tools/bench.cpp) 预热 100 轮，再统计 1,000 轮逐键追加、候选计数与首次候选读取的 p50、p95、p99。单位为微秒，不含装载、跨语言调用、宿主绘制或模型耗时。
 
-默认 demo.vdict 是手工构造的功能样例。实际模型评测、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
+默认 demo.vdict 是手工构造的功能样例。真机模型预算、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
 
 ## 与 Swift 接入分支并行开发
 
