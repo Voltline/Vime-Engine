@@ -154,6 +154,11 @@ public final class AndroidHost {
         System.out.println("Validation " + (ready - start) / 1000 + " us, reopen " + (reopened - ready) / 1000 + " us");
         state(NativeEngine.setMode(0, 0));
         state(NativeEngine.startInput());
+        var math = new JSONObject(NativeEngine.call("calculation", 0, "上行\n合計は ２００×１０％＝"));
+        check(math.getString("expression").equals("２００×１０％＝"));
+        check(math.getString("result").equals("20") && math.getString("equation").equals("２００×１０％＝20"));
+        for (String invalid : new String[]{"2026/12/6", "123-4567-8901", "A1+2", "2/0", "1+2 "})
+            check(NativeEngine.call("calculation", 0, invalid).equals("{}"));
         checkTouch(args[0]);
         checkKeys();
         var prefs = new JSONObject();

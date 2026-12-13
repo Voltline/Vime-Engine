@@ -5,6 +5,7 @@
 #include "kana.hpp"
 #include "keyboard.hpp"
 #include "catalog_data.hpp"
+#include "calculation.hpp"
 #include "presentation.hpp"
 #include "android_commands.hpp"
 #include "japanese.hpp"
@@ -368,6 +369,11 @@ struct vime_host {
         if (cmd == "calibrationBackspace") {
             if (value) calibration.clear();
             else calibration.backspace();
+            return VIME_OK;
+        }
+        if (cmd == "calculation") {
+            auto fields = calculation::fields(text);
+            if (!fields.empty()) edits.fields = "," + fields;
             return VIME_OK;
         }
         if (cmd == "catalogs") {

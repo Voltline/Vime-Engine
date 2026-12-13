@@ -28,6 +28,25 @@ int main(int argc, char **argv) {
         return json;
     };
     auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+    const std::pair<const char *, const char *> sums[] = {
+        {"1+1", "2"}, {"1+2*3", "7"}, {"(1+2)*3", "9"}, {"0.1+0.2", "0.3"},
+        {"-2*-3", "6"}, {"10/4", "2.5"}, {"200*10%", "20"}, {"50%", "0.5"},
+        {"１＋２×（３−１）", "5"}, {"1+1=", "2"}, {".5+.25", "0.75"}, {"1--2", "3"},
+        {"0.5*2", "1"}, {"0+1", "1"}, {"10/3", "3.333333333"}, {"1/3", "0.3333333333"},
+        {"2/3", "0.6666666667"}, {"1/7000", "0.0001428571429"}, {"100-20-30", "50"},
+        {"12/4/3", "1"}, {"123456789*1000", "123456789000"}, {"0.125*2", "0.25"},
+        {"total 1+1", "2"}, {"1/3*3", "1"}, {"-1/2+1/2", "0"}, {"合計は 2\t + 3", "5"},
+        {"1111111111111111111111111111+1", "1111111111111111111111111112"}
+    };
+    for (auto [expression, answer] : sums)
+        CHECK(contains(send("calculation", expression), std::string("\"result\":\"") + answer + "\""));
+    CHECK(contains(send("calculation", "合計は １＋１＝"), "\"equation\":\"１＋１＝2\""));
+    for (auto invalid : {"", "123", "1+", "1/0", "(1+2", "1..2+3", "1+1=2", "1e2+1", "1+foo()",
+                         "pow(2,3)", "2026-12-03", "138-0013-8000", "010-1234-5678", "12/03", "2026/12/6",
+                         "6/12/2026", "２０２６－１２－６", "orderABC1+2", "1+2 ", "3\n2", "10/(1-1)"})
+        CHECK(!contains(send("calculation", invalid), "\"result\":"));
+    auto deep = std::string(17, '(') + "1+2" + std::string(17, ')');
+    CHECK(!contains(send("calculation", deep.c_str()), "\"result\":"));
     auto panels = send("catalogs");
     CHECK(contains(panels, "\"symbols\":[{\"name\":\"常用\",\"items\":[\"，\",\"。\""));
     CHECK(contains(panels, "\"👍\":[\"👍\",\"👍🏻\""));

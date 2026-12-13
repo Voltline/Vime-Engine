@@ -26,6 +26,8 @@ struct AppleHost {
             }
             return try s.select(index, in: frame)
         }
+        check(try s.send("calculation", text: "合計は １＋１＝").equation == "１＋１＝2")
+        check(try s.send("calculation", text: "2026-12-13").result == nil)
         let panels = try s.send("catalogs").catalogs
         check(panels?.symbols.first?.items.count == 33)
         check(panels?.emoji.map { $0.name } == ["表情", "人物", "自然", "饮食", "出行", "活动", "物品", "旗帜"])

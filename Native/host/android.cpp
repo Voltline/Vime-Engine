@@ -3,6 +3,7 @@
 #include "dictionary.hpp"
 #include "english.hpp"
 #include "android_json.hpp"
+#include "calculation.hpp"
 #include <mutex>
 
 namespace {
@@ -94,6 +95,7 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
             return result(env, vime_host_send(host, "setLeftContext", 0, 0, before.c_str(), 0));
         }
         auto input = text(env, argument);
+        if (key == "calculation") return result(env, ("{" + vime::calculation::fields(input) + "}").c_str());
         if (key == "hanReading" || key == "kanaReading")
             return result(env, vime::lookup_reading(host, key == "kanaReading", input).c_str());
         if (key == "contraction") return result(env, vime::contraction(input).c_str());
