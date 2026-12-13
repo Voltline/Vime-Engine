@@ -11,7 +11,8 @@ extern "C" {
 #define VIME_ABI_VERSION 1
 enum {
     VIME_ZH = 1, VIME_JA = 2, VIME_NINE_KEY = 3, VIME_SHUANGPIN = 4,
-    VIME_BOPOMOFO = 5, VIME_CANGJIE = 6, VIME_QUICK = 7, VIME_WUBI = 8, VIME_JYUTPING = 9
+    VIME_BOPOMOFO = 5, VIME_CANGJIE = 6, VIME_QUICK = 7, VIME_WUBI = 8, VIME_JYUTPING = 9,
+    VIME_ROMAJI = 17
 };
 typedef int32_t vime_status;
 enum {
@@ -24,7 +25,7 @@ typedef struct vime_dictionary vime_dictionary;
 typedef struct vime_session vime_session;
 
 /* Strings are borrowed NUL-terminated UTF-8, valid until the next successful
-   mutation of this session or its destruction. Counts are Unicode scalars.
+   mutation of this session or its destruction. Counts are raw input Unicode scalars, including romaji.
    Each session has one serial owner. Independent sessions may share a dictionary. */
 typedef struct {
     const char *text;

@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
-#include <fstream>
+#include <string_view>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -13,11 +13,11 @@ static void check(vime_status status) {
     if (status != VIME_OK) std::exit(1);
 }
 
-static void run(vime_dictionary *dictionary, const std::string &input) {
+static void run(vime_dictionary *dictionary, const std::string &input, uint32_t layout, int rounds) {
     vime_session *session;
-    check(vime_session_create(dictionary, VIME_ZH, &session));
+    check(vime_session_create(dictionary, layout, &session));
     std::vector<double> samples;
-    for (int i = 0; i < 1100; ++i) {
+    for (int i = 0; i < rounds + 100; ++i) {
         vime_reset(session);
         for (char key : input) {
             auto start = Clock::now();
@@ -39,12 +39,15 @@ static void run(vime_dictionary *dictionary, const std::string &input) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    std::ifstream file(argv[1], std::ios::binary);
-    std::vector<uint8_t> bytes(std::istreambuf_iterator<char>{file}, {});
+    if (argc != 2 && argc != 3) return 2;
     vime_dictionary *dictionary;
-    check(vime_dictionary_open(bytes.data(), bytes.size(), &dictionary));
-    run(dictionary, "nihao");
-    run(dictionary, "nihaoshijienihaoshijienihaoshijienihaoshijie");
+    check(vime_dictionary_map(argv[1], &dictionary));
+    if (argc == 3 && std::string_view(argv[2]) == "romaji") {
+        run(dictionary, "konnichiha", VIME_ROMAJI, 1000);
+        run(dictionary, "watashihagakkouniikimasukyouhatenkigayokattadesu", VIME_ROMAJI, 1000);
+    } else {
+        run(dictionary, "nihao", VIME_ZH, 1000);
+        run(dictionary, "nihaoshijienihaoshijienihaoshijienihaoshijie", VIME_ZH, 1000);
+    }
     vime_dictionary_close(dictionary);
 }

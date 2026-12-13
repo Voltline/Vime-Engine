@@ -15,13 +15,15 @@ constexpr size_t max_input = 128;
 constexpr size_t max_reading = 64;
 constexpr size_t max_bytes = 256 * 1024 * 1024;
 constexpr uint32_t max_words = 4'000'000;
-constexpr uint32_t format_version = 2;
+constexpr uint32_t format_version = 3;
+constexpr uint32_t max_classes = 4096;
 constexpr std::string_view language_names[] = {
     "", "zh", "ja", "nineKey", "shuangpin", "bopomofo", "cangjie", "quick", "wubi", "jyutping",
-    "s2t", "t2s", "tw", "twvar", "hk", "latin", "initials"
+    "s2t", "t2s", "tw", "twvar", "hk", "latin", "initials", "romaji"
 };
 
 enum AuxiliaryIndex : uint32_t { s2t = 10, t2s, tw, twvar, hk, latin, initials };
+static_assert(language_names[VIME_ROMAJI] == "romaji");
 static_assert(language_names[latin] == "latin");
 
 bool decode(std::string_view bytes, std::u32string &out);
@@ -36,6 +38,10 @@ struct Word {
     std::string_view text;
     uint32_t cost;
     uint64_t breaks;
+
+    // Japanese words store two grammar class IDs instead of a boundary mask.
+    uint32_t left() const { return language == VIME_JA ? uint32_t(breaks) : 0; }
+    uint32_t right() const { return language == VIME_JA ? uint32_t(breaks >> 32) : 0; }
 };
 
 struct Entry {
@@ -58,12 +64,19 @@ class Dictionary {
     const uint8_t *offsets = nullptr;
     const uint8_t *reverse = nullptr;
     const uint8_t *records = nullptr;
+    const uint8_t *connections = nullptr;
+    uint32_t classes = 0;
 
     Word at(uint32_t i, bool surface) const;
     bool validate(std::span<const uint8_t> bytes);
 public:
     bool load(std::span<const uint8_t> data);
     bool map_file(const char *file);
+    uint32_t transition(uint32_t right, uint32_t left) const {
+        if (right >= classes || left >= classes) return 0;
+        const auto *cell = connections + 2 * (right * classes + left);
+        return uint32_t(cell[0]) | (uint32_t(cell[1]) << 8);
+    }
     template<class F>
     void lookup(uint32_t language, std::string_view query, bool surface, bool prefix, F visit) const {
         auto value = [surface](const Word &word) { return surface ? word.text : word.key; };

@@ -147,7 +147,31 @@ def table(path):
             yield parts[0], parts[1], parts[2] if len(parts) >= 3 else ""
 
 
+def japanese(source):
+    # Inflected forms retain the source's distinct left and right classes.
+    classes = source("id.def").read_text(encoding="utf-8").splitlines()
+    if any(int(line.split(" ", 1)[0]) != i for i, line in enumerate(classes)):
+        raise ValueError("Non-contiguous Japanese class IDs")
+    with source("connection_single_column.txt").open() as f:
+        if int(f.readline()) != len(classes):
+            raise ValueError("Inconsistent Japanese matrix size")
+    kana = re.compile("[ぁ-ゖァ-ヺー]{1,64}")
+    for name in [f"dictionary{i:02}.txt" for i in range(10)] + ["suffix.txt"]:
+        with source(name).open(encoding="utf-8") as f:
+            for line in f:
+                reading, left, right, weight, text, *labels = line.rstrip("\r\n").split("\t")
+                if not kana.fullmatch(reading) or not text or text.strip() != text or "  " in text:
+                    continue
+                if int(left) >= len(classes) or int(right) >= len(classes):
+                    raise ValueError(f"Invalid class in {name}")
+                yield "ja", reading, text, int(weight), f"{left}\t{right}"
+
+
 def records(layouts, source, scheme):
+    if "ja" in layouts:
+        yield from japanese(source)
+    if not layouts.intersection(LAYOUTS):
+        return
     # Conversion tables are data, compiled to the same lookup format. Keep
     # phrase and character rules separate where the second pass needs them.
     for mode, names in {"s2t": ["STCharacters", "STPhrases"], "t2s": ["TSCharacters"],
@@ -222,7 +246,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--fetch", action="store_true")
-    parser.add_argument("--layouts", nargs="+", choices=LAYOUTS, default=LAYOUTS)
+    parser.add_argument("--layouts", nargs="+", choices=LAYOUTS + ("ja",), default=LAYOUTS)
     parser.add_argument("--scheme", choices=FINALS, default="flypy")
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("output", type=Path)
@@ -236,13 +260,16 @@ def main():
 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8") as tmp:
         for layout, reading, text, weight, keys in records(set(args.layouts), source, args.scheme):
-            if len(keys or reading) > 64 or len(text.encode()) > 255 or len(reading.encode()) > 255:
+            if len(reading if layout == "ja" else keys or reading) > 64 or len(text.encode()) > 255 or len(reading.encode()) > 255:
                 stats["too_long"] += 1
                 continue
             tmp.write(f"{layout}\t{reading}\t{text}\t{weight}" + ("\t" + keys if keys else "") + "\n")
             stats[layout] += 1
         tmp.flush()
-        subprocess.run([args.compiler.resolve(), tmp.name, args.output], check=True)
+        command = [args.compiler.resolve(), tmp.name, args.output]
+        if "ja" in args.layouts:
+            command.append(source("connection_single_column.txt"))
+        subprocess.run(command, check=True)
     manifest = dict(sources=sources, scheme=args.scheme, input_counts=dict(stats),
                     sha256=hashlib.sha256(args.output.read_bytes()).hexdigest())
     args.output.with_suffix(".json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")

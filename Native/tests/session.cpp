@@ -103,6 +103,70 @@ static void japanese(vime_session *s) {
     CHECK(select(s, get(s)) == "日本語");
 }
 
+static void romaji(vime_dictionary *d) {
+    vime_session *s, *fresh;
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+    CHECK(vime_session_create(d, VIME_ROMAJI, &fresh) == VIME_OK);
+    for (auto [keys, kana, text] : std::vector<std::tuple<std::string, std::string, std::string>>{
+             {"kanji", "かんじ", "漢字"}, {"konnichiha", "こんにちは", "こんにちは"},
+             {"gakkou", "がっこう", "学校"}, {"niho'n", "", ""},
+             {"n'hon", "んほn", ""}, {"kanahenkann", "かなへんかん", "仮名変換"},
+             {"kanahenkan", "かなへんかn", "仮名変換"}, {"kyou", "きょう", "今日"},
+             {"カナ", "かな", "仮名"}, {"matcha", "まっちゃ", ""},
+             {"zasshigakkou", "ざっしがっこう", "雑誌学校"}}) {
+        if (kana.empty()) {
+            CHECK(vime_type(s, keys.data(), keys.size()) == VIME_INVALID_INPUT);
+            CHECK(vime_preedit(s) == ""sv);
+            continue;
+        }
+        type(s, keys);
+        CHECK(vime_preedit(s) == kana);
+        if (!text.empty()) {
+            auto selected = get(s);
+            CHECK(selected.consumed == (keys == "カナ" ? 2 : keys.size()));
+            CHECK(select(s, selected) == text);
+            CHECK(vime_restore(s, selected.revision, text.c_str()) == VIME_OK);
+            CHECK(vime_preedit(s) == kana);
+        }
+        vime_reset(s);
+    }
+    type(s, "kyouha");
+    CHECK(vime_set_range(s, 1) == VIME_OUT_OF_RANGE);
+    CHECK(vime_set_range(s, 2) == VIME_OUT_OF_RANGE);
+    CHECK(vime_set_range(s, 4) == VIME_OK && get(s).consumed == 4);
+    CHECK(select(s, get(s)) == "今日" && vime_preedit(s) == "は"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "h"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == ""sv);
+    CHECK(vime_reconvert(s, "仮名変換") == VIME_OK);
+    CHECK(select(s, get(s)) == "仮名変換");
+
+    auto compare_prefix = [&](std::string_view prefix) {
+        vime_reset(fresh);
+        if (!prefix.empty()) type(fresh, prefix);
+        CHECK(vime_preedit(s) == std::string_view(vime_preedit(fresh)));
+        CHECK(vime_candidate_count(s) == vime_candidate_count(fresh));
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            const auto a = get(s, i), b = get(fresh, i);
+            CHECK(a.consumed == b.consumed && a.cost == b.cost);
+            CHECK(a.text == std::string_view(b.text) && a.reading == std::string_view(b.reading));
+        }
+    };
+    std::string keys;
+    for (int i = 0; i < 4; ++i) keys += "kyouhakonnichihagakkoukanahenkan";
+    CHECK(keys.size() == 128);
+    for (size_t i = 0; i < keys.size(); ++i) {
+        type(s, std::string_view(keys).substr(i, 1));
+        compare_prefix(std::string_view(keys).substr(0, i + 1));
+    }
+    CHECK(vime_type(s, "n", 1) == VIME_INVALID_INPUT);
+    for (size_t i = keys.size(); i; --i) {
+        CHECK(vime_backspace(s) == VIME_OK);
+        compare_prefix(std::string_view(keys).substr(0, i - 1));
+    }
+    vime_session_destroy(s);
+    vime_session_destroy(fresh);
+}
+
 static void invalid(vime_session *s) {
     vime_reset(s);
     type(s, "ni");
@@ -341,6 +405,7 @@ int main(int argc, char **argv) {
     CHECK(vime_dictionary_map(argv[1], &mapped) == VIME_OK);
     chinese_layouts(mapped);
     chinese_edits(mapped);
+    romaji(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

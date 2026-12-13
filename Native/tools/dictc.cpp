@@ -26,6 +26,21 @@ static bool parse(std::string_view line, Entry &entry) {
     const auto *end = line.data() + std::min(split, line.size());
     const auto result = std::from_chars(line.data(), end, entry.cost);
     if (result.ec != std::errc{} || result.ptr != end) return false;
+    if (entry.language == VIME_JA) {
+        if (entry.reading.find(' ') != line.npos || !entry.prepare(fields[1])) return false;
+        if (split == line.npos) return true;
+        auto ids = line.substr(split + 1);
+        const auto tab = ids.find('\t');
+        if (tab == ids.npos) return false;
+        uint32_t left, right;
+        const auto mid = ids.data() + tab;
+        auto l = std::from_chars(ids.data(), mid, left);
+        auto r = std::from_chars(mid + 1, ids.data() + ids.size(), right);
+        if (l.ec != std::errc{} || l.ptr != mid || r.ec != std::errc{} ||
+            r.ptr != ids.data() + ids.size()) return false;
+        entry.breaks = left | (uint64_t(right) << 32);
+        return true;
+    }
     // The optional typed spelling differs from the reading on non-alphabetic layouts.
     if (split != line.npos && entry.language <= VIME_JA) return false;
     return entry.prepare(split == line.npos ? fields[1] : line.substr(split + 1));
@@ -36,8 +51,8 @@ static void write32(std::vector<uint8_t> &out, uint32_t n) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::cerr << "usage: vime-dictc input.tsv output.vdict\n";
+    if (argc != 3 && argc != 4) {
+        std::cerr << "usage: vime-dictc input.tsv output.vdict [connection.txt]\n";
         return 2;
     }
     std::ifstream input(argv[1]);
@@ -57,14 +72,17 @@ int main(int argc, char **argv) {
         std::cerr << "Empty or unreadable dictionary\n";
         return 1;
     }
-    std::sort(rows.begin(), rows.end());
+    std::sort(rows.begin(), rows.end(), [](const Entry &a, const Entry &b) {
+        return std::tie(a.language, a.key, a.reading, a.text, a.breaks, a.cost) <
+               std::tie(b.language, b.key, b.reading, b.text, b.breaks, b.cost);
+    });
     rows.erase(std::unique(rows.begin(), rows.end(), [](const Entry &a, const Entry &b) {
-        return std::tie(a.language, a.key, a.reading, a.text) ==
-               std::tie(b.language, b.key, b.reading, b.text);
+        return std::tie(a.language, a.key, a.reading, a.text, a.breaks) ==
+               std::tie(b.language, b.key, b.reading, b.text, b.breaks);
     }), rows.end());
     std::sort(rows.begin(), rows.end(), [](const Entry &a, const Entry &b) {
-        return std::tie(a.language, a.key, a.cost, a.reading, a.text) <
-               std::tie(b.language, b.key, b.cost, b.reading, b.text);
+        return std::tie(a.language, a.key, a.cost, a.reading, a.text, a.breaks) <
+               std::tie(b.language, b.key, b.cost, b.reading, b.text, b.breaks);
     });
     std::vector<uint32_t> reverse(rows.size());
     std::iota(reverse.begin(), reverse.end(), 0u);
@@ -98,6 +116,22 @@ int main(int argc, char **argv) {
         bytes.insert(bytes.end(), entry.key.begin(), entry.key.end());
         bytes.insert(bytes.end(), entry.reading.begin(), entry.reading.end());
         bytes.insert(bytes.end(), entry.text.begin(), entry.text.end());
+    }
+    if (argc == 4) {
+        std::ifstream matrix(argv[3]);
+        uint32_t width;
+        if (!(matrix >> width) || !width || width > max_classes ||
+            bytes.size() + 4 + 2 * width * width > max_bytes) return 1;
+        write32(bytes, width);
+        bytes.reserve(bytes.size() + 2 * width * width);
+        for (size_t i = 0; i < width * width; ++i) {
+            int cost;
+            if (!(matrix >> cost) || cost < 0 || cost > 65535) return 1;
+            bytes.push_back(uint8_t(cost));
+            bytes.push_back(uint8_t(cost >> 8));
+        }
+        matrix >> std::ws;
+        if (!matrix.eof() || matrix.bad()) return 1;
     }
     const auto hash = checksum(std::span<const uint8_t>(bytes).subspan(16));
     for (unsigned i = 0; i < 4; ++i) bytes[12 + i] = uint8_t(hash >> (8 * i));

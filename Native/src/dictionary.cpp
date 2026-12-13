@@ -108,6 +108,7 @@ bool Dictionary::validate(std::span<const uint8_t> bytes) {
     records = reverse + count * 4;
     const size_t size = bytes.size() - (16 + count * 8);
     size_t next = 0;
+    uint32_t max_class = 0;
     Word previous{};
     std::u32string decoded;
     for (uint32_t i = 0; i < count; ++i) {
@@ -118,14 +119,24 @@ bool Dictionary::validate(std::span<const uint8_t> bytes) {
         if (next > size) return false;
         const auto word = at(i, false);
         if (word.key.empty() || word.cost > 1'000'000 || !valid_label(word.reading) ||
-            !valid_label(word.text) || !decode(word.key, decoded) || decoded.size() > max_reading ||
-            (word.breaks & 1) || (decoded.size() < 64 && word.breaks >> decoded.size())) return false;
+            !valid_label(word.text) || !decode(word.key, decoded) || decoded.size() > max_reading) return false;
+        if (word.language == VIME_JA) {
+            max_class = std::max({max_class, word.left(), word.right()});
+        } else if ((word.breaks & 1) || (decoded.size() < 64 && word.breaks >> decoded.size())) {
+            return false;
+        }
         for (auto key : decoded) if (!is_key(word.language, key)) return false;
         if (std::tie(previous.language, previous.key, previous.cost) >
             std::tie(word.language, word.key, word.cost)) return false;
         previous = word;
     }
-    if (next != size) return false;
+    if (next != size) {
+        if (size - next < 4) return false;
+        classes = read32(records + next);
+        if (!classes || classes > max_classes || size - next != 4 + 2 * classes * classes) return false;
+        connections = records + next + 4;
+    }
+    if (max_class && max_class >= classes) return false;
     // Verify permutation and order after all variable-length records are safe.
     std::vector<bool> seen(count);
     previous = {};
