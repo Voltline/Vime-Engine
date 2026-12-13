@@ -851,6 +851,8 @@ struct vime::DeleteHistory {
     std::vector<std::string> removed;
 };
 
+size_t vime::deleted_count(const DeleteHistory &history) { return history.removed.size(); }
+
 std::shared_ptr<vime::DeleteHistory> vime::begin_steps(vime_session *s) {
     auto result = std::make_shared<DeleteHistory>(DeleteHistory{s->composition, s->range, {}});
     s->receipt.reset();
@@ -976,6 +978,11 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
 
 vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
     return english_word(*s->dictionary, word);
+}
+
+uint64_t vime::refresh_candidates(vime_session *s) {
+    s->changed(s->range);
+    return s->revision;
 }
 
 std::string vime::chinese_literal(const vime_session *s) {

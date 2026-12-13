@@ -7,6 +7,7 @@ namespace vime {
 std::string normalize_pinyin(const vime_dictionary *dictionary, std::string_view input);
 struct DeleteHistory;
 std::shared_ptr<DeleteHistory> begin_steps(vime_session *session);
+size_t deleted_count(const DeleteHistory &history);
 std::string delete_keys(vime_session *session, DeleteHistory &history, int count);
 bool plausible_key(const vime_session *session, std::string_view held, char32_t key);
 bool has_scheme(const vime_dictionary *dictionary, std::string_view scheme);
@@ -16,6 +17,7 @@ std::pair<std::string, std::string> selection_reading(const vime_session *sessio
 bool pending_learning(const vime_session *session);
 vime_status forget_word(vime_session *session, uint64_t revision, uint32_t index);
 WordHints word_hints(const vime_session *session, std::string_view word);
+uint64_t refresh_candidates(vime_session *session);
 std::string chinese_literal(const vime_session *session);
 vime_status adjust_range(vime_session *session, int delta);
 std::string kana_range(const vime_session *session);
