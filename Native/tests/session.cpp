@@ -215,6 +215,71 @@ static void japanese_extras(vime_dictionary *d) {
     CHECK(results.size() == 2 && results[0] == "を" && results[1] == "は");
 }
 
+static void korean(vime_dictionary *d) {
+    vime_session *s;
+    CHECK(vime_session_create(d, VIME_KOREAN, &s) == VIME_OK);
+    auto has = [&](std::string_view text, uint32_t flag) {
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            const auto item = get(s, i);
+            if (text == item.text && (vime_candidate_flags(s, item.revision, i) & flag)) return true;
+        }
+        return false;
+    };
+    type(s, "ㅎㅏㄴ");
+    CHECK(has("한글", VIME_COMPLETION));
+    type(s, "ㄱㅡㄹ");
+    CHECK(has("한글은", VIME_PARTICLE));
+    const auto old = get(s);
+    CHECK(old.consumed == 6 && select(s, old) == "한글");
+    CHECK(vime_restore(s, old.revision, "한글") == VIME_OK);
+    for (auto text : {"한그"sv, "한ㄱ"sv, "한"sv, ""sv}) {
+        CHECK(vime_backspace(s) == VIME_OK);
+        CHECK(vime_preedit(s) == text);
+    }
+    CHECK(vime_backspace(s) == VIME_OUT_OF_RANGE);
+    type(s, "ㄷㅏㄹㄱ");
+    CHECK(vime_preedit(s) == "닭"sv);
+    type(s, "ㅏ");
+    CHECK(vime_preedit(s) == "달가"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "달ㄱ"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "달"sv);
+    vime_reset(s);
+    type(s, "ㄱㅗㅏ");
+    CHECK(vime_preedit(s) == "과"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "고"sv);
+    vime_reset(s);
+    type(s, "한글");
+    CHECK(select(s, get(s)) == "한글");
+    type(s, "ㅗㄷㅣㅣㅐ");
+    CHECK(has("hello", VIME_MIXED_ENGLISH));
+    vime_reset(s);
+    type(s, "ㅎㅏㄴㄷㅡㄹ");
+    CHECK(has("한글", VIME_SPELLING));
+    vime_session_destroy(s);
+
+    CHECK(vime_session_create(d, VIME_CHEONJIIN, &s) == VIME_OK);
+    for (const auto &[keys, expected] : std::vector<std::pair<std::string_view, std::string_view>>{
+             {"ㄱㆍ", "ㄱㆍ"}, {"ㄱㆍㆍ", "ㄱᆢ"}, {"ㄱㆍㆍㆍㅣ", "거"},
+             {"ㄱㆍㆍㅣ", "겨"}, {"ㄱㄱㄱㄱㅣㆍ", "가"}, {"ㅅㅅㅣㆍㄴㄱㅡㄴㄴ", "한글"},
+             {"ㅅㅣㆍㄴㄴㅣㆍㅇ", "사랑"}, {"ㅅㅅㅣㆍㅣㅅㅅㅅㅇㆍㅣ", "했어"},
+             {"ㆍㅡㅣㆍㅣ", "ㅙ"}, {"ㅡㆍㆍㅣㅣ", "ㅞ"}, {"ㄱㅣㆍㄱㆍㅣ", "가거"}}) {
+        type(s, keys);
+        CHECK(get(s).text == expected && get(s).consumed == keys.size() / 3);
+        CHECK(select(s, get(s)) == expected);
+    }
+    CHECK(vime_tap(s, "ㄱ", 0) == VIME_OK);
+    CHECK(vime_tap(s, "ㄱ", 999) == VIME_OK && vime_preedit(s) == "ㅋ"sv);
+    CHECK(vime_tap(s, "ㄱ", 1000) == VIME_OK && vime_preedit(s) == "ㅋㄱ"sv);
+    CHECK(vime_tap(s, "ㄱㄱ", 0) == VIME_INVALID_INPUT);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "ㅋ"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == ""sv);
+    type(s, "ㄱㅣㆍㆍ");
+    CHECK(vime_preedit(s) == "갸"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "가"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_preedit(s) == "기"sv);
+    vime_session_destroy(s);
+}
+
 static void invalid(vime_session *s) {
     vime_reset(s);
     type(s, "ni");
@@ -455,6 +520,7 @@ int main(int argc, char **argv) {
     chinese_edits(mapped);
     romaji(mapped);
     japanese_extras(mapped);
+    korean(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

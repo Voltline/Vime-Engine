@@ -260,5 +260,17 @@
     "path": "Shared/Resources/ChineseEmojiPinyin.tsv",
     "license": "Unicode-3.0 and MIT",
     "sha256": "8cc0f5ef86d810dbcd24f4b5b928302359d6514896b960b8f365d5eb80629405"
+  },
+  "wordfreq-3.1.1-py3-none-any.whl": {
+    "package": "wordfreq",
+    "version": "3.1.1",
+    "license": "CC-BY-SA-4.0",
+    "sha256": "4b1c6ecffc6198be3396d5cf871c4423ca71c907c231348d352dd54d62b97473"
+  },
+  "python_mecab_ko_dic-2.1.1.post2-py3-none-any.whl": {
+    "package": "python_mecab_ko_dic",
+    "version": "2.1.1.post2",
+    "license": "Apache-2.0",
+    "sha256": "ef8f4e80c8976f1340a7264abb0c96f384fe059fd897584aeba0151753c6ae9b"
   }
 }

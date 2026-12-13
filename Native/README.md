@@ -1,6 +1,6 @@
 # Vime Native
 
-C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖八种中文布局、日语假名与罗马字的词典匹配、组合路径搜索、分段选词和退格。现有 Swift 引擎继续服务客户端。
+C++20 输入引擎原型。可把整个 `Native/` 目录单独检出构建。核心只依赖 C++ 标准库。当前覆盖八种中文布局、日语假名与罗马字、韩语两套式与天地人的词典匹配、组合路径搜索、分段选词和退格。现有 Swift 引擎继续服务客户端。
 
 ## 构建和回放
 
@@ -91,6 +91,21 @@ python3 Native/tools/language_pack.py .build/native/ja.vdict --layouts ja --cach
 - `VIME_MIXED_ENGLISH` 在日语路径中保留英文原始大小写。数字另给全角和汉字写法。宿主用 `vime_set_date` 传入本地年月日，今天、昨天和明天均从这一日期计算，便于离线重放。
 - `vime_emoji_search` 使用 Unicode CLDR 关键词、日语读音和英文名，在中文包内也支持简繁与拼音。结果先看精确命中，再按前缀补全。可用性及肤色由宿主处理。
 - `vime_japanese_next` 反查前文末词的右连接类别，再按连接代价和词形代价对常用后续词排序。`vime_lookup` 的前缀续词查询另行返回同一词的剩余文字。
+
+### 韩语语言包
+
+韩语工具使用 `msgpack` 解包 wordfreq 3.1.1，另从 python-mecab-ko-dic 2.1.1.post2 提取名词与词干。工具只读取这两份包的数据文件，构建端需要先安装 `msgpack`。离线缓存可复用，两份 wheel 均校验 SHA-256。韩语和英文合并约 8.6 MiB，本次编入 61,157 条韩语词和 46,906 条名词索引。
+
+```sh
+python3 -m pip install msgpack==1.1.2
+python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean english --cache .build/wordlists --compiler .build/native/vime-dictc --fetch
+.build/native/vime-replay .build/native/ko.vdict korean ㅎㅏㄴㄱㅡㄹ :back
+.build/native/vime-replay .build/native/ko.vdict cheonjiin ㅅㅅㅣㆍㄴㄱㅡㄴㄴ
+```
+
+两套式支持兼容字母与现代分解字母，依次合成初声、中声与终声。后续元音会拆开复合终声。退格逐步撤销当前音节，之前已完成的音节整字删除。天地人使用 `vime_tap` 和相邻按键间隔，连续同键小于一秒时循环，`vime_type` 按 100 毫秒处理。退格撤销一个笔画或一组连按。
+
+首项保留原组字。后续候选分别来自字母前缀补全、按有无收音选择的助词、同排近键纠错和两套式键位对应的英文。`vime_candidate_flags` 可区分这些来源。
 
 ## 解码与会话
 

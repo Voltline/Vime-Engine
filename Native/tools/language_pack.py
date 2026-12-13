@@ -1,4 +1,4 @@
-"""Compile source text into Vime language packs. Only --fetch accesses GitHub."""
+"""Compile source text into Vime language packs. Only --fetch accesses GitHub or PyPI."""
 import argparse
 from collections import Counter
 from functools import lru_cache
@@ -8,6 +8,7 @@ import math
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unicodedata
 
@@ -23,6 +24,16 @@ LAYOUTS = ZH + ("cangjie", "quick", "wubi", "jyutping")
 def checked(cache, name, fetch):
     spec = SOURCES[name]
     dest = cache / name
+    if not dest.is_file() and fetch and "package" in spec:
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache) as scratch:
+            subprocess.run([sys.executable, "-m", "pip", "download", "--only-binary=:all:",
+                            "--no-deps", "--dest", scratch,
+                            spec["package"] + "==" + spec["version"]], check=True)
+            wheel = Path(scratch) / name
+            if hashlib.sha256(wheel.read_bytes()).hexdigest() != spec["sha256"]:
+                raise ValueError(f"Unexpected wheel: {name}")
+            wheel.replace(dest)
     if not dest.is_file() and fetch:
         cache.mkdir(parents=True, exist_ok=True)
         endpoint = "repos/{repo}/contents/".format(**spec) + spec.get("path", name) + "?ref=" + spec["ref"]
@@ -251,11 +262,62 @@ def english(source):
             yield "latin", word.lower(), word, int(frequency) * 23, ""
 
 
+def jamo(word):
+    split = dict(zip("ㅘㅙㅚㅝㅞㅟㅢㄳㄵㄶㄺㄻㄼㄽㄾㄿㅀㅄ",
+                     "ㅗㅏ ㅗㅐ ㅗㅣ ㅜㅓ ㅜㅔ ㅜㅣ ㅡㅣ ㄱㅅ ㄴㅈ ㄴㅎ ㄹㄱ ㄹㅁ ㄹㅂ ㄹㅅ ㄹㅌ ㄹㅍ ㄹㅎ ㅂㅅ".split()))
+    keys = []
+    for char in word:
+        body, tail = divmod(ord(char) - 0xac00, 28)
+        lead, medial = divmod(body, 21)
+        keys.append("ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"[lead])
+        for item in ("ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"[medial],
+                     " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"[tail]):
+            if item != " ":
+                keys.append(split.get(item, item))
+    return "".join(keys)
+
+
+def korean(source):
+    import gzip
+    import msgpack
+    import struct
+    import zipfile
+    with zipfile.ZipFile(source("wordfreq-3.1.1-py3-none-any.whl")) as archive:
+        buckets = msgpack.unpackb(gzip.decompress(archive.read("wordfreq/data/small_ko.msgpack.gz")))
+    hangul = re.compile("[가-힣]{1,12}")
+    freq = {word: rank * 22 for rank, bucket in enumerate(buckets[1:])
+            for word in bucket if hangul.fullmatch(word)}
+    with zipfile.ZipFile(source("python_mecab_ko_dic-2.1.1.post2-py3-none-any.whl")) as archive:
+        data = archive.read("mecab_ko_dic/dictionary/sys.dic")
+    entries, _, _, trie_size, token_size = struct.unpack_from("<5I", data, 12)
+    tokens = 72 + trie_size
+    nouns = {}
+    for index in range(entries):
+        weight, offset = struct.unpack_from("<hI", data, tokens + 16 * index + 6)
+        start = tokens + token_size + offset
+        fields = data[start:data.index(b"\0", start)].decode("utf-8").split(",")
+        if len(fields) < 4 or not hangul.fullmatch(fields[3]):
+            continue
+        word = fields[3]
+        if fields[0] in ("NNG", "NNP", "NP"):
+            nouns[word] = min(nouns.get(word, 50000), max(1, weight))
+        elif fields[0] in ("VV", "VA"):
+            freq.setdefault(word + "다", 15000 + max(0, weight))
+    for word, weight in sorted(nouns.items(), key=lambda pair: (pair[1], pair[0]))[:32000]:
+        freq.setdefault(word, 13000 + weight)
+    for word, cost in freq.items():
+        yield "korean", word, word, cost, jamo(word)
+        if word in nouns:
+            yield "koNoun", word, word, cost, jamo(word)
+
+
 def records(layouts, source, scheme):
+    if "korean" in layouts:
+        yield from korean(source)
     readings = {} if "ja" in layouts else None
     if "ja" in layouts:
         yield from japanese(source, readings)
-    if "ja" in layouts and "zh" not in layouts:
+    if layouts.intersection(("ja", "korean", "english")) and "zh" not in layouts:
         yield from english(source)
     yield from emoji_words(source, readings, bool(layouts.intersection(ZH)))
     if not layouts.intersection(LAYOUTS):
@@ -331,7 +393,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--fetch", action="store_true")
-    parser.add_argument("--layouts", nargs="+", choices=LAYOUTS + ("ja",), default=LAYOUTS)
+    parser.add_argument("--layouts", nargs="+", choices=LAYOUTS + ("ja", "korean", "english"), default=LAYOUTS)
     parser.add_argument("--scheme", choices=FINALS, default="flypy")
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("output", type=Path)

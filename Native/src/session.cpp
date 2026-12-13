@@ -1,5 +1,6 @@
 #include "chinese.hpp"
 #include "japanese.hpp"
+#include "korean.hpp"
 #include <optional>
 #include <algorithm>
 #include <atomic>
@@ -82,10 +83,19 @@ struct Frame {
 struct Composition {
     uint32_t options = 0;
     std::optional<KanaInput> japanese;
+    std::optional<Hangul> hangul;
+    void update_korean(const Dictionary &dict, Hangul next, bool pad) {
+        std::vector<Path> candidates;
+        for (auto &item : next.compose(dict, pad))
+            candidates.push_back({item.cost, std::move(item.text), std::move(item.reading), item.flags});
+        choices = std::move(candidates);
+        hangul = std::move(next);
+    }
     std::vector<Path> choices;
     uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
     std::string suffix(uint32_t consumed) const {
+        if (hangul) return {};
         if (japanese) return encode(std::u32string_view(japanese->keys).substr(consumed));
         return raw.substr(frames[consumed].byte_end);
     }
@@ -117,7 +127,7 @@ struct Composition {
     // Frame zero is the empty path. Each subsequent frame consumes one scalar.
     std::vector<Frame> frames{{0, 0, {{0, "", ""}}}};
 
-    size_t size() const { return frames.size() - 1; }
+    size_t size() const { return hangul ? hangul->count() : frames.size() - 1; }
     size_t before_separator(size_t n) const {
         return n && frames[n].separator ? n - 1 : n;
     }
@@ -276,10 +286,17 @@ struct Composition {
         return VIME_OK;
     }
 
-    vime_status append(const Dictionary &dictionary, uint32_t language, std::string_view text) {
+    vime_status append(const Dictionary &dictionary, uint32_t language, std::string_view text, uint32_t elapsed = 100) {
         if (text.empty() || text.size() > 4 * max_input) return VIME_INVALID_INPUT;
         std::u32string keys;
         if (!decode(text, keys) || input_size() + keys.size() > max_input) return VIME_INVALID_INPUT;
+        if (language == VIME_KOREAN || language == VIME_CHEONJIIN) {
+            auto next = hangul.value_or(Hangul{});
+            for (auto key : keys)
+                if (!next.append(key, language == VIME_CHEONJIIN, elapsed)) return VIME_INVALID_INPUT;
+            update_korean(dictionary, std::move(next), language == VIME_CHEONJIIN);
+            return VIME_OK;
+        }
         if (language == VIME_JA || language == VIME_ROMAJI) {
             if (japanese) keys.insert(0, japanese->keys);
             return reshape(dictionary, language, std::move(keys));
@@ -383,6 +400,10 @@ struct vime_session {
     // Visit complete paths before prefix conversions. A trailing apostrophe
     // belongs to the consumed prefix, never to the next preedit.
     template<class F> void visit(F callback) const {
+        if (composition.hangul) {
+            callback(composition.choices, composition.hangul->count());
+            return;
+        }
         if (composition.japanese) {
             for (size_t i = composition.size(); i; --i) {
                 auto consumed = composition.japanese->ends[i];
@@ -551,7 +572,8 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
                                 vime_session **out) {
     if (!out) return VIME_INVALID_ARGUMENT;
     *out = nullptr;
-    if (!dictionary || !language || (language > VIME_JYUTPING && language != VIME_ROMAJI)) return VIME_INVALID_ARGUMENT;
+    if (!dictionary || !language || (language > VIME_JYUTPING && language != VIME_ROMAJI &&
+        language != VIME_KOREAN && language != VIME_CHEONJIIN)) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
         auto session = std::make_unique<vime_session>();
         session->dictionary = dictionary->data;
@@ -631,6 +653,7 @@ vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserte
 
 void vime_reset(vime_session *session) {
     if (!session) return;
+    session->composition.hangul.reset();
     session->composition.japanese.reset();
     session->composition.choices.clear();
     session->composition.frames.resize(1);
@@ -644,6 +667,7 @@ void vime_reset(vime_session *session) {
 const char *vime_preedit(const vime_session *session) {
     if (!session) return nullptr;
     const auto &buffer = session->composition;
+    if (buffer.hangul) return buffer.hangul->display.c_str();
     return buffer.japanese ? buffer.japanese->display.c_str() : buffer.raw.c_str();
 }
 
@@ -656,10 +680,28 @@ vime_status vime_type(vime_session *session, const char *keys, size_t length) {
     });
 }
 
+vime_status vime_tap(vime_session *session, const char *key, uint32_t elapsed_ms) {
+    if (!session || !key || session->language != VIME_CHEONJIIN) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        std::u32string decoded;
+        if (!decode(key, decoded) || decoded.size() != 1) return VIME_INVALID_INPUT;
+        auto status = session->composition.append(*session->dictionary, session->language, key, elapsed_ms);
+        if (status == VIME_OK) session->changed();
+        return status;
+    });
+}
+
 vime_status vime_backspace(vime_session *session) {
     if (!session) return VIME_INVALID_ARGUMENT;
     auto &buffer = session->composition;
     if (!buffer.size()) return VIME_OUT_OF_RANGE;
+    if (buffer.hangul) return guarded([&]() -> vime_status {
+        auto next = *buffer.hangul;
+        next.erase(session->language == VIME_CHEONJIIN);
+        buffer.update_korean(*session->dictionary, std::move(next), session->language == VIME_CHEONJIIN);
+        session->changed();
+        return VIME_OK;
+    });
     if (buffer.japanese) return guarded([&] {
         auto keys = buffer.japanese->keys;
         keys.pop_back();
@@ -678,6 +720,8 @@ vime_status vime_backspace(vime_session *session) {
 vime_status vime_set_range(vime_session *session, uint32_t count) {
     if (!session) return VIME_INVALID_ARGUMENT;
     if (count > session->composition.input_size()) return VIME_OUT_OF_RANGE;
+    if (count && session->composition.hangul && count != session->composition.size())
+        return VIME_OUT_OF_RANGE;
     if (count && session->composition.japanese) {
         const auto &ends = session->composition.japanese->ends;
         if (std::find(ends.begin(), ends.end(), count) == ends.end()) return VIME_OUT_OF_RANGE;

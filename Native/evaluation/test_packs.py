@@ -3,10 +3,14 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from language_pack import DIGITS, FINALS, double_pinyin, toneless, zhuyin
+from language_pack import DIGITS, FINALS, double_pinyin, toneless, zhuyin, jamo
 
 
 class ReadingTests(unittest.TestCase):
+    def test_korean(self):
+        self.assertEqual(jamo("한글"), "ㅎㅏㄴㄱㅡㄹ")
+        self.assertEqual(jamo("닭과"), "ㄷㅏㄹㄱㄱㅗㅏ")
+
     def test_pinyin(self):
         self.assertEqual(toneless("lǚ"), "lv")
         self.assertEqual("nihao".translate(DIGITS), "64426")

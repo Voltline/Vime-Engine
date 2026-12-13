@@ -7,6 +7,20 @@
 
 namespace vime {
 
+std::string encode(std::u32string_view text) {
+    std::string bytes;
+    for (auto c : text) {
+        if (c < 128) {
+            bytes += char(c);
+            continue;
+        }
+        int extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
+        bytes += char((extra == 1 ? 0xc0 : extra == 2 ? 0xe0 : 0xf0) | (c >> (extra * 6)));
+        while (extra--) bytes += char(0x80 | ((c >> (extra * 6)) & 0x3f));
+    }
+    return bytes;
+}
+
 bool decode(std::string_view bytes, std::u32string &out) {
     out.clear();
     for (size_t i = 0; i < bytes.size();) {
@@ -42,6 +56,7 @@ bool is_key(uint32_t language, char32_t key) {
     switch (language) {
     case emoji: case ja_next: case s2t: case t2s: case tw: case twvar: case hk: return key > ' ';
     case jpinyin: case initials: case latin: return key >= 'a' && key <= 'z';
+    case VIME_KOREAN: case ko_noun: return key >= U'ㄱ' && key <= U'ㅣ';
     case VIME_NINE_KEY: return key >= '2' && key <= '9';
     case VIME_BOPOMOFO: return key >= 0x3105 && key <= 0x3129;
     case VIME_JA: return (key >= 0x3041 && key <= 0x3096) ||

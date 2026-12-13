@@ -12,7 +12,7 @@ extern "C" {
 enum {
     VIME_ZH = 1, VIME_JA = 2, VIME_NINE_KEY = 3, VIME_SHUANGPIN = 4,
     VIME_BOPOMOFO = 5, VIME_CANGJIE = 6, VIME_QUICK = 7, VIME_WUBI = 8, VIME_JYUTPING = 9,
-    VIME_ROMAJI = 17
+    VIME_ROMAJI = 17, VIME_KOREAN = 21, VIME_CHEONJIIN = 22, VIME_ENGLISH = 24
 };
 typedef int32_t vime_status;
 enum {
@@ -52,7 +52,8 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
 void vime_session_destroy(vime_session *session);
 
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
-       VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64 };
+       VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
+       VIME_COMPLETION = 128, VIME_PARTICLE = 256 };
 /* Search results borrow text until the callback returns. Hosts apply emoji tone
    preference and platform availability after ranking. */
 vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *query, uint32_t limit,
@@ -78,6 +79,9 @@ void vime_reset(vime_session *session);
 const char *vime_preedit(const vime_session *session);
 /* Append a nonempty UTF-8 span atomically. Backspace edits only the preedit. */
 vime_status vime_type(vime_session *session, const char *keys, size_t length);
+/* Cheonjiin taps carry elapsed time since the last tap. At 1000 ms the
+   consonant starts a new cycle. vime_type uses 100 ms for scripted input. */
+vime_status vime_tap(vime_session *session, const char *key, uint32_t elapsed_ms);
 vime_status vime_backspace(vime_session *session);
 /* Restrict to an exact prefix. Zero restores all lengths. Typing clears it. */
 vime_status vime_set_range(vime_session *session, uint32_t count);

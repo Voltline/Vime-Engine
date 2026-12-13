@@ -2,20 +2,6 @@
 #include <unordered_map>
 
 namespace vime {
-std::string encode(std::u32string_view text) {
-    std::string bytes;
-    for (auto c : text) {
-        if (c < 128) {
-            bytes += char(c);
-            continue;
-        }
-        int extra = c < 0x800 ? 1 : c < 0x10000 ? 2 : 3;
-        bytes += char((extra == 1 ? 0xc0 : extra == 2 ? 0xe0 : 0xf0) | (c >> (extra * 6)));
-        while (extra--) bytes += char(0x80 | ((c >> (extra * 6)) & 0x3f));
-    }
-    return bytes;
-}
-
 namespace {
 using Map = std::unordered_map<std::u32string, std::u32string>;
 Map spellings() {
