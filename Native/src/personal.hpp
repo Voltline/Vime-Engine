@@ -22,12 +22,14 @@ class Personal {
     } data;
     std::string path;
     vime_status read(Snapshot &out) const;
-    vime_status save(const Snapshot &next) const;
+    vime_status save(const Snapshot &next, bool preview) const;
 public:
+    enum class Mode { Delta, Snapshot, Preview };
     explicit Personal(std::string file): path(std::move(file)) {}
     vime_status open() { return read(data); }
     vime_status apply(std::span<const vime_user_event> events, uint32_t &applied,
-                      uint64_t clear = 0, uint64_t undo = 0, const PersonalKey *forget = nullptr);
+                      uint64_t clear = 0, uint64_t undo = 0, const PersonalKey *forget = nullptr,
+                      Mode mode = Mode::Delta);
     std::vector<Suggestion> query(uint32_t language, const std::string &keys) const;
 };
 } // namespace vime

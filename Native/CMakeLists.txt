@@ -59,6 +59,7 @@ if(VIME_HOST_TOOLS)
         add_dependencies(vime-${tool} demo-dictionary)
     endforeach()
 
+    target_include_directories(vime-user PRIVATE src)
     add_dependencies(vime-replay demo-dictionary)
     include(CTest)
     if(BUILD_TESTING)

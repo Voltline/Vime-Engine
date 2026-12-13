@@ -168,7 +168,7 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 - `vime_store_apply` 按顺序接收学习、登记和快捷短语事件。负数删除同语言、同按键、同读音、同文字和同来源的条目。`vime_store_clear_learning` 只清除学习数据。已显示的候选保留到下一次会话变更。中间编辑时暂停个人候选。
 - 文件采用带校验值的 `VUSR1` 格式，最大 32 MiB。写入时持有旁路锁，重新读取当前快照，写入同目录临时文件，落盘并读回校验后原子替换。内容包含明文词条，放在应用私有目录，确认写入和导入应在宿主串行工作队列执行。
 
-从旧版本导出文件迁移时，先对一份固定快照执行预检。去掉 `--dry-run` 后会按输入顺序批量导入。相同快照重复导入会跳过已执行的事件。
+从旧版本导出文件迁移时，先对一份固定快照执行预检。`--dry-run` 读取现有个人库并验证合并后的数据和容量，报告 `would_apply` 与 `replayed`，不创建文件或写锁。去掉该参数后会按输入顺序批量导入。相同快照重复导入会跳过已执行的事件。
 
 ```sh
 python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
@@ -176,7 +176,7 @@ python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
   --input ja japanese.json --input ko korean.json user.vusr
 ```
 
-`learned` 接受文字、拼音和次数组成的制表符分隔行，负次数表示删除。其余三类输入为版本 1 的 JSON。中文多音节登记词同时建立简拼索引，日语区分登记词与完整读音才出现的快捷项，韩语同词取最高次数。旧韩语上下文哈希无法还原，报告单列 `unmapped_context_hashes`。工具只输出统计数字，保留原导出文件供回退。
+`learned` 接受文字、拼音和次数组成的制表符分隔行。先传导出表，再按旧版文件顺序追加多个 `--input learned`。同词同读音的正数取最大值，负数删除该读音下的词，删除后再次登记从新次数开始。`vime_store_apply` 和无模式参数的 `vime-user` 仍然接受增量。其余三类输入为版本 1 的 JSON。中文多音节登记词同时建立简拼索引，日语区分登记词与完整读音才出现的快捷项，韩语同词取最高次数。旧韩语上下文哈希无法还原，报告单列 `unmapped_context_hashes`。工具只输出统计数字，保留原导出文件供回退。
 
 ## 解码与会话
 

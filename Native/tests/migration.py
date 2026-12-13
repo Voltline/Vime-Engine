@@ -1,6 +1,7 @@
 """Standalone migration round trip, including abort before the transaction."""
 from pathlib import Path
 import json
+import subprocess
 import sys
 import tempfile
 
@@ -29,7 +30,8 @@ with tempfile.TemporaryDirectory() as directory:
             dict(surface="한글", jamo="ㅎㅏㄴㄱㅡㄹ", count=3)], bigrams=[dict(prevHash=20)])))
     ]
     report = migrate(files, binary, store, True)
-    assert not store.exists() and report["events"] == 8
+    assert not store.exists() and report["events"] == 8 and report["would_apply"] == 8
+    assert not Path(str(store) + ".lock").exists()
     assert report["unmapped_context_hashes"] == 1 and report["merged"] == 1
     assert report["registered"] == 2 and report["shortcuts"] == 1
     assert migrate(files, binary, store)["applied"] == 8
@@ -47,3 +49,36 @@ with tempfile.TemporaryDirectory() as directory:
     else:
         raise AssertionError("unknown archive accepted")
     assert store.read_text() == prior and not list(root.glob("*.tmp.*"))
+
+    # The same entry in an export and several pending files is a series of
+    # absolute counts, including a delete and later, lower re-registration.
+    snapshot = [
+        ("learned", source("base.tsv", "行\txing\t8\n绿茶\tlu: cha\t4\n")),
+        ("learned", source("pending-1.tsv", "行\txing\t3\n绿茶\tlü’cha\t7\n")),
+        ("learned", source("pending-2.tsv", "行\txing\t11\n绿茶\tlv cha\t7\n")),
+    ]
+    preview = migrate(snapshot, binary, store, True)
+    assert preview["would_apply"] == 6 and store.read_text() == prior
+    assert migrate(snapshot, binary, store)["applied"] == 6
+    merged = store.read_text()
+    assert "1\t2048\t11\t" in merged and "1\t2048\t7\t" in merged
+    assert merged.count("\tlvcha\tlv cha\t绿茶\n") == 1
+    assert migrate(snapshot, binary, store, True)["would_apply"] == 0
+    pending = ("learned", source("pending-3.tsv", "行\txing\t-1\n行\txing\t1\n绿茶\tlv cha\t-1\n"))
+    assert migrate(snapshot + [pending], binary, store)["applied"] == 3
+    deleted = store.read_text()
+    assert "1\t2048\t1\t" in deleted and "绿茶" not in deleted
+    assert migrate(snapshot, binary, store)["replayed"] == 6
+    assert store.read_text() == deleted
+    # The direct ABI/CLI still accepts deltas, independently of snapshot merges.
+    subprocess.run([binary, store], input="VIME-EVENTS\t1\n19\t1\t2048\t2\txing\txing\t行\n",
+                   encoding="utf-8", check=True, stdout=subprocess.PIPE)
+    assert "1\t2048\t3\t19\txing\txing\t行\n" in store.read_text()
+    broken = source("broken.vusr", "truncated")
+    try:
+        migrate(snapshot, binary, broken, True)
+    except subprocess.CalledProcessError:
+        pass
+    else:
+        raise AssertionError("preview missed corrupt destination")
+    assert broken.read_text() == "truncated" and not Path(str(broken) + ".lock").exists()

@@ -66,7 +66,8 @@ def records(kind, text, report):
 
 
 def pinyin_keys(pinyin):
-    value = " ".join(pinyin.lower().replace("ü", "v").split())
+    value = pinyin.lower().replace("ü", "v").replace("u:", "v")
+    value = " ".join(value.replace("'", " ").replace("’", " ").split())
     if not re.fullmatch("[a-z]+( [a-z]+)*", value):
         raise ValueError("Invalid spelling")
     return value
@@ -98,11 +99,13 @@ def migrate(inputs, binary, output, dry_run=False):
     report["events"] = len(lines) - 1
     if report["events"] > 100000:
         raise ValueError("Too many events for a single transaction")
-    if not dry_run and report["events"]:
-        result = subprocess.run([binary.resolve(), output], input="\n".join(lines) + "\n",
+    if report["events"]:
+        mode = "--preview" if dry_run else "--snapshot"
+        result = subprocess.run([binary.resolve(), mode, output], input="\n".join(lines) + "\n",
                                 encoding="utf-8", stdout=subprocess.PIPE, check=True)
-        report["applied"] = int(result.stdout)
-        report["replayed"] = report["events"] - report["applied"]
+        count = int(result.stdout)
+        report["would_apply" if dry_run else "applied"] = count
+        report["replayed"] = report["events"] - count
     return dict(report)
 
 

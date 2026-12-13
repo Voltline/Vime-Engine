@@ -85,7 +85,7 @@ vime_status Personal::read(Snapshot &out) const {
     return VIME_OK;
 }
 
-vime_status Personal::save(const Snapshot &next) const {
+vime_status Personal::save(const Snapshot &next, bool preview) const {
     if (path.empty()) return VIME_OK;
     std::string body;
     for (auto id : next.seen) body += "E\t" + std::to_string(id) + "\n";
@@ -97,6 +97,7 @@ vime_status Personal::save(const Snapshot &next) const {
     }
     body.insert(0, "VUSR1\t" + std::to_string(digest(body)) + '\n');
     if (body.size() > max_file) return VIME_OUT_OF_RANGE;
+    if (preview) return VIME_OK;
     Temporary temp{path + ".tmp.XXXXXX"};
     File file{mkstemp(temp.path.data())};
     if (file.fd < 0) { temp.path.clear(); return VIME_IO_ERROR; }
@@ -118,10 +119,11 @@ vime_status Personal::save(const Snapshot &next) const {
 }
 
 vime_status Personal::apply(std::span<const vime_user_event> events, uint32_t &applied,
-                            uint64_t clear, uint64_t undo, const PersonalKey *forget) {
+                            uint64_t clear, uint64_t undo, const PersonalKey *forget, Mode mode) {
     applied = 0;
     File lock{-1};
-    if (!path.empty()) {
+    const bool preview = mode == Mode::Preview;
+    if (!preview && !path.empty()) {
         lock.fd = ::open((path + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (lock.fd < 0 || flock(lock.fd, LOCK_EX)) return VIME_IO_ERROR;
     }
@@ -153,15 +155,22 @@ vime_status Personal::apply(std::span<const vime_user_event> events, uint32_t &a
         else {
             auto &value = next.words[key];
             if (event.kind == VIME_LEARNED) {
-                if (uint32_t(event.count) > max_count - value.count) return VIME_OUT_OF_RANGE;
-                value.count += uint32_t(event.count);
+                // Exported frequencies and pending imports are absolute. Only
+                // acknowledged keystrokes and direct event imports are deltas.
+                auto incoming = uint32_t(event.count);
+                if (incoming > max_count) return VIME_OUT_OF_RANGE;
+                if (mode != Mode::Delta) value.count = std::max(value.count, incoming);
+                else {
+                    if (incoming > max_count - value.count) return VIME_OUT_OF_RANGE;
+                    value.count += incoming;
+                }
             } else value.count = 1;
             value.last = event.event_id;
         }
         ++changes;
     }
-    if (changes && (status = save(next)) != VIME_OK) return status;
-    data = std::move(next);
+    if (changes && (status = save(next, preview)) != VIME_OK) return status;
+    if (!preview) data = std::move(next);
     applied = changes;
     return VIME_OK;
 }

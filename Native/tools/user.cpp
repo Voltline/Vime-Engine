@@ -1,4 +1,4 @@
-#include "vime/vime.h"
+#include "personal.hpp"
 #include <charconv>
 #include <iostream>
 #include <memory>
@@ -12,8 +12,12 @@ template<class T> bool parse(const std::string &text, T &out) {
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) {
-        std::cerr << "usage: vime-user destination.vusr < events.tsv\n";
+    using Mode = vime::Personal::Mode;
+    Mode mode = Mode::Delta;
+    if (argc == 3 && std::string_view(argv[1]) == "--snapshot") mode = Mode::Snapshot;
+    else if (argc == 3 && std::string_view(argv[1]) == "--preview") mode = Mode::Preview;
+    else if (argc != 2) {
+        std::cerr << "usage: vime-user [--snapshot|--preview] destination.vusr < events.tsv\n";
         return 2;
     }
     std::string line;
@@ -43,12 +47,13 @@ int main(int argc, char **argv) {
         events[i].text = rows[i].text.c_str();
     }
     vime_store *handle;
-    if (vime_store_open(argv[1], &handle) != VIME_OK) return 1;
+    const char *path = argv[argc - 1];
+    if (vime_store_open(path, &handle) != VIME_OK) return 1;
     std::unique_ptr<vime_store, decltype(&vime_store_close)> store(handle, vime_store_close);
     uint32_t applied = 0;
-    if (vime_store_apply(handle, events.data(), uint32_t(events.size()), &applied) != VIME_OK) return 1;
+    if (handle->data->apply(events, applied, 0, 0, nullptr, mode) != VIME_OK) return 1;
     vime_store *verify;
-    if (vime_store_open(argv[1], &verify) != VIME_OK) return 1;
+    if (vime_store_open(path, &verify) != VIME_OK) return 1;
     vime_store_close(verify);
     std::cout << applied << '\n';
 }
