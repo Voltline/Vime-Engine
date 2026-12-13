@@ -29,6 +29,39 @@ public final class AndroidHost {
     static JSONObject keys(String request) throws Exception {
         return new JSONObject(NativeEngine.call("keyInfo", 0, request));
     }
+    static void observe(String doc, String context) throws Exception {
+        var event = new JSONObject().put("before", context).put("after", "").put("doc",doc);
+        state(NativeEngine.call("observeDocument", 0, event.toString()));
+    }
+    static void checkSwipeDeletion() throws Exception {
+        state(NativeEngine.call("privateInput", 0, ""));
+        String emoji = "👨‍👩‍👧‍👧";
+        observe("test", "A🇨🇦" + emoji + "e\u0301");
+        state(NativeEngine.call("deleteStepsBegin", 0, ""));
+        JSONObject deleted = state(NativeEngine.call("deleteStep", -2, ""));
+        check(deleted.getString("deleteTaken").equals(emoji + "e\u0301"));
+        check(deleted.getJSONArray("edits").getJSONObject(0).getInt("delete") == 2);
+        observe("test","A🇨🇦");
+        check(commit(NativeEngine.call("deleteStep", 1, "")).equals(emoji));
+        observe("test","A🇨🇦" + emoji);
+        check(commit(NativeEngine.call("deleteStep", Integer.MAX_VALUE, "")).equals("e\u0301"));
+        state(NativeEngine.call("deleteStep", Integer.MIN_VALUE, ""));
+        observe("test","unrelated");
+        check(state(NativeEngine.call("deleteStep", 1, "")).getJSONArray("edits").length() == 0);
+        state(NativeEngine.call("deleteStepsBegin", 0, ""));
+        state(NativeEngine.call("deleteStep", -2, ""));
+        observe("newDoc","unrelat");
+        check(state(NativeEngine.call("deleteStep", 1, "")).getJSONArray("edits").length() == 0);
+        state(NativeEngine.type("nihaoshijie"));
+        state(NativeEngine.call("moveCaret", 5, ""));
+        state(NativeEngine.call("deleteStepsBegin", 0, ""));
+        preedit(NativeEngine.call("deleteStep", -2, ""), "nihshijie", 3);
+        preedit(NativeEngine.call("deleteStep", 2, ""), "nihaoshijie", 5);
+        state(NativeEngine.startInput());
+        observe("private", "secret");
+        state(NativeEngine.call("deleteStepsBegin", 0, ""));
+        check(state(NativeEngine.call("deleteStep", -2, "")).getJSONArray("edits").length() == 0);
+    }
     static void checkKeys() throws Exception {
         var panels = new JSONObject(NativeEngine.call("catalogs", 0, ""));
         var emoji = panels.getJSONArray("emoji");
@@ -274,6 +307,7 @@ public final class AndroidHost {
         for (String invalid : new String[]{"2026/12/6", "123-4567-8901", "A1+2", "2/0", "1+2 "})
             check(NativeEngine.call("calculation", 0, invalid).equals("{}"));
         checkTouch(args[0]);
+        checkSwipeDeletion();
         checkKeys();
         var prefs = new JSONObject();
         var config = new JSONObject().put("bool", prefs);

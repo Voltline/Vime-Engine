@@ -5,6 +5,9 @@
 #include "calibration.hpp"
 
 namespace vime {
+void observe_document(vime_host *host, std::string id, std::string before, std::string after);
+std::string_view document_before(const vime_host *host);
+void document_clusters(vime_host *host, std::vector<std::string> clusters);
 struct Management {
     const vime_dictionary *dictionary;
     std::string path;

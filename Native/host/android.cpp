@@ -42,13 +42,15 @@ jstring result(JNIEnv *env, const char *json) {
     std::u32string decoded;
     if (!json) return env->NewStringUTF("{}");
     std::string_view data(json);
-    const auto newline = data.find('\n');
-    if (!vime::decode(data.substr(0, newline), decoded)) return env->NewStringUTF("{}");
-    if (newline != data.npos) {
-        std::u32string tail;
-        if (!vime::decode(data.substr(newline + 1), tail)) return env->NewStringUTF("{}");
-        decoded += U'\n';
-        decoded += tail;
+    std::u32string part;
+    while (!data.empty()) {
+        const auto end = data.find_first_of("\r\n\t");
+        auto &target = decoded.empty() ? decoded : part;
+        if (!vime::decode(data.substr(0, end), target)) return env->NewStringUTF("{}");
+        if (&target != &decoded) decoded += part;
+        if (end == data.npos) break;
+        decoded += data[end];
+        data.remove_prefix(end + 1);
     }
     std::vector<jchar> units;
     for (auto code : decoded) {
@@ -60,6 +62,40 @@ jstring result(JNIEnv *env, const char *json) {
         units.push_back(jchar(code));
     }
     return env->NewString(units.data(), jsize(units.size()));
+}
+
+std::vector<std::string> graphemes(JNIEnv *env, std::string_view utf8) {
+    if (utf8.empty()) return {};
+    auto source = result(env, std::string(utf8).c_str());
+    if (!source || env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+    auto cls = env->FindClass("android/icu/text/BreakIterator");
+    if (!cls) throw VIME_INVALID_INPUT;
+    auto factory = env->GetStaticMethodID(cls, "getCharacterInstance", "()Landroid/icu/text/BreakIterator;");
+    if (!factory) throw VIME_INVALID_INPUT;
+    auto iterator = env->CallStaticObjectMethod(cls, factory);
+    if (!iterator || env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+    auto set = env->GetMethodID(cls, "setText", "(Ljava/lang/String;)V");
+    if (!set) throw VIME_INVALID_INPUT;
+    env->CallVoidMethod(iterator, set, source);
+    if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+    auto next = env->GetMethodID(cls, "next", "()I");
+    if (!next) throw VIME_INVALID_INPUT;
+    int offset = 0;
+    std::vector<std::string> clusters;
+    while (!utf8.empty()) {
+        int end = env->CallIntMethod(iterator, next);
+        if (env->ExceptionCheck() || end <= offset) throw VIME_INVALID_INPUT;
+        size_t bytes = 0;
+        while (offset < end && bytes < utf8.size()) {
+            uint8_t lead = utf8[bytes];
+            bytes += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            offset += lead >= 0xf0 ? 2 : 1;
+        }
+        if (offset != end || bytes > utf8.size()) throw VIME_INVALID_INPUT;
+        clusters.emplace_back(utf8.substr(0, bytes));
+        utf8.remove_prefix(bytes);
+    }
+    return clusters;
 }
 
 void read_archive(JNIEnv *env, vime::Registry &target, std::string data) {
@@ -261,9 +297,19 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
             return result(env, frame);
         }
         if (key == "observeDocument") {
-            auto before = text(env, vime::AndroidJSON(env, argument).string("before"));
-            return result(env, vime_host_send(host, "setLeftContext", 0, 0, before.c_str(), 0));
+            try {
+                vime::AndroidJSON json(env, argument);
+                auto before = text(env, json.string("before"));
+                vime::observe_document(host, json.optional_string(json.root, "doc", text).value_or(""), before,
+                                       json.optional_string(json.root, "after", text).value_or(""));
+                return result(env, vime_host_send(host, "setLeftContext", 0, 0, before.c_str(), 0));
+            } catch (...) {
+                vime::observe_document(host, {}, {}, {});
+                throw;
+            }
         }
+        if (key == "deleteStepsBegin")
+            vime::document_clusters(host, graphemes(env, vime::document_before(host)));
         auto input = text(env, argument);
         if (key == "calculation") return result(env, ("{" + vime::calculation::fields(input) + "}").c_str());
         if (key == "hanReading" || key == "kanaReading")

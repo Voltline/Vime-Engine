@@ -797,6 +797,58 @@ vime_status vime::forget_word(vime_session *s, uint64_t revision, uint32_t index
     return status;
 }
 
+struct vime::DeleteHistory {
+    Composition original;
+    uint32_t range;
+    std::vector<std::string> removed;
+};
+
+std::shared_ptr<vime::DeleteHistory> vime::begin_steps(vime_session *s) {
+    auto result = std::make_shared<DeleteHistory>(DeleteHistory{s->composition, s->range, {}});
+    s->receipt.reset();
+    return result;
+}
+
+// Keep one composition snapshot per gesture. Replaying the retained deletions
+// restores locks, kana groups and a caret inside the preedit without guessing
+// the inverse of a backspace from the display text.
+std::string vime::delete_keys(vime_session *s, DeleteHistory &history, int count) {
+    auto &removed = history.removed;
+    if (count > 0 && !removed.empty()) {
+        const size_t keep = removed.size() - std::min<size_t>(count, removed.size());
+        auto original = history.original;
+        s->composition = std::move(original);
+        s->changed(history.range);
+        for (size_t i = 0; i < keep; ++i) {
+            auto status = vime_backspace(s);
+            if (status != VIME_OK) throw status;
+        }
+        removed.resize(keep);
+    }
+    for (; count < 0 && removed.size() < max_input * 2; ++count) {
+        auto &c = s->composition;
+        std::string caption;
+        if (c.hangul) {
+            if (c.hangul->strokes.empty()) break;
+            caption = encode({&c.hangul->strokes.back().key, 1});
+        } else if (c.japanese) {
+            if (c.japanese->keys.empty()) break;
+            caption = encode({&c.japanese->keys.back(), 1});
+        } else if (!c.locks.empty() && c.cursor() == c.locks.back().undo_at) {
+            // A lock release consumes a step without deleting a key.
+        } else {
+            std::u32string raw;
+            if (!decode(c.raw, raw) || !c.cursor() || c.cursor() > raw.size()) break;
+            caption = encode({&raw[c.cursor() - 1], 1});
+        }
+        if (vime_backspace(s) != VIME_OK) break;
+        removed.push_back(std::move(caption));
+    }
+    std::string taken;
+    for (auto i = removed.rbegin(); i != removed.rend(); ++i) taken += *i;
+    return taken;
+}
+
 std::string vime::normalize_pinyin(const vime_dictionary *dictionary, std::string_view input) {
     std::u32string text;
     if (!dictionary || input.empty() || input.size() > 512 || !decode(input, text)) return {};

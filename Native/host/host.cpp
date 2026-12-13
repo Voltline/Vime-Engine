@@ -4,6 +4,7 @@
 #include "chinese.hpp"
 #include "kana.hpp"
 #include "keyboard.hpp"
+#include "deletion.hpp"
 #include "management.hpp"
 #include "catalog_data.hpp"
 #include "calculation.hpp"
@@ -120,6 +121,7 @@ struct vime_host {
     KanaPad pad;
     KeyLabels labels;
     bool in_field = false;
+    Deletion deletion;
     Calibration calibration;
     bool calibration_loaded = false;
     std::string calibration_path() const { return store_path.empty() ? "" : store_path + ".touch"; }
@@ -364,6 +366,25 @@ struct vime_host {
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
         if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "deleteStepsBegin" || cmd == "deleteStep") {
+            tap_time.reset();
+            pad.last = -1;
+            highlighted.reset();
+            receipt = 0;
+            commit_matches = false;
+            last_reading.clear();
+            original_selection.clear();
+            calibration.clear();
+            if (cmd == "deleteStepsBegin") {
+                deletion.begin(s, composing());
+                if (active() == 3) reset();
+            }
+            auto taken = deletion.step(s, cmd == "deleteStep" ? value : 0, edits);
+            edits.fields = ",\"deleteTaken\":" + quote(taken);
+            return VIME_OK;
+        }
+        if (cmd != "hostChanged" && cmd != "setLeftContext" && cmd != "keyInfo" &&
+            cmd != "calibrationBackspace" && cmd != "dismissSuggestions") deletion = {};
         if (cmd == "flushCalibration") {
             if (private_input) return VIME_OK;
             return calibration.flush(calibration_path()) ? VIME_OK : VIME_IO_ERROR;
@@ -649,6 +670,28 @@ struct vime_host {
         return response.c_str();
     }
 };
+
+void vime::observe_document(vime_host *host, std::string id, std::string before, std::string after) {
+    if (!host) return;
+    if (host->private_input || before.size() > 1024 || after.size() > 1024 || id.size() > 1024) {
+        host->deletion = {};
+        return;
+    }
+    host->deletion.observe(std::move(id), std::move(before), std::move(after));
+}
+
+std::string_view vime::document_before(const vime_host *host) {
+    if (!host || host->private_input || host->composing()) return {};
+    return host->deletion.before;
+}
+
+void vime::document_clusters(vime_host *host, std::vector<std::string> clusters) {
+    if (!host) return;
+    std::string joined;
+    for (auto &c : clusters) joined += c;
+    if (joined != document_before(host)) throw VIME_INVALID_INPUT;
+    host->deletion.clusters = std::move(clusters);
+}
 
 vime::Management vime::management(vime_host *host) {
     if (!host || (host->private_input && host->in_field) || host->store_path.empty()) throw VIME_UNSUPPORTED;

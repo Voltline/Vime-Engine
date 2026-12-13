@@ -28,6 +28,13 @@ struct AppleHost {
         }
         check(try s.send("calculation", text: "合計は １＋１＝").equation == "１＋１＝2")
         check(try s.send("calculation", text: "2026-12-13").result == nil)
+        _ = try s.send("type", text: "nihaoshijie")
+        _ = try s.moveCaret(toPreeditOffset: 5)
+        _ = try s.send("deleteStepsBegin")
+        let removed = try s.send("deleteStep", value: -2)
+        check(removed.deleteTaken == "ao" && removed.preedit == "nihshijie" && removed.caret == 3)
+        check(try s.send("deleteStep", value: 2).caret == 5)
+        _ = try s.send("clearComposition")
         let panels = try s.send("catalogs").catalogs
         check(panels?.symbols.first?.items.count == 33)
         check(panels?.emoji.map { $0.name } == ["表情", "人物", "自然", "饮食", "出行", "活动", "物品", "旗帜"])

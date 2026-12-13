@@ -63,6 +63,7 @@ public struct NativeFrame: Decodable, Sendable {
     public let holds: [String: [String]]?
     public let comma: String?
     public let period: String?
+    public let deleteTaken: String?
     public let expression: String?
     public let result: String?
     public let equation: String?
