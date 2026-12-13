@@ -239,6 +239,12 @@ iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只�
 - 日语 `adjustRange(-1)` 首次优先定位首个词，再次按可切分的假名边界缩短。`+1` 延长，`0` 恢复整句。`range` 用 `｜` 标出转换边界，例如 `かな｜へんかん`。预览只替换前段，未转换部分仍保留在输入中。
 - `emojiSearch` 接收最多 64 个字符，返回 `reading` 和 `results`。查询不会改变组合、光标或候选版本。
 
+### 韩语天地人与英文单词
+
+`cheonjiin` 接收韩语按键的第一个辅音或元音笔画。宿主用单调时钟判断连续点击是否在一秒内。`cheonjiinNext` 结束连按，在空闲时返回右移一格。`cheonjiinPunctuation` 首次提交当前输入并插入句点，连续点击依次用逗号、问号、感叹号、句点替换。输入框或光标上下文变化时应通知宿主，避免替换无关字符。
+
+`englishWord` 查询独立于当前输入，返回最多三个按词频排序的前缀补全、两个完整英文关键词对应的表情，以及可选的 `contraction`。`Dont` 和 `DONT` 分别修正为 `Don't` 和 `DON'T`，`cant` 保留原样。Swift 可直接读帧中的 `contraction`。Android 的 `NativeEngine.call("contraction", 0, word)` 直接返回替换字符串，无需替换时返回空串。
+
 ## 平台验证
 
 以下示例从仓库根目录运行，使用相同的小词表。Swift 和 Kotlin 两个程序均校验中文和日语选词，预期输出为 `你 hao` 与 `仮名 へんかん`。

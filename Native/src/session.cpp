@@ -720,6 +720,10 @@ struct vime_session {
     }
 };
 
+vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
+    return english_word(*s->dictionary, word);
+}
+
 std::string vime::chinese_literal(const vime_session *s) {
     const auto &c = s->composition;
     return c.caret ? c.caret->prefix + c.raw : c.raw;

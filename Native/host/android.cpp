@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <vime/host.h>
 #include "dictionary.hpp"
+#include "english.hpp"
 #include <mutex>
 
 namespace {
@@ -48,6 +49,8 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
     try {
         auto key = name ? text(env, name) : std::string(command);
         auto input = text(env, argument);
+        // The Android space-key handler expects plain text, including an empty result.
+        if (key == "contraction") return result(env, vime::contraction(input).c_str());
         std::lock_guard lock(owner);
         return result(env, vime_host_send(current.get(), key.c_str(), value, extra, input.c_str(), 0));
     } catch (...) { return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{}"); }

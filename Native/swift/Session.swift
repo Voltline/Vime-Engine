@@ -31,6 +31,9 @@ public struct NativeFrame: Decodable, Sendable {
     public let characters: [String]?
     public let reading: String?
     public let results: [String]?
+    public let completions: [String]?
+    public let emoji: [String]?
+    public let contraction: String?
     public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
 }
 

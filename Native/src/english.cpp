@@ -88,6 +88,68 @@ Trace sample(std::span<const P> points, double total) {
 }
 } // namespace
 
+std::string contraction(std::string_view word) {
+    // Only unambiguous spellings. Leave real words like "cant", "ill" and "were" alone.
+    static constexpr std::string_view forms[] = {
+        "I'm", "I've", "don't", "doesn't", "didn't", "isn't", "aren't", "wasn't", "weren't",
+        "haven't", "hasn't", "hadn't", "couldn't", "shouldn't", "wouldn't", "mustn't", "needn't",
+        "ain't", "that's", "what's", "there's", "here's", "where's", "who's", "how's", "you're",
+        "they're", "you've", "we've", "they've", "could've", "should've", "would've", "you'll",
+        "they'll", "you'd", "they'd", "it'd", "she's", "he'd"
+    };
+    if (word == "i") return "I";
+    if (word.size() < 2 || word.size() > 9) return {};
+    auto key = normalize(word);
+    if (key.size() != word.size()) return {};
+    for (auto form : forms) {
+        if (form.size() != word.size() + 1 || normalize(form) != key) continue;
+        std::string text(form);
+        bool caps = std::all_of(word.begin(), word.end(), upper);
+        for (size_t i = 0; i < text.size(); ++i)
+            if (lower(text[i]) && (caps || (!i && upper(word.front())))) text[i] -= 32;
+        return text;
+    }
+    return {};
+}
+
+WordHints english_word(const Dictionary &dict, std::string_view word) {
+    WordHints hints;
+    if (word.size() < 2 || word.size() > max_reading) return hints;
+    std::string prefix(word);
+    for (char &c : prefix) {
+        if (upper(c)) c += 32;
+        if (!lower(c) && c != '\'') return hints;
+    }
+    auto key = normalize(prefix);
+    if (key.empty()) return hints;
+    if (key == prefix) {
+        dict.lookup(emoji, key, false, false, [&](const Word &entry) {
+            auto &list = hints.emoji;
+            if (std::find(list.begin(), list.end(), entry.text) == list.end()) list.emplace_back(entry.text);
+            return list.size() < 2;
+        });
+    }
+    // Unlike spelling correction, the panel shows literal prefix matches in frequency order.
+    std::vector<std::pair<uint32_t, std::string_view>> best;
+    dict.lookup(latin, key, false, true, [&](const Word &entry) {
+        if (!entry.text.starts_with(prefix) || entry.text == prefix) return true;
+        auto choice = std::pair{entry.cost, entry.text};
+        auto at = std::lower_bound(best.begin(), best.end(), choice);
+        if (at != best.end() || best.size() < 3) {
+            best.insert(at, choice);
+            if (best.size() > 3) best.pop_back();
+        }
+        return true;
+    });
+    bool caps = key.size() >= 2 && std::none_of(word.begin(), word.end(), lower);
+    for (auto &choice : best) {
+        auto &text = hints.completions.emplace_back(choice.second);
+        for (size_t i = 0; i < text.size(); ++i)
+            if (lower(text[i]) && (caps || (!i && upper(word.front())))) text[i] -= 32;
+    }
+    return hints;
+}
+
 void English::type(std::string_view text) {
     for (char c : text) {
         if (lower(c) || upper(c) || c == '\'') {

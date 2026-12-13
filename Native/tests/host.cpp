@@ -105,6 +105,18 @@ int main(int argc, char **argv) {
     send("setMode", "", 2);
     send("type", "ㅎㅏㄴㄱㅡㄹ");
     CHECK(contains(send("backspace"), "\"preedit\":\"한그\""));
+    auto korean = revision(send("state"));
+    CHECK(contains(send("englishWord", "HEL"), "\"completions\":[\"HELLO\"]"));
+    CHECK(contains(send("englishWord", "Hel"), "\"completions\":[\"Hello\"]"));
+    CHECK(contains(send("englishWord", "cat"), "\"emoji\":[\"🐈\"]"));
+    CHECK(contains(send("englishWord", "ca"), "\"emoji\":[]"));
+    CHECK(contains(send("englishWord", "Dont"), "\"contraction\":\"Don't\""));
+    CHECK(contains(send("contraction", "DONT"), "\"contraction\":\"DON'T\""));
+    CHECK(contains(send("contraction", "i"), "\"contraction\":\"I\""));
+    CHECK(contains(send("contraction", "im"), "\"contraction\":\"I'm\""));
+    for (auto word : {"cant", "its", "were", "ill", "I", "i'm", "dont!"})
+        CHECK(!contains(send("contraction", word), "\"contraction\""));
+    CHECK(revision(send("state")) == korean);
     CHECK(contains(send("toggleEnglish"), "\"insert\":\"한그\""));
     auto typed = send("type", "hel");
     CHECK(contains(typed, "\"insert\":\"hel\""));
@@ -112,6 +124,23 @@ int main(int argc, char **argv) {
     send("setLeftContext", "elsewhere");
     send("select", "", 0, 0, revision(typed), 5);
     CHECK(contains(send("insertLiteral", "𠮷\"\\\n"), "\"insert\":\"𠮷\\\"\\\\\\u000a\""));
+    send("setMode", "", 2, 1);
+    CHECK(contains(send("cheonjiin", "ㄱ"), "\"preedit\":\"ㄱ\""));
+    CHECK(contains(send("cheonjiin", "ㄱ"), "\"preedit\":\"ㅋ\""));
+    CHECK(contains(send("cheonjiinNext"), "\"edits\":[]"));
+    CHECK(contains(send("cheonjiin", "ㄱ"), "\"preedit\":\"ㅋㄱ\""));
+    CHECK(contains(send("cheonjiinPunctuation"), "\"edits\":[{\"insert\":\"ㅋㄱ\"},{\"insert\":\".\"}]"));
+    for (auto mark : {",", "?", "!", "."}) {
+        auto next = send("cheonjiinPunctuation");
+        CHECK(contains(next, std::string("\"edits\":[{\"delete\":1},{\"insert\":\"") + mark + "\"}]"));
+    }
+    CHECK(contains(send("cheonjiinNext"), "\"edits\":[]"));
+    CHECK(contains(send("cheonjiinNext"), "\"move\":1"));
+    send("cheonjiinPunctuation");
+    send("hostChanged", "other");
+    CHECK(contains(send("cheonjiinPunctuation"), "\"edits\":[{\"insert\":\".\"}]"));
+    send("startInput");
+    CHECK(contains(send("cheonjiinPunctuation"), "\"edits\":[{\"insert\":\".\"}]"));
     for (int i = 0; i < 128; ++i) {
         send("startInput");
         send("setMode", "", 0);

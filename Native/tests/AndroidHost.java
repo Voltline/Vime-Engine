@@ -82,6 +82,16 @@ public final class AndroidHost {
         preedit(NativeEngine.type("ㅎㅏㄴㄱㅡㄹ"), "한글", 2);
         preedit(NativeEngine.backspace(), "한그", 2);
         check(commit(NativeEngine.confirm()).equals("한그"));
+        preedit(NativeEngine.call("cheonjiin", 0, "ㄱ"), "ㄱ", 1);
+        preedit(NativeEngine.call("cheonjiin", 0, "ㄱ"), "ㅋ", 1);
+        state(NativeEngine.call("cheonjiinNext", 0, ""));
+        preedit(NativeEngine.call("cheonjiin", 0, "ㄱ"), "ㅋㄱ", 2);
+        state(NativeEngine.call("cheonjiinPunctuation", 0, ""));
+        var cycle = state(NativeEngine.call("cheonjiinPunctuation", 0, "")).getJSONArray("edits");
+        check(cycle.getJSONObject(0).getInt("delete") == 1 && cycle.getJSONObject(1).getString("insert").equals(","));
+        check(NativeEngine.call("contraction", 0, "Dont").equals("Don't"));
+        check(NativeEngine.call("contraction", 0, "cant").isEmpty());
+        check(state(NativeEngine.call("englishWord", 0, "Hel")).getJSONArray("completions").length() > 0);
         state(NativeEngine.call("toggleEnglish", 0, ""));
         check(commit(NativeEngine.type("Hello")).equals("Hello"));
         state(NativeEngine.call("handleMemoryPressure", 0, ""));

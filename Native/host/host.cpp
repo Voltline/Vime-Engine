@@ -68,6 +68,9 @@ struct vime_host {
     std::optional<uint32_t> highlighted;
     std::string response;
     KanaPad pad;
+    using Clock = KanaPad::Clock;
+    std::optional<Clock::time_point> tap_time;
+    int punctuation = -1;
     uint64_t receipt = 0, grid_revision = 0;
     uint32_t grid_count = 0;
     std::string inserted;
@@ -78,6 +81,8 @@ struct vime_host {
         vime_reset(session.get());
         highlighted.reset();
         grid_count = 0;
+        tap_time.reset();
+        punctuation = -1;
         pad.last = -1;
         receipt = 0;
         inserted.clear();
@@ -251,7 +256,23 @@ struct vime_host {
         if (cmd == "candidateActions" || cmd == "chooseCharacter")
             return character(cmd == "chooseCharacter", uint32_t(value), text, revision, edits);
         if (cmd == "emojiSearch") return search(text, edits);
+        if (cmd == "englishWord" || cmd == "contraction") {
+            if (cmd == "englishWord") {
+                auto hints = word_hints(s, text);
+                std::string words, symbols;
+                for (auto &word : hints.completions) add(words, quote(word));
+                for (auto &symbol : hints.emoji) add(symbols, quote(symbol));
+                edits.fields = ",\"completions\":[" + words + "],\"emoji\":[" + symbols + "]";
+            }
+            auto fixed = contraction(text);
+            if (!fixed.empty()) edits.fields += ",\"contraction\":" + quote(fixed);
+            return VIME_OK;
+        }
         if (cmd == "hostChanged" || cmd == "setLeftContext") {
+            if (punctuation >= 0 && !std::string_view(text).ends_with(".,?!"[punctuation])) {
+                tap_time.reset();
+                punctuation = -1;
+            }
             // A delayed completion must never delete a different word.
             if (active() == 3 && !std::string_view(text).ends_with(vime_direct_prefix(s))) reset();
             return VIME_OK;
@@ -265,6 +286,27 @@ struct vime_host {
             vime_trim(s);
             return VIME_OK;
         }
+        if (active() == 2 && cmd == "cheonjiinNext") {
+            if (!composing() && punctuation < 0) add(edits.items, "{\"move\":1}");
+            tap_time.reset();
+            punctuation = -1;
+            return VIME_OK;
+        }
+        if (active() == 2 && cmd == "cheonjiinPunctuation") {
+            auto now = Clock::now();
+            if (punctuation >= 0 && tap_time && now - *tap_time < std::chrono::seconds(1)) {
+                edits.remove(1);
+                punctuation = (punctuation + 1) % 4;
+            } else {
+                confirm(edits);
+                punctuation = 0;
+            }
+            edits.insert(std::string_view(".,?!").substr(punctuation, 1));
+            tap_time = now;
+            return VIME_OK;
+        }
+        if (cmd != "cheonjiin" || punctuation >= 0) tap_time.reset();
+        punctuation = -1;
         if (cmd != "kana") pad.last = -1;
         if (cmd == "startInput" || cmd == "clearComposition") {
             reset();
@@ -349,7 +391,12 @@ struct vime_host {
         }
         if (cmd == "cheonjiin" && active() == 2) {
             auto status = change(2, 1, false, edits);
-            return status == VIME_OK ? vime_tap(session.get(), text, uint32_t(value)) : status;
+            if (status != VIME_OK) return status;
+            auto now = Clock::now();
+            bool cycle = tap_time && now - *tap_time < std::chrono::seconds(1);
+            status = vime_tap(session.get(), text, cycle ? 0 : 1000);
+            if (status == VIME_OK) tap_time = now;
+            return status;
         }
         return VIME_UNSUPPORTED;
     }

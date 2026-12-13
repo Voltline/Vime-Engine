@@ -2,6 +2,12 @@
 #include "dictionary.hpp"
 
 namespace vime {
+struct WordHints {
+    std::vector<std::string> completions, emoji;
+};
+std::string contraction(std::string_view word);
+WordHints english_word(const Dictionary &dict, std::string_view word);
+
 struct English {
     std::string prefix;
     bool literal_only = false;
