@@ -1,0 +1,159 @@
+package com.voltline.vime
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Context
+import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.text.InputType
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.widget.EditText
+import com.voltline.vime.engine.*
+import com.voltline.vime.ime.*
+import com.voltline.vime.keyboard.*
+
+/** Drive the Android controller and a real Editable in the isolated probe process. */
+class NativeInstrumentation : Instrumentation() {
+    private class Field(context: Context) : InputMethodService() {
+        init { attachBaseContext(context) }
+        val view = EditText(context)
+        val info = EditorInfo()
+        val connection = requireNotNull(view.onCreateInputConnection(info))
+        override fun getCurrentInputConnection(): InputConnection = connection
+        override fun getCurrentInputEditorInfo(): EditorInfo = info
+        override fun sendDownUpKeyEvents(keyCode: Int) {
+            view.onKeyDown(keyCode, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+            view.onKeyUp(keyCode, KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        }
+    }
+
+    private lateinit var editor: Field
+    private lateinit var keyboard: KeyboardController
+    private val report = StringBuilder()
+    private val text get() = editor.view.text.toString()
+
+    override fun onCreate(arguments: Bundle?) {
+        super.onCreate(arguments)
+        start()
+    }
+
+    private fun ui(body: () -> Unit) {
+        var failure: Throwable? = null
+        runOnMainSync { try { body() } catch (error: Throwable) { failure = error } }
+        failure?.let { throw it }
+    }
+
+    private fun field(language: Int, layout: Int = 0, password: Boolean = false) {
+        keyboard.finishInput()
+        editor.view.setText("")
+        editor.info.inputType = InputType.TYPE_CLASS_TEXT or
+            (if (password) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0)
+        keyboard.prefs.language = language
+        keyboard.prefs.layout = layout
+        keyboard.startInput(false)
+        if (keyboard.state.english && !password) keyboard.toggleEnglish()
+    }
+
+    private fun type(keys: String) = keys.forEach { keyboard.type(it.toString()) }
+    private fun choose(value: String) {
+        val item = keyboard.state.candidates.firstOrNull { it.text == value }
+            ?: error("No $value for ${keyboard.state.preedit}")
+        keyboard.select(item.index)
+    }
+    private fun expect(value: String, offset: Int = value.length) {
+        check(text == value && editor.view.selectionStart == offset && editor.view.selectionEnd == offset) {
+            "Expected $value at $offset, got $text at ${editor.view.selectionStart}"
+        }
+    }
+
+    private fun exercise() {
+        field(0)
+        keyboard.literal("𠮷")
+        type("nihaoshijie")
+        expect("𠮷nihaoshijie")
+        check(editor.connection.setSelection(7, 7))
+        keyboard.selectionChanged(7, 7, 2, 13)
+        expect("𠮷nihaoshijie", 7)
+        keyboard.backspace()
+        expect("𠮷nihashijie", 6)
+        keyboard.type("i")
+        expect("𠮷nihaishijie", 7)
+        choose("你还")
+        expect("𠮷你还shijie")
+        choose("世界")
+        expect("𠮷你还世界")
+        check(!keyboard.composing)
+        report.appendLine("Chinese caret and partial selection OK")
+
+        field(0, 1)
+        type("64426")
+        keyboard.chooseSyllable("ni")
+        keyboard.open(Panel.Candidates)
+        keyboard.selectExpanded(keyboard.expanded.first { it.text == "你好" }.index)
+        expect("你好")
+        field(0, 2)
+        type("nihc")
+        choose("你好")
+        expect("你好")
+        report.appendLine("Nine-key grid and shuangpin OK")
+
+        field(1)
+        type("nihongo")
+        choose("日本語")
+        expect("日本語")
+        field(2)
+        type("ㅎㅏㄴㄱㅡㄹ")
+        expect("한글")
+        keyboard.backspace()
+        expect("한그")
+        report.appendLine("Japanese conversion and Korean deletion OK")
+
+        field(0)
+        keyboard.toggleEnglish()
+        type("hello")
+        expect("hello")
+        field(0, password = true)
+        type("nihao")
+        expect("nihao")
+        check(!keyboard.composing)
+        report.appendLine("Direct input and password isolation OK")
+        repeat(32) {
+            field(0)
+            type("nihao")
+            keyboard.trimMemory()
+            choose("你好")
+            expect("你好")
+        }
+        report.appendLine("Repeated input fields and trim OK")
+    }
+
+    override fun onStart() {
+        var result = Activity.RESULT_CANCELED
+        try {
+            check(targetContext.packageName == "com.voltline.vime.nativeprobe")
+            ui {
+                editor = Field(targetContext)
+                keyboard = KeyboardController(editor)
+                keyboard.prefs.koreanInputEnabled = true
+                keyboard.start()
+            }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 90000
+            var ready = false
+            while (!ready) {
+                check(android.os.SystemClock.elapsedRealtime() < deadline) { "Engine start timed out" }
+                Thread.sleep(50)
+                ui { ready = keyboard.ready }
+            }
+            ui { exercise() }
+            report.appendLine("NATIVE PROBE PASSED")
+            result = Activity.RESULT_OK
+        } catch (failure: Throwable) {
+            report.appendLine(failure.stackTraceToString())
+        } finally {
+            if (::keyboard.isInitialized) ui { keyboard.stop() }
+            finish(result, Bundle().apply { putString("stream", report.toString()) })
+        }
+    }
+}

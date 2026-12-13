@@ -253,6 +253,18 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 `englishWord` 查询独立于当前输入，返回最多三个按词频排序的前缀补全、两个完整英文关键词对应的表情，以及可选的 `contraction`。`Dont` 和 `DONT` 分别修正为 `Don't` 和 `DON'T`，`cant` 保留原样。Swift 可直接读帧中的 `contraction`。Android 的 `NativeEngine.call("contraction", 0, word)` 直接返回替换字符串，无需替换时返回空串。
 
+### Android 键盘控制器仪器测试
+
+[构建脚本](tests/android/build.sh) 从指定的 Vime-Android 提交导出应用源码到全新临时目录，使用该版本的 `KeyboardController`、`NativeEngine`、`EngineData` 和 Android `EditText`。不改客户端工作区。包名固定为 `com.voltline.vime.nativeprobe`，只能在指定的空闲 Android 模拟器测试。脚本要求 Gradle 离线缓存、arm64-v8a、`ANDROID_HOME`、`ANDROID_NDK_HOME`、`adb` 和 `aapt`。使用上一节启用 JNI 与共享 C++ 运行时的构建目录。
+
+```sh
+revision=f08ab9e46a4971fdc5dcdd1b6456d819dfa36c51
+bash Native/tests/android/build.sh "$VIME_ANDROID" "$revision" "$dir/android" "$dir/all.vdict" "$dir/probe"
+ANDROID_SERIAL=emulator-5556 bash Native/tests/android/run.sh "$dir/probe"
+```
+
+构建后核对 APK 内词库 SHA-256、资源版本、JNI 导出和引擎动态库依赖。测试包使用调试签名，仅用于仪器回归。运行时保留当前系统输入法，分别在首次安装和重启进程后测试。退出时卸载本次安装的两个测试包。用例包括前置补充平面字符的中文光标编辑、分段选词、九宫格、双拼、日语、韩语、英文、密码输入和连续切换输入框。控制器还需适配每个输入框的学习授权与上屏确认时序。仪器测试不覆盖正式包升级与回退。
+
 ## 平台验证
 
 以下示例从仓库根目录运行，使用相同的小词表。Swift 和 Kotlin 两个程序均校验中文和日语选词，预期输出为 `你 hao` 与 `仮名 へんかん`。
