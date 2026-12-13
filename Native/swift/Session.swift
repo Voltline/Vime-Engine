@@ -25,6 +25,8 @@ public struct NativePreferences: OptionSet, Sendable {
     public static let spellingHints = Self(rawValue: Int32(VIME_PREF_SPELLING))
     public static let pinyinLookup = Self(rawValue: Int32(VIME_PREF_PINYIN_KANJI))
     public static let katakanaEnglish = Self(rawValue: Int32(VIME_PREF_KATAKANA))
+    public static let koreanOnly = Self(rawValue: Int32(VIME_PREF_KOREAN_ONLY))
+    public static let undoConversion = Self(rawValue: Int32(VIME_PREF_UNDO_CONVERSION))
 }
 
 /// Immutable copies for an off-session scorer. Costs are signed deltas in
@@ -50,6 +52,7 @@ public struct NativeFrame: Decodable, Sendable {
         public let consumed: Int
         public let flags: UInt32
         public let selected: Bool?
+        public let hint: String?
     }
 
     public struct Catalogs: Decodable, Sendable {
@@ -89,6 +92,7 @@ public struct NativeFrame: Decodable, Sendable {
     public let revision: UInt64
     public let candidates: [Candidate]
     public let syllables: [String]
+    public let correctedSyllables: [String]?
     public let syllable: String?
     public let range: String?
     public let convertsNumbers: Bool?

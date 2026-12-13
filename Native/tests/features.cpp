@@ -1,0 +1,182 @@
+#include <vime/host.h>
+#include <vime/vime.h>
+#include "exclusions.hpp"
+#include "katakana_english.hpp"
+#include "template.hpp"
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+
+#define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x "\n"; std::exit(1); } } while (false)
+
+namespace fs = std::filesystem;
+
+static bool contains(const std::string &s, std::string_view sub) { return s.find(sub) != s.npos; }
+
+static void test_templates() {
+    std::tm tm{};
+    tm.tm_year = 2026 - 1900;
+    tm.tm_mon = 12 - 1;
+    tm.tm_mday = 13;
+    tm.tm_hour = 9;
+    tm.tm_min = 5;
+    tm.tm_sec = 7;
+    tm.tm_wday = 0; // Sunday
+    CHECK(vime::phrase_template::contains_variable("hello {date}"));
+    CHECK(!vime::phrase_template::contains_variable("hello {world}"));
+    CHECK(vime::phrase_template::expand("Today: {date} {time}", tm, false) == "Today: 2026-12-13 09:05");
+    CHECK(vime::phrase_template::expand("{date:yyyy年M月d日(E)}", tm, true) == "2026年12月13日(日)");
+    CHECK(vime::phrase_template::expand("{date:yyyy年M月d日(EEEE)} {time:a h:mm}", tm, false) ==
+          "2026年12月13日(星期日) 上午 9:05");
+    CHECK(vime::phrase_template::expand("{unknown} {date:}", tm, false) == "{unknown} {date:}");
+}
+
+static void test_katakana_english() {
+    vime::KatakanaEnglishTable table;
+    table.parse("H\tタクシー\ttaxi\nH\tコンピューター\tcomputer\nT\ttaxi\tタクシー\nT\tgame\tゲーム\n");
+    CHECK(!table.empty());
+    CHECK(table.hint("タクシー") == "taxi");
+    CHECK(table.first_katakana("Taxi") == "タクシー");
+    CHECK(table.first_katakana("game") == "ゲーム");
+    CHECK(!vime::KatakanaEnglishTable::is_plausible_romaji("たxい"));
+    CHECK(!vime::KatakanaEnglishTable::is_plausible_romaji("こmぷてr"));
+    CHECK(vime::KatakanaEnglishTable::is_plausible_romaji("げめ"));
+    CHECK(vime::KatakanaEnglishTable::is_plausible_romaji("まいl"));
+}
+
+static void test_exclusions_unit() {
+    auto bytes = vime::ExclusionList::encode_table({"alpha", "abc"}, {"xab"});
+    vime::ExclusionList list;
+    CHECK(list.load_bytes(bytes.data(), bytes.size()));
+    CHECK(list.matches("alpha"));
+    CHECK(list.matches("my ALPHA word"));
+    CHECK(list.matches("ＡＬＰＨＡ"));
+    CHECK(list.matches("abc"));
+    // Everyday word "xab" (0..3) cuts through short match "abc" (1..4, len <= 3).
+    CHECK(!list.matches("xabc"));
+    CHECK(!list.matches("normal"));
+}
+
+static void test_host_integration(const char *demo_vdict) {
+    auto tmp = fs::temp_directory_path() / "vime-native-feature-test";
+    std::error_code ec;
+    fs::remove_all(tmp, ec);
+    fs::create_directories(tmp);
+    struct Cleanup {
+        fs::path dir;
+        ~Cleanup() { std::error_code e; fs::remove_all(dir, e); }
+    } cleanup{tmp};
+
+    auto dict_copy = tmp / "native.vdict";
+    fs::copy_file(demo_vdict, dict_copy, fs::copy_options::overwrite_existing);
+    {
+        std::ofstream out(tmp / "KatakanaEnglish.tsv", std::ios::binary);
+        out << "H\tタクシー\ttaxi\nH\tコンピューター\tcomputer\nT\ttaxi\tタクシー\nT\tcomputer\tコンピューター\nT\tgame\tゲーム\n";
+    }
+    {
+        auto bytes = vime::ExclusionList::encode_table({"尼"}, {});
+        std::ofstream out(tmp / "LearningExclusions.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    }
+    {
+        auto bytes = vime::ExclusionList::encode_table({"한글"}, {});
+        std::ofstream out(tmp / "PredictionBlocklistKorean.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    }
+
+    // Prepare a personal store with a {date} template shortcut in Chinese and Japanese.
+    auto store_path = (tmp / "user.vusr").string();
+    {
+        vime_store *raw = nullptr;
+        CHECK(vime_store_open(store_path.c_str(), &raw) == VIME_OK);
+        vime_user_event ev[2]{};
+        ev[0] = {1, VIME_ZH, VIME_REGISTERED, "rqmb", "rq mb", "日期:{date}", 1};
+        ev[1] = {2, VIME_JA, VIME_SHORTCUT, "ひづけ", "ひづけ", "日付:{date:yyyy/MM/dd}", 1};
+        uint32_t applied = 0;
+        CHECK(vime_store_apply(raw, ev, 2, &applied) == VIME_OK && applied == 2);
+        vime_store_close(raw);
+    }
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open_with_store(dict_copy.c_str(), nullptr, store_path.c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0,
+                    uint64_t token = 0, int status = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, token);
+        CHECK(raw);
+        std::string json = raw;
+        CHECK(json.starts_with("{\"status\":" + std::to_string(status) + ","));
+        return json;
+    };
+
+    // 1. User dictionary {date} template expansion in Chinese and Japanese.
+    send("startInput");
+    send("privateInput", "", 0);
+    send("setMode", "", 0, 0);
+    send("setDate", "", 20261213);
+    auto zh_tpl = send("type", "rqmb");
+    CHECK(contains(zh_tpl, "\"text\":\"日期:2026-12-13\""));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"日期:2026-12-13\""));
+
+    send("setMode", "", 1, 0);
+    send("setDate", "", 20261213);
+    auto ja_tpl = send("type", "hiduke");
+    CHECK(contains(ja_tpl, "\"text\":\"日付:2026/12/13\""));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"日付:2026/12/13\""));
+
+    // 2. Japanese time & year/era special candidates (いま / ことし / きょねん / らいねん).
+    CHECK(contains(send("type", "ima"), ":"));
+    send("clearComposition");
+    auto kotoshi = send("type", "kotoshi");
+    CHECK(contains(kotoshi, "\"text\":\"2026年\"") && contains(kotoshi, "\"text\":\"令和8年\""));
+    send("clearComposition");
+    auto kyonen = send("type", "kyonen");
+    CHECK(contains(kyonen, "\"text\":\"2025年\"") && contains(kyonen, "\"text\":\"令和7年\""));
+    send("clearComposition");
+    auto rainen = send("type", "rainen");
+    CHECK(contains(rainen, "\"text\":\"2027年\"") && contains(rainen, "\"text\":\"令和9年\""));
+    send("clearComposition");
+
+    // 3. Japanese KatakanaEnglish loanword candidate + hint.
+    send("configure", "", VIME_PREF_KATAKANA);
+    auto computer = send("type", "computer");
+    CHECK(contains(computer, "\"candidates\":[{\"text\":\"コンピューター\""));
+    CHECK(contains(computer, "\"hint\":\"computer\""));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"コンピューター\""));
+    auto taxi = send("type", "taxi");
+    CHECK(contains(taxi, "\"text\":\"タクシー\"") && contains(taxi, "\"hint\":\"taxi\""));
+    send("clearComposition");
+    send("configure", "", 0);
+    auto comp_off = send("type", "computer");
+    CHECK(!contains(comp_off, "コンピューター"));
+    send("clearComposition");
+
+    // 4. Learning exclusions suppress learning under VIME_PREF_REGION_CN without blocking typing.
+    send("setMode", "", 0, 0);
+    send("configure", "", 0);
+    send("type", "ni");
+    auto learn_ok = send("select", "", 1); // "尼"
+    CHECK(contains(learn_ok, "\"insert\":\"尼\"") && contains(learn_ok, "\"learningRevision\":"));
+    send("configure", "", VIME_PREF_REGION_CN);
+    send("type", "ni");
+    auto learn_suppressed = send("select", "", 1); // "尼"
+    CHECK(contains(learn_suppressed, "\"insert\":\"尼\"") && !contains(learn_suppressed, "\"learningRevision\":"));
+
+    // 5. Prediction blocklist filters unasked Korean completion while preserving direct assembly.
+    send("setMode", "", 2, 0);
+    auto ko = send("type", "ㅎㅏㄴ");
+    CHECK(contains(ko, "\"text\":\"한\"") && !contains(ko, "\"text\":\"한글\""));
+    send("clearComposition");
+}
+
+int main(int argc, char **argv) {
+    CHECK(argc == 2);
+    test_templates();
+    test_katakana_english();
+    test_exclusions_unit();
+    test_host_integration(argv[1]);
+}

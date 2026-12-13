@@ -22,4 +22,6 @@ std::string chinese_literal(const vime_session *session);
 vime_status adjust_range(vime_session *session, int delta);
 std::string kana_range(const vime_session *session);
 std::string kana_suffix(const vime_session *session, uint32_t consumed);
+std::string japanese_raw_keys(const vime_session *session);
+std::vector<std::string> exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit);
 }

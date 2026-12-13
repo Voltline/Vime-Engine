@@ -220,6 +220,53 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                                   VIME_PINYIN_KANJI, word.cost, (strong ? 0 : 3) + result.size()});
                 return result.size() < (strong ? 5 : 2);
             });
+        // Pinyin kanji stem + romaji okurigana/particle suffix (e.g. xieku -> 書く, tushuguanno -> 図書館の).
+        if (result.empty() && original.size() >= 3) {
+            auto common_suffix = [](std::string_view s) {
+                static constexpr std::string_view particles[] = {
+                    "の", "は", "が", "を", "に", "で", "と", "も", "へ",
+                    "から", "まで", "する", "した", "して", "な", "だ", "です", "ます"};
+                for (auto p : particles) if (s == p) return true;
+                return false;
+            };
+            for (size_t split = original.size() - 1; split >= 2 && result.size() < (strong ? 5u : 2u); --split) {
+                auto prefix = original.substr(0, split);
+                auto suffix = original.substr(split);
+                KanaInput okuri;
+                if (!decode(suffix, okuri.keys) || !transcribe(okuri, true) || okuri.kana.empty()) continue;
+                bool pure_hira = std::all_of(okuri.kana.begin(), okuri.kana.end(), [](char32_t c) {
+                    return (c >= U'ぁ' && c <= U'ゖ') || c == U'ー';
+                });
+                if (!pure_hira) continue;
+                const auto suffix_hira = encode(okuri.kana);
+                bool prefix_strong = prefix.find('q') != prefix.npos;
+                for (auto clue : {"xi", "xu", "zh", "lv", "nv", "uang", "iang", "iong"})
+                    prefix_strong |= prefix.find(clue) != prefix.npos;
+                if (!whole) {
+                    for (auto pair : {"ia", "ie", "io", "ua", "ue", "uo"})
+                        prefix_strong |= prefix.find(pair) != prefix.npos;
+                }
+                if (!prefix_strong && !strong && prefix.size() < 4) continue;
+                dict.lookup(jpinyin, prefix, false, false, [&](const Word &word) {
+                    if (!prefix_strong && !strong && word.cost > 5600) return true;
+                    const std::string surface = std::string(word.text) + suffix_hira;
+                    const std::string combined_reading = std::string(word.reading) + suffix_hira;
+                    bool accepted = word.text.size() >= 6 && common_suffix(suffix_hira);
+                    if (!accepted) {
+                        dict.lookup(VIME_JA, combined_reading, false, false, [&](const Word &ja_word) {
+                            if (ja_word.text == surface) { accepted = true; return false; }
+                            return true;
+                        });
+                    }
+                    if (!accepted) return true;
+                    if (std::any_of(result.begin(), result.end(), [&](const auto &r) { return r.text == surface; }))
+                        return true;
+                    result.push_back({surface, combined_reading, VIME_PINYIN_KANJI,
+                                      word.cost + 100, ((prefix_strong || strong) ? 0 : 3) + result.size()});
+                    return result.size() < ((prefix_strong || strong) ? 5u : 2u);
+                });
+            }
+        }
     }
     if (date && (reading == "きょう" || reading == "あした" || reading == "きのう")) {
         const int delta = reading == "きのう" ? -1 : reading == "あした" ? 1 : 0;

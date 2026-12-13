@@ -1052,6 +1052,22 @@ std::string vime::kana_range(const vime_session *s) {
     return reading.substr(0, reading.size() - suffix.size()) + "｜" + suffix;
 }
 
+std::string vime::japanese_raw_keys(const vime_session *s) {
+    if (!s || !s->composition.japanese || s->range) return {};
+    return encode(s->composition.japanese->keys);
+}
+
+std::vector<std::string> vime::exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit) {
+    std::vector<std::string> out;
+    if (!dictionary || key.empty() || !limit) return out;
+    dictionary->data->lookup(emoji, key, false, false, [&](const Word &word) {
+        if (std::find(out.begin(), out.end(), word.text) == out.end())
+            out.emplace_back(word.text);
+        return out.size() < limit;
+    });
+    return out;
+}
+
 extern "C" {
 uint32_t vime_abi_version() { return VIME_ABI_VERSION; }
 

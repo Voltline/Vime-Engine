@@ -17,7 +17,7 @@ struct Options {
 };
 
 struct LocalClock {
-    int year = 1970, month = 1, day = 1, hour = 0, minute = 0, wday = 0;
+    int year = 1970, month = 1, day = 1, hour = 0, minute = 0, second = 0, wday = 0;
 };
 
 inline int month_days(int year, int month) {
@@ -62,7 +62,7 @@ inline LocalClock current_clock(const Options &opt) {
     } else {
         localtime_r(&now, &tm);
     }
-    LocalClock c{tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_wday};
+    LocalClock c{tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_wday};
     if (opt.fixed_date >= 10101 && opt.fixed_date <= 99991231) {
         c.year = int(opt.fixed_date / 10000);
         c.month = int(opt.fixed_date / 100 % 100);
@@ -70,6 +70,19 @@ inline LocalClock current_clock(const Options &opt) {
         c.wday = day_of_week(c.year, c.month, c.day);
     }
     return c;
+}
+
+inline std::tm current_tm(const Options &opt) {
+    auto c = current_clock(opt);
+    std::tm tm{};
+    tm.tm_year = c.year - 1900;
+    tm.tm_mon = c.month - 1;
+    tm.tm_mday = c.day;
+    tm.tm_hour = c.hour;
+    tm.tm_min = c.minute;
+    tm.tm_sec = c.second;
+    tm.tm_wday = c.wday;
+    return tm;
 }
 
 inline uint32_t today_yyyymmdd(const Options &opt) {
@@ -120,5 +133,27 @@ inline std::vector<std::string> chinese_candidates(std::string_view raw, const O
     if (key == "xq" || key == "xingqi") return {std::string("星期") + std::string(w)};
     if (key == "zj" || key == "zhouji") return {std::string(opt.traditional ? "週" : "周") + std::string(w)};
     return {};
+}
+
+inline std::vector<std::string> japanese_candidates(std::string_view reading, const Options &opt) {
+    if (reading.empty()) return {};
+    std::string normalized(reading);
+    if (normalized.back() == 'n') normalized.replace(normalized.size() - 1, 1, "ん");
+    const auto now = current_clock(opt);
+    if (normalized == "いま") {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%02d:%02d", now.hour, now.minute);
+        return {buf};
+    }
+    int year_delta = 0;
+    if (normalized == "ことし") year_delta = 0;
+    else if (normalized == "きょねん") year_delta = -1;
+    else if (normalized == "らいねん") year_delta = 1;
+    else return {};
+    const int year = now.year + year_delta;
+    std::vector<std::string> out{std::to_string(year) + "年"};
+    if (year == 2019) out.emplace_back("令和元年");
+    else if (year > 2019) out.emplace_back("令和" + std::to_string(year - 2018) + "年");
+    return out;
 }
 } // namespace vime::special

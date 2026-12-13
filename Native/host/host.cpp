@@ -14,6 +14,9 @@
 #include "japanese.hpp"
 #include "special.hpp"
 #include "syllables.hpp"
+#include "template.hpp"
+#include "katakana_english.hpp"
+#include "exclusions.hpp"
 #include <charconv>
 #include <optional>
 
@@ -156,13 +159,40 @@ struct vime_host {
     Calibration calibration;
     special::Options special_options;
     bool explicit_date = false;
+    bool learning_suppressed = false;
     std::string left_context;
+    KatakanaEnglishTable katakana_english;
+    ExclusionList learning_exclusions;
+    ExclusionList prediction_blocklist_zh;
+    ExclusionList prediction_blocklist_ja;
+    ExclusionList prediction_blocklist_ko;
     struct LeadingColumn {
         std::string base_input, anchor, picked, applied_input;
         std::vector<std::string> exact, corrections;
         void clear() { *this = {}; }
     } leading;
     bool calibration_loaded = false;
+
+    void load_resources(std::string_view dict_path) {
+        auto slash = dict_path.find_last_of("/\\");
+        if (slash == dict_path.npos) return;
+        std::string dir(dict_path.substr(0, slash));
+        katakana_english.load_file(dir + "/KatakanaEnglish.tsv");
+        learning_exclusions.load_file(dir + "/LearningExclusions.bin");
+        prediction_blocklist_zh.load_file(dir + "/PredictionBlocklist.bin");
+        prediction_blocklist_ja.load_file(dir + "/PredictionBlocklistJapanese.bin");
+        prediction_blocklist_ko.load_file(dir + "/PredictionBlocklistKorean.bin");
+    }
+
+    bool prediction_blocked(std::string_view text) const {
+        if (text.empty()) return false;
+        switch (active()) {
+            case 0: return prediction_blocklist_zh.matches(text);
+            case 1: return prediction_blocklist_ja.matches(text);
+            case 2: return prediction_blocklist_ko.matches(text);
+            default: return false;
+        }
+    }
 
     void sync_date(vime_session *target, uint32_t target_layout) {
         if (!target || (target_layout != VIME_ROMAJI && target_layout != VIME_JA)) return;
@@ -213,14 +243,117 @@ struct vime_host {
             leading.corrections = pinyin::corrected_leading(leading.anchor, leading.exact, 4);
     }
 
+    struct DisplayItem {
+        bool overlay = false;
+        uint32_t native_index = 0;
+        std::string text;
+        std::string reading;
+        uint32_t consumed = 0;
+        uint32_t flags = 0;
+        std::string hint;
+    };
+
     std::vector<std::string> special_candidates() const {
         auto *s = session.get();
-        if (layout != VIME_ZH || !composing() || tail.active() || !caret_at_end(s)) return {};
-        std::string chosen, open_ascii;
-        if (!open_chinese_pinyin(s, chosen, open_ascii) || !chosen.empty()) return {};
+        if (!composing() || tail.active()) return {};
         auto opt = special_options;
         opt.traditional = traditional;
-        return special::chinese_candidates(open_ascii, opt);
+        if (layout == VIME_ZH && caret_at_end(s)) {
+            std::string chosen, open_ascii;
+            if (!open_chinese_pinyin(s, chosen, open_ascii) || !chosen.empty()) return {};
+            return special::chinese_candidates(open_ascii, opt);
+        }
+        if ((layout == VIME_ROMAJI || layout == VIME_JA) && !japanese_raw_keys(s).empty())
+            return special::japanese_candidates(vime_preedit(s), opt);
+        return {};
+    }
+
+    std::vector<DisplayItem> build_display(uint32_t max_items, uint64_t &revision) const {
+        std::vector<DisplayItem> items;
+        if (tail.active() || !max_items) return items;
+        auto *s = session.get();
+        const uint32_t native_total = vime_candidate_count(s);
+        const auto tm = special::current_tm(special_options);
+        const bool is_ja = active() == 1;
+        const bool use_hints = is_ja && (preferences & VIME_PREF_KATAKANA) && !katakana_english.empty();
+        items.reserve(std::min<uint32_t>(native_total, max_items) + 8);
+        for (uint32_t index = 0; index < native_total && items.size() < max_items + 8; ++index) {
+            vime_candidate c{};
+            if (vime_candidate_at(s, index, &c) != VIME_OK) break;
+            revision = c.revision;
+            auto flags = vime_candidate_flags(s, revision, index);
+            if ((flags & (VIME_COMPLETION | VIME_SPELLING | VIME_PARTICLE)) && prediction_blocked(c.text))
+                continue;
+            std::string text(c.text);
+            if ((flags & (VIME_REGISTERED | VIME_SHORTCUT)) && phrase_template::contains_variable(text))
+                text = phrase_template::expand(text, tm, is_ja);
+            std::string hint;
+            if (use_hints) {
+                auto h = katakana_english.hint(text);
+                if (!h.empty()) hint.assign(h);
+            }
+            items.push_back({false, index, std::move(text), c.reading, c.consumed, flags, std::move(hint)});
+        }
+
+        auto has_text = [&](std::string_view value) {
+            return std::any_of(items.begin(), items.end(), [&](const DisplayItem &item) { return item.text == value; });
+        };
+
+        // Japanese KatakanaEnglish loanword overlay (e.g. taxi -> タクシー).
+        if (layout == VIME_ROMAJI && (preferences & VIME_PREF_KATAKANA) && !katakana_english.empty() && composing()) {
+            const auto raw = japanese_raw_keys(s);
+            const auto kata = katakana_english.first_katakana(raw);
+            if (!kata.empty() && !has_text(kata)) {
+                const bool romaji = KatakanaEnglishTable::is_plausible_romaji(vime_preedit(s));
+                if (!romaji || raw.size() >= 4) {
+                    const size_t pos = romaji ? std::min<size_t>(3, items.size()) : 0;
+                    std::string hint(katakana_english.hint(kata));
+                    items.insert(items.begin() + pos,
+                                 DisplayItem{true, 0, std::string(kata), std::string(kata), 0, VIME_LITERAL, std::move(hint)});
+                }
+            }
+        }
+
+        // Date/time/era special conversions.
+        auto specials = special_candidates();
+        if (!specials.empty()) {
+            size_t pos = std::min<size_t>(1, items.size());
+            for (const auto &value : specials) {
+                if (has_text(value)) continue;
+                items.insert(items.begin() + pos++, DisplayItem{true, 0, value, "", 0, VIME_CALENDAR, ""});
+            }
+        }
+
+        // Chinese inline emoji suggestions at slot 3 (4th position).
+        if (active() == 0 && composing() && caret_at_end(s) && !items.empty()) {
+            std::u32string keys;
+            decode(vime_chinese_keys(s), keys);
+            const uint32_t key_count = uint32_t(keys.size());
+            std::vector<std::string> emoji_list;
+            auto collect_emoji = [&](std::string_view key) {
+                if (key.empty() || emoji_list.size() >= 3) return;
+                for (auto &sym : exact_emoji(dict.get(), key, 3)) {
+                    if (emoji_list.size() >= 3) break;
+                    if (hidden(sym) || has_text(sym) ||
+                        std::find(emoji_list.begin(), emoji_list.end(), sym) != emoji_list.end()) continue;
+                    emoji_list.push_back(std::move(sym));
+                }
+            };
+            for (size_t k = 0; k < std::min<size_t>(3, items.size()) && emoji_list.size() < 3; ++k) {
+                if (!items[k].overlay && key_count && items[k].consumed == key_count &&
+                    !items[k].text.empty() && static_cast<unsigned char>(items[k].text[0]) >= 0x80)
+                    collect_emoji(items[k].text);
+            }
+            if (!emoji_list.empty()) {
+                size_t pos = std::min<size_t>(3, items.size());
+                for (auto &sym : emoji_list)
+                    items.insert(items.begin() + pos++, DisplayItem{true, 0, std::move(sym), "", 0, VIME_LITERAL, ""});
+            }
+        }
+
+        if (!revision && !items.empty()) revision = refresh_candidates(s);
+        if (items.size() > max_items) items.resize(max_items);
+        return items;
     }
     std::string calibration_path() const { return store_path.empty() ? "" : store_path + ".touch"; }
     void prepare_calibration() {
@@ -250,6 +383,7 @@ struct vime_host {
         punctuation = -1;
         pad.last = -1;
         receipt = 0;
+        learning_suppressed = false;
         commit_matches = false;
         last_reading.clear();
         original_selection.clear();
@@ -283,7 +417,7 @@ struct vime_host {
         }
         uint64_t event = 0;
         if (!positive_id(arg, event)) return VIME_INVALID_ARGUMENT;
-        if (revision != receipt) return VIME_STALE;
+        if (learning_suppressed || revision != receipt) return VIME_STALE;
         return vime_acknowledge(session.get(), revision, event);
     }
 
@@ -297,30 +431,33 @@ struct vime_host {
             reset();
             return VIME_OK;
         }
-        auto specials = special_candidates();
-        if (!specials.empty()) {
-            const uint32_t insert_at = std::min<uint32_t>(1u, vime_candidate_count(s));
-            if (index >= insert_at && index < insert_at + specials.size()) {
-                edits.insert(specials[index - insert_at]);
-                reset();
-                return VIME_OK;
-            }
-            if (index >= insert_at + specials.size()) index -= uint32_t(specials.size());
+        uint64_t display_rev = 0;
+        auto items = build_display(std::max<uint32_t>(60u, index + 1), display_rev);
+        if (index >= items.size()) return revision ? VIME_STALE : VIME_OUT_OF_RANGE;
+        const auto &picked = items[index];
+        if (picked.overlay) {
+            if (revision && display_rev && revision != display_rev) return VIME_STALE;
+            edits.insert(picked.text);
+            reset();
+            return VIME_OK;
         }
         vime_candidate c{};
-        auto status = vime_candidate_at(s, index, &c);
+        auto status = vime_candidate_at(s, picked.native_index, &c);
         if (status != VIME_OK) return revision ? VIME_STALE : status;
         std::string previous = active() == 1 && !private_input ? vime_preedit(s) : "";
         const char *text = nullptr;
-        status = vime_select(s, revision ? revision : c.revision, index, &text);
+        status = vime_select(s, revision ? revision : c.revision, picked.native_index, &text);
         if (status != VIME_OK) return status;
         original_selection.clear();
         commit_matches = false;
         last_reading = composing() ? "" : std::move(previous);
         receipt = c.revision;
-        inserted = text;
+        std::string committed = (picked.flags & (VIME_REGISTERED | VIME_SHORTCUT)) && !std::string_view(text).empty()
+            ? picked.text : std::string(text);
+        learning_suppressed = (preferences & VIME_PREF_REGION_CN) && learning_exclusions.matches(committed);
+        inserted = committed;
         if (active() == 3) edits.direct(s);
-        else edits.insert(text);
+        else edits.insert(committed);
         highlighted.reset();
         return VIME_OK;
     }
@@ -456,18 +593,17 @@ struct vime_host {
         const bool grid = commit ? arg.starts_with("expanded:") : arg == "expanded";
         vime_candidate c{};
         auto *s = session.get();
-        auto specials = special_candidates();
-        if (!specials.empty()) {
-            const uint32_t insert_at = std::min<uint32_t>(1u, vime_candidate_count(s));
-            if (index >= insert_at && index < insert_at + specials.size()) {
-                if (commit || cmd == "forgetCandidate") return VIME_UNSUPPORTED;
-                edits.fields = ",\"characters\":[]";
-                return VIME_OK;
-            }
-            if (index >= insert_at + specials.size()) index -= uint32_t(specials.size());
+        uint64_t display_rev = 0;
+        auto items = build_display(std::max<uint32_t>(60u, index + 1), display_rev);
+        if (index >= items.size() || (grid && (index >= grid_count || grid_revision != display_rev)) ||
+            (revision && display_rev != revision)) return VIME_STALE;
+        if (items[index].overlay) {
+            if (commit || cmd == "forgetCandidate") return VIME_UNSUPPORTED;
+            edits.fields = ",\"characters\":[]";
+            return VIME_OK;
         }
+        index = items[index].native_index;
         if (vime_candidate_at(s, index, &c) != VIME_OK ||
-            (grid && (index >= grid_count || grid_revision != c.revision)) ||
             (revision && c.revision != revision)) return VIME_STALE;
         if (cmd == "forgetCandidate") {
             auto status = forget_word(s, c.revision, index);
@@ -763,8 +899,8 @@ struct vime_host {
                 return VIME_OK;
             }
             if (tail.active()) return select(0, 0, edits);
-            auto specials = special_candidates();
-            auto n = std::min(60u, vime_candidate_count(s) + uint32_t(specials.size()));
+            uint64_t display_rev = 0;
+            auto n = uint32_t(build_display(60u, display_rev).size());
             if (active() == 1 && n) {
                 vime_rank_freeze(s);
                 highlighted = highlighted ? (*highlighted + 1) % n : live && n > 1 ? 1u : 0u;
@@ -825,13 +961,14 @@ struct vime_host {
                 sync_date(s, layout);
                 return VIME_OK;
             }
-            if (value < 0) return VIME_INVALID_ARGUMENT;
-            auto status = vime_set_date(s, uint32_t(value));
-            if (status == VIME_OK) {
-                explicit_date = true;
-                special_options.fixed_date = uint32_t(value);
+            if (value < 0 || !valid_date(uint32_t(value))) return VIME_INVALID_ARGUMENT;
+            if (layout == VIME_JA || layout == VIME_ROMAJI) {
+                auto status = vime_set_date(s, uint32_t(value));
+                if (status != VIME_OK) return status;
             }
-            return status;
+            explicit_date = true;
+            special_options.fixed_date = uint32_t(value);
+            return VIME_OK;
         }
         if (cmd == "chooseSyllable") {
             if (layout == VIME_ZH && *text) {
@@ -890,42 +1027,27 @@ struct vime_host {
 
     const char *state(const Edits &edits, vime_status status, uint32_t grid_limit) {
         auto *s = session.get();
-        auto specials = special_candidates();
         const uint32_t max_items = grid_limit ? grid_limit : 60u;
-        const uint32_t native_total = tail.active() ? 0u : vime_candidate_count(s);
-        const uint32_t special_at = std::min<uint32_t>(1u, native_total);
         uint32_t n = 0;
         std::string choices, syllables, corrected_syllables;
         std::string display = live ? vime_live_preedit(s) : vime_preedit(s);
         uint64_t revision = 0;
-        auto append_specials = [&] {
-            for (const auto &value : specials) {
-                if (n >= max_items) break;
-                add(choices, "{\"text\":" + quote(value) + ",\"reading\":\"\",\"consumed\":0,\"flags\":"
-                    + std::to_string(VIME_CALENDAR) + "}");
-                ++n;
-            }
-        };
         if (!tail.active()) {
-            if (!specials.empty() && special_at == 0) append_specials();
-            for (uint32_t index = 0; index < native_total && n < max_items; ++index) {
-                vime_candidate c{};
-                if (vime_candidate_at(s, index, &c) != VIME_OK) break;
-                revision = c.revision;
-                auto flags = vime_candidate_flags(s, revision, index);
-                std::string item = "{\"text\":" + quote(c.text) + ",\"reading\":" + quote(c.reading)
-                    + ",\"consumed\":" + std::to_string(c.consumed) + ",\"flags\":" + std::to_string(flags);
-                if (flags & VIME_SPELLING) item += ",\"correction\":true";
-                if (flags & VIME_COMPLETION) item += ",\"suggestion\":true";
-                if (highlighted == index) {
-                    display = c.text + kana_suffix(s, c.consumed);
+            auto items = build_display(max_items, revision);
+            for (uint32_t idx = 0; idx < items.size(); ++idx) {
+                const auto &entry = items[idx];
+                std::string item = "{\"text\":" + quote(entry.text) + ",\"reading\":" + quote(entry.reading)
+                    + ",\"consumed\":" + std::to_string(entry.consumed) + ",\"flags\":" + std::to_string(entry.flags);
+                if (entry.flags & VIME_SPELLING) item += ",\"correction\":true";
+                if (entry.flags & VIME_COMPLETION) item += ",\"suggestion\":true";
+                if (!entry.hint.empty()) item += ",\"hint\":" + quote(entry.hint);
+                if (highlighted == idx) {
+                    display = entry.text + (entry.overlay ? "" : kana_suffix(s, entry.consumed));
                     item += ",\"selected\":true";
                 }
                 add(choices, item + '}');
                 ++n;
-                if (!specials.empty() && index + 1 == special_at) append_specials();
             }
-            if (!revision && !specials.empty()) revision = refresh_candidates(s);
         }
         const char *lock = nullptr;
         if (tail.active()) {
@@ -972,7 +1094,7 @@ struct vime_host {
         response += edits.fields;
         if (receipt && !last_reading.empty() && !composing())
             response += ",\"reconvert\":" + quote(last_reading);
-        if (receipt && pending_learning(s))
+        if (receipt && pending_learning(s) && !learning_suppressed)
             response += ",\"learningRevision\":" + std::to_string(receipt);
         if (active() == 1 || grid_limit) response += ",\"range\":" + quote(kana_range(s));
         if (lock) response += ",\"syllable\":" + quote(lock);
@@ -1207,6 +1329,7 @@ vime_host *vime_host_open_with_store(const char *path, const char *cache, const 
         vime_dictionary *dictionary = nullptr;
         if (vime_dictionary_map_cached(path, cache, &dictionary) != VIME_OK) return nullptr;
         host->dict.reset(dictionary);
+        if (path) host->load_resources(path);
         if (store_path) host->store_path = store_path;
         Edits edits;
         return host->change(0, 0, false, edits) == VIME_OK ? host.release() : nullptr;
