@@ -61,7 +61,8 @@ enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY 
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
        VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024,
        VIME_LEARNED = 2048, VIME_REGISTERED = 4096, VIME_SHORTCUT = 8192, VIME_HOLD_PREFIX = 16384,
-       VIME_FUZZY_RETROFLEX = 32768, VIME_FUZZY_NASAL = 65536, VIME_FUZZY_INITIALS = 131072 };
+       VIME_FUZZY_RETROFLEX = 32768, VIME_FUZZY_NASAL = 65536, VIME_FUZZY_INITIALS = 131072,
+       VIME_KOREAN_ONLY = 262144 };
 
 /* All access to a store and its attached sessions is serial. A NULL path
    creates an in-memory store. NULL attachment (the default) is private:
@@ -122,6 +123,7 @@ const char *vime_live_preedit(const vime_session *session);
 /* Configure an empty session. Nine-key, Shuangpin and Jyutping use raw keys
    by default. VIME_DISPLAY_READING enables spaced readings. In Jyutping
    only explicitly typed tones appear as digits.
+   VIME_KOREAN_ONLY suppresses Latin suggestions in two-set Korean.
    VIME_HOLD_PREFIX keeps a partial Chinese selection in the preedit even
    at the end. Without it, end selections commit the prefix immediately.
    VIME_FUZZY enables all three groups. The individual flags enable only

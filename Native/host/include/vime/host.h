@@ -32,7 +32,8 @@ enum {
     VIME_PREF_SPELLING = 256, VIME_PREF_PINYIN_KANJI = 512, VIME_PREF_KATAKANA = 1024,
     VIME_PREF_ASCII_CHINESE = 2048, VIME_PREF_ASCII_JAPANESE = 4096,
     VIME_PREF_JA_COMMA = 8192, VIME_PREF_JA_PERIOD = 16384,
-    VIME_PREF_REGION_CN = 32768
+    VIME_PREF_REGION_CN = 32768, VIME_PREF_KOREAN_ONLY = 65536,
+    VIME_PREF_UNDO_CONVERSION = 131072
 };
 const char *vime_host_send(vime_host *host, const char *command, int32_t value,
                            int32_t extra, const char *text, uint64_t revision);

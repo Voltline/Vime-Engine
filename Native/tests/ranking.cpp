@@ -64,6 +64,33 @@ static void ranking(vime_dictionary *d) {
         CHECK(vime_preedit(s) == "ni"sv && vime_caret(s) == 2);
     }
     vime_session_destroy(s);
+
+    // Calendar candidates must retain their pre-rerank slots even under heavy
+    // LM penalties so dates are never buried below single-character fallbacks.
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+    CHECK(vime_set_date(s, 20240229) == VIME_OK);
+    CHECK(vime_type(s, "ashita", 6) == VIME_OK);
+    std::vector<uint32_t> cal_slots;
+    std::vector<std::string> cal_texts;
+    const auto ja_count = vime_candidate_count(s);
+    for (uint32_t i = 0; i < ja_count; ++i) {
+        const auto item = at(s, i);
+        if (vime_candidate_flags(s, item.revision, i) & VIME_CALENDAR) {
+            cal_slots.push_back(i);
+            cal_texts.emplace_back(item.text);
+        }
+    }
+    CHECK(cal_slots.size() >= 2 && cal_texts[0] == "2024年3月1日" && cal_texts[1] == "2024/03/01");
+    CHECK(vime_rank_begin(s, 8, 1000000, &batch) == VIME_OK);
+    std::vector<int32_t> ja_scores(batch.count, 0);
+    for (uint32_t slot : cal_slots)
+        if (slot < batch.count) ja_scores[slot] = INT32_MAX;
+    CHECK(vime_rank_finish(s, batch.revision, ja_scores.data(), batch.count) == VIME_OK);
+    for (size_t k = 0; k < cal_slots.size(); ++k) {
+        if (cal_slots[k] >= batch.count) continue;
+        CHECK(at(s, cal_slots[k]).text == cal_texts[k]);
+    }
+    vime_session_destroy(s);
 }
 
 // The same immutable dictionary backs four languages. On every step compare

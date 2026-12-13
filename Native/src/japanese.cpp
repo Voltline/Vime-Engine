@@ -1,4 +1,5 @@
 #include "japanese.hpp"
+#include <cstdio>
 #include <unordered_map>
 
 namespace vime {
@@ -116,7 +117,7 @@ bool valid_date(uint32_t date) {
            day >= 1 && int(day) <= month_length(date / 10000, month);
 }
 
-static std::string date_text(uint32_t date, int delta) {
+static std::string date_text(uint32_t date, int delta, bool slash = false) {
     int year = int(date / 10000), month = int(date / 100 % 100), day = int(date % 100) + delta;
     if (day > month_length(year, month)) {
         day = 1;
@@ -124,6 +125,11 @@ static std::string date_text(uint32_t date, int delta) {
     } else if (!day) {
         if (!--month) { --year; month = 12; }
         day = month_length(year, month);
+    }
+    if (slash) {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%04d/%02d/%02d", year, month, day);
+        return buf;
     }
     return std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
 }
@@ -218,6 +224,7 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
     if (date && (reading == "きょう" || reading == "あした" || reading == "きのう")) {
         const int delta = reading == "きのう" ? -1 : reading == "あした" ? 1 : 0;
         result.push_back({date_text(date, delta), reading, VIME_CALENDAR, 5000, 2});
+        result.push_back({date_text(date, delta, true), reading, VIME_CALENDAR, 5001, 3});
     }
     if (std::all_of(input.keys.begin(), input.keys.end(), japanese_digit)) {
         std::u32string wide, narrow, numerals;

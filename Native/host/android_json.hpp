@@ -104,6 +104,26 @@ public:
         return string;
     }
 
+    std::optional<int> optional_int(jobject object, const char *name) {
+        if (!object) return {};
+        auto has = method(object_type, "has", "(Ljava/lang/String;)Z");
+        auto label = require(env->NewStringUTF(name));
+        bool present = env->CallBooleanMethod(object, has, label);
+        if (env->ExceptionCheck()) {
+            env->DeleteLocalRef(label);
+            throw VIME_INVALID_INPUT;
+        }
+        if (!present) {
+            env->DeleteLocalRef(label);
+            return {};
+        }
+        auto get = method(object_type, "optInt", "(Ljava/lang/String;I)I");
+        int value = env->CallIntMethod(object, get, label, 0);
+        env->DeleteLocalRef(label);
+        if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+        return value;
+    }
+
     std::string keys(vime_host *host, Text text) {
         SwipeMap custom;
         if (auto swipes = optional_object("swipes")) {
@@ -123,6 +143,8 @@ public:
             if (boolean(flags, key, fallback)) bits |= bit;
         };
         apply("vime.liveConversion", VIME_PREF_LIVE);
+        apply("vime.undoConversionOnBackspace", VIME_PREF_UNDO_CONVERSION);
+        if (!boolean(flags, "vime.koreanEnglish", true)) bits |= VIME_PREF_KOREAN_ONLY;
         apply("vime.fullWidthSpace", VIME_PREF_WIDE_SPACE);
         apply("vime.traditionalChinese", VIME_PREF_TRADITIONAL);
         apply("vime.traditionalChineseTraditionalLayouts", VIME_PREF_TRADITIONAL_LAYOUTS, true);
@@ -141,6 +163,15 @@ public:
         }
         if (optional_string(root, "region", text) == "CN") bits |= VIME_PREF_REGION_CN;
         return bits;
+    }
+
+    std::pair<bool, bool> model_preferences(Text text) {
+        auto get = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
+        auto flags = field(root, get, "bool");
+        const bool zh = boolean(flags, "vime.chineseLanguageModel", true);
+        auto ranking = optional_string(optional_object("string"), "vime.candidateRanking", text);
+        const bool ja = !ranking || *ranking == "languageModel";
+        return {zh, ja};
     }
 
     double scalar(jobject obj, const char *key, double fallback = NAN) {

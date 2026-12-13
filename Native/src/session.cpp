@@ -114,8 +114,10 @@ struct Composition {
     }
     void update_korean(const Dictionary &dict, Hangul next, bool pad) {
         std::vector<Path> candidates;
-        for (auto &item : next.compose(dict, pad))
+        for (auto &item : next.compose(dict, pad)) {
+            if ((options & VIME_KOREAN_ONLY) && (item.flags & VIME_MIXED_ENGLISH)) continue;
             candidates.push_back({item.cost, std::move(item.text), std::move(item.reading), item.flags});
+        }
         choices = std::move(candidates);
         hangul = std::move(next);
     }
@@ -811,8 +813,27 @@ std::pair<std::string, std::string> vime::selection_reading(const vime_session *
     auto &dict = *s->dictionary;
     if (chinese_layout(s->language)) {
         auto simplified = convert(dict, text, VIME_SIMPLIFIED);
-        auto reading = retype(dict, VIME_ZH, simplified, true);
-        return {std::move(simplified), std::move(reading)};
+        auto best = retype_scored(dict, VIME_ZH, simplified, true);
+        std::u32string simp_chars;
+        if (decode(simplified, simp_chars)) {
+            const uint32_t char_count = uint32_t(simp_chars.size());
+            // Taiwan uses 著 for both 著 and 着. Compare word segmentation and
+            // cost when substituting 著 -> 着, keeping 著 on ties or isolated chars.
+            size_t pos = 0;
+            while ((pos = simplified.find("著", pos)) != simplified.npos) {
+                std::string alternate = simplified;
+                alternate.replace(pos, 3, "着");
+                auto other = retype_scored(dict, VIME_ZH, alternate, true);
+                if (!other.keys.empty() &&
+                    (best.keys.empty() || other.words < best.words ||
+                     (other.words == best.words && other.words < char_count && other.cost < best.cost))) {
+                    simplified = std::move(alternate);
+                    best = std::move(other);
+                }
+                pos += 3;
+            }
+        }
+        return {std::move(simplified), std::move(best.keys)};
     }
     if (s->language == VIME_JA || s->language == VIME_ROMAJI) {
         auto reading = retype(dict, VIME_JA, text);
@@ -1256,6 +1277,8 @@ vime_status vime_set_options(vime_session *s, uint32_t flags) {
             return VIME_INVALID_ARGUMENT;
     } else if (chinese_layout(s->language)) {
         if (flags & ~VIME_HOLD_PREFIX) return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_KOREAN) {
+        if (flags & ~VIME_KOREAN_ONLY) return VIME_INVALID_ARGUMENT;
     } else if (s->language == VIME_ROMAJI) {
         if (flags & ~(VIME_MIXED_ENGLISH | VIME_PINYIN_KANJI)) return VIME_INVALID_ARGUMENT;
     } else return VIME_INVALID_ARGUMENT;
@@ -1547,10 +1570,21 @@ vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *
             return true;
         });
         if (ordered.size() < count) return VIME_STALE;
-        for (uint32_t i = 0; i < count; ++i)
-            ordered[i].cost = uint32_t(std::clamp<int64_t>(int64_t(ordered[i].cost) + adjustments[i], 0, UINT32_MAX));
-        std::stable_sort(ordered.begin(), ordered.begin() + count,
+        std::vector<Path> movable;
+        movable.reserve(count);
+        for (uint32_t i = 0; i < count; ++i) {
+            if (ordered[i].flags & VIME_CALENDAR) continue;
+            auto item = ordered[i];
+            item.cost = uint32_t(std::clamp<int64_t>(int64_t(item.cost) + adjustments[i], 0, UINT32_MAX));
+            movable.push_back(std::move(item));
+        }
+        std::stable_sort(movable.begin(), movable.end(),
                          [](const Path &a, const Path &b) { return a.cost < b.cost; });
+        size_t cursor = 0;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (ordered[i].flags & VIME_CALENDAR) continue;
+            ordered[i] = std::move(movable[cursor++]);
+        }
         if (Clock::now() >= rank.deadline) return VIME_STALE;
         // Replace only the first group. Preserve any pending direct edit
         // and undo receipt, which belong to the input transaction.

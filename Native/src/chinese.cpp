@@ -55,10 +55,11 @@ std::string convert(const Dictionary &dict, std::string_view text, uint32_t scri
     return result;
 }
 
-std::string retype(const Dictionary &dict, uint32_t language, std::string_view text, bool reading) {
+RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::string_view text, bool reading) {
     if (language == VIME_SHUANGPIN && dict.uses_scheme()) {
-        auto phonetic = retype(dict, VIME_ZH, text, true);
-        return reading ? phonetic : dict.encode_reading(phonetic);
+        auto phonetic = retype_scored(dict, VIME_ZH, text, true);
+        if (!reading && !phonetic.keys.empty()) phonetic.keys = dict.encode_reading(phonetic.keys);
+        return phonetic;
     }
     std::u32string symbols;
     if (text.empty() || text.size() > 4 * max_input || !decode(text, symbols) ||
@@ -66,9 +67,9 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
     const auto offsets = boundaries(text);
     // A cheap suffix can have a high cost at a word boundary. Preserve the
     // best path for each right class until the following word is known.
-    struct Match { uint64_t cost; uint32_t right; std::string keys; };
+    struct Match { uint64_t cost; uint32_t right; uint32_t words; std::string keys; };
     std::vector<std::vector<Match>> best(offsets.size());
-    best[0].push_back({0, 0, {}});
+    best[0].push_back({0, 0, 0, {}});
     for (size_t i = 0; i + 1 < offsets.size(); ++i) {
         if (best[i].empty()) continue;
         for (size_t j = i + 1; j < offsets.size(); ++j) {
@@ -84,18 +85,19 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
                 auto it = std::find_if(best[j].begin(), best[j].end(), [&](const Match &entry) {
                     return entry.right == right;
                 });
-                for (const auto &prefix : best[i]) {
-                    auto cost = prefix.cost + word.cost;
+                for (const auto &prev : best[i]) {
+                    auto cost = prev.cost + word.cost;
                     if (japanese) {
-                        cost += dict.transition(prefix.right, word.left());
+                        cost += dict.transition(prev.right, word.left());
                         if (j + 1 == offsets.size()) cost += dict.transition(right, 0);
                     }
                     if (it != best[j].end() && it->cost <= cost) continue;
-                    auto keys = prefix.keys;
+                    auto keys = prev.keys;
                     if (reading && language == VIME_ZH && !keys.empty()) keys += ' ';
                     keys += reading ? word.reading : word.key;
-                    if (it == best[j].end()) it = best[j].emplace(it, Match{cost, right, std::move(keys)});
-                    else *it = Match{cost, right, std::move(keys)};
+                    if (it == best[j].end())
+                        it = best[j].emplace(it, Match{cost, right, prev.words + 1, std::move(keys)});
+                    else *it = Match{cost, right, prev.words + 1, std::move(keys)};
                 }
                 return true;
             });
@@ -103,8 +105,13 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
         }
     }
     if (best.back().empty()) return {};
-    return std::min_element(best.back().begin(), best.back().end(),
-        [](const auto &a, const auto &b) { return a.cost < b.cost; })->keys;
+    auto win = std::min_element(best.back().begin(), best.back().end(),
+        [](const auto &a, const auto &b) { return a.cost < b.cost; });
+    return {win->keys, win->cost, win->words};
+}
+
+std::string retype(const Dictionary &dict, uint32_t language, std::string_view text, bool reading) {
+    return retype_scored(dict, language, text, reading).keys;
 }
 
 std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input, uint32_t options) {

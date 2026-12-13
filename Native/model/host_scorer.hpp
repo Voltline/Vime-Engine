@@ -6,37 +6,53 @@
 #include <memory>
 
 namespace vime {
-// Owned by one worker. Reuse the tokenizer and inference cache within one
-// field. Switching languages releases the previous model before opening one.
+// Owned by one worker. Keeps optional Chinese and Japanese scorers so both can
+// be preloaded and queried without unloading the other during mixed input.
 class HostScorer {
-    std::unique_ptr<vime_scorer, decltype(&vime_scorer_close)> model{nullptr, vime_scorer_close};
-    uint32_t language = 0;
+    using Handle = std::unique_ptr<vime_scorer, decltype(&vime_scorer_close)>;
+    Handle zh{nullptr, vime_scorer_close};
+    Handle ja{nullptr, vime_scorer_close};
+
+    Handle &slot(uint32_t language) { return language == VIME_JA ? ja : zh; }
+    const Handle &slot(uint32_t language) const { return language == VIME_JA ? ja : zh; }
+
 public:
     void release() {
-        model.reset();
-        language = 0;
+        zh.reset();
+        ja.reset();
+    }
+    void release(uint32_t language) {
+        if (language == VIME_ZH || language == VIME_JA) slot(language).reset();
     }
     void reset() {
-        if (model) vime_scorer_reset(model.get());
+        if (zh) vime_scorer_reset(zh.get());
+        if (ja) vime_scorer_reset(ja.get());
+    }
+    bool ready(uint32_t language) const {
+        return (language == VIME_ZH || language == VIME_JA) && static_cast<bool>(slot(language));
+    }
+    bool preload(const std::string &directory, uint32_t language) {
+        if (directory.empty() || (language != VIME_ZH && language != VIME_JA)) return false;
+        auto &target = slot(language);
+        if (target) return true;
+        const bool japanese = language == VIME_JA;
+        auto file = directory + (japanese ? "/TinyJapaneseV6" : "/TinyChineseV2")
+            + "KVBatchV4FP32KVINT8.mlmodelc/model.vimeml";
+        auto tokens = directory + (japanese ? "/VimeJapaneseTokenizerV6.model" : "/VimeChineseTokenizerV1.model");
+        vime_scorer *raw = nullptr;
+        if (vime_scorer_open(language, file.c_str(), tokens.c_str(), &raw) != VIME_OK) return false;
+        target.reset(raw);
+        return true;
     }
     std::vector<int32_t> score(const std::string &directory, const RankInput &job, const std::string &context) {
         if (job.candidates.size() < 2 || job.candidates.size() > 8 ||
             (job.language != VIME_ZH && job.language != VIME_JA)) return {};
-        if (language != job.language) {
-            release();
-            const bool ja = job.language == VIME_JA;
-            auto file = directory + (ja ? "/TinyJapaneseV6" : "/TinyChineseV2")
-                + "KVBatchV4FP32KVINT8.mlmodelc/model.vimeml";
-            auto tokens = directory + (ja ? "/VimeJapaneseTokenizerV6.model" : "/VimeChineseTokenizerV1.model");
-            vime_scorer *raw = nullptr;
-            if (vime_scorer_open(job.language, file.c_str(), tokens.c_str(), &raw) != VIME_OK) return {};
-            model.reset(raw);
-            language = job.language;
-        }
+        if (!preload(directory, job.language)) return {};
+        auto *model = slot(job.language).get();
         std::vector<const char *> items;
         for (auto &text : job.candidates) items.push_back(text.c_str());
         std::vector<float> values(items.size());
-        if (vime_scorer_score(model.get(), context.c_str(), job.reading.c_str(), items.data(),
+        if (vime_scorer_score(model, context.c_str(), job.reading.c_str(), items.data(),
                               uint32_t(items.size()), values.data()) != VIME_OK) return {};
         const auto best = *std::max_element(values.begin(), values.end());
         std::vector<int32_t> costs;

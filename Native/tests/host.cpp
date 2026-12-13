@@ -388,4 +388,36 @@ int main(int argc, char **argv) {
         send("select", "", 0, 0, before, 5);
         CHECK(contains(send("state"), "\"edits\":[]"));
     }
+
+    // Leading pinyin syllable column: repeated picks preserve options, fuzzy
+    // corrections are exposed, and shuangpin suppresses the column.
+    send("startInput");
+    send("setMode", "", 0, 0);
+    auto xian = send("type", "xianren");
+    CHECK(contains(xian, "\"syllables\":[\"xian\",\"xia\",\"xi\""));
+    auto pick_xi = send("chooseSyllable", "xi");
+    CHECK(contains(pick_xi, "\"syllables\":[\"xian\",\"xia\",\"xi\""));
+    CHECK(contains(pick_xi, "\"preedit\":\"xi'anren\""));
+    auto pick_xia = send("chooseSyllable", "xia");
+    CHECK(contains(pick_xia, "\"syllables\":[\"xian\",\"xia\",\"xi\""));
+    CHECK(contains(pick_xia, "\"preedit\":\"xia'nren\""));
+    send("clearComposition");
+    auto zifu = send("type", "zifu");
+    CHECK(contains(zifu, "\"correctedSyllables\":[") && contains(zifu, "\"zhi\""));
+    auto zhi_pick = send("chooseSyllable", "zhi");
+    CHECK(contains(zhi_pick, "\"preedit\":\"zhi'fu\""));
+    send("clearComposition");
+    send("setMode", "", 0, 2);
+    CHECK(contains(send("type", "xianren"), "\"syllables\":[]"));
+    send("clearComposition");
+
+    // Chinese special date/time conversions (suppressed when caret is mid-word).
+    send("setMode", "", 0, 0);
+    auto rq = send("type", "rq");
+    CHECK(contains(rq, "年") && contains(rq, "月") && contains(rq, "日"));
+    send("moveCaret", "", 1);
+    CHECK(!contains(send("state"), "年"));
+    send("clearComposition");
+    CHECK(contains(send("type", "sj"), ":"));
+    send("clearComposition");
 }

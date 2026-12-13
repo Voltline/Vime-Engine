@@ -247,6 +247,8 @@ std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
 #if defined(VIME_MODEL) && defined(__ANDROID__)
 vime::AndroidRanker ranker;
 std::string model_root;
+bool zh_model_enabled = true;
+bool ja_model_enabled = true;
 
 jstring publish(JNIEnv *env, uint64_t generation, uint64_t revision, std::span<const int32_t> costs) {
     std::lock_guard lock(owner);
@@ -273,6 +275,17 @@ jstring schedule(JNIEnv *env, jint budget, std::string_view input) {
     }
     return env->ExceptionCheck() ? nullptr :
         result(env, ("{\"status\":" + std::to_string(status) + "}").c_str());
+}
+
+void auto_schedule(JNIEnv *env, vime_host *host) {
+    if (model_root.empty()) return;
+    const auto lang = vime::ranking_language(host);
+    if (!((lang == VIME_ZH && zh_model_enabled) || (lang == VIME_JA && ja_model_enabled))) return;
+    vime::RankInput job;
+    if (vime::rank_input(host, 0, 500000, job) != VIME_OK) return;
+    auto ctx = vime::ranking_context(host);
+    if (ctx.size() > 1024) ctx = ctx.substr(ctx.size() - 1024);
+    if (ranker.open(env, publish)) ranker.enqueue(std::move(job), model_root, std::string(ctx));
 }
 #endif
 
@@ -309,7 +322,11 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
                     req.reading = text(env, json.string("reading"));
                 }
                 if (req.operation == "import") req.data = text(env, json.string("data"));
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+                return result(env, vime::learned_words(host, req, ranker.ja_ready(), ranker.zh_ready()).c_str());
+#else
                 return result(env, vime::learned_words(host, req).c_str());
+#endif
             } catch (...) {
                 return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{\"error\":\"learningStore\"}");
             }
@@ -319,6 +336,9 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
             pending_learning = false;
             auto frame = vime_host_send(host, "startInput", 0, 0, "", 0);
             if (allow && frame) frame = vime_host_send(host, "privateInput", 0, 0, "", 0);
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+            if (allow) ranker.preload(env, publish, model_root, zh_model_enabled, ja_model_enabled);
+#endif
             return result(env, frame);
         }
         if (key != "setPreferences" && key != "keyInfo" && key != "setMode" && key != "state")
@@ -331,7 +351,19 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key == "setPreferences") {
             vime::AndroidJSON json(env, argument);
             const int bits = json.preferences(text);
-            auto scheme = json.optional_string(json.optional_object("string"), "vime.shuangpinScheme", text);
+            auto strings = json.optional_object("string");
+            auto scheme = json.optional_string(strings, "vime.shuangpinScheme", text);
+            auto date_fmt = json.optional_string(strings, "vime.chineseDateFormat", text).value_or("chinese");
+            auto time_fmt = json.optional_string(strings, "vime.chineseTimeFormat", text).value_or("colon");
+            auto offset = json.optional_int(json.root, "offsetSeconds");
+            vime::set_special_options(host, std::move(date_fmt), std::move(time_fmt),
+                                      offset.has_value(), offset.value_or(0));
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+            auto [want_zh, want_ja] = json.model_preferences(text);
+            zh_model_enabled = want_zh;
+            ja_model_enabled = want_ja;
+            ranker.preload(env, publish, model_root, zh_model_enabled, ja_model_enabled);
+#endif
             return result(env, vime_host_send(host, "configure", bits, 0, scheme ? scheme->c_str() : "", 0));
         }
         if (key == "glide") return result(env, vime::AndroidJSON(env, argument).glide(host).c_str());
@@ -361,7 +393,14 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key == "hanReading" || key == "kanaReading")
             return result(env, vime::lookup_reading(host, key == "kanaReading", input).c_str());
         if (key == "contraction") return result(env, vime::contraction(input).c_str());
-        return result(env, vime_host_send(host, key.c_str(), value, extra, input.c_str(), 0));
+        auto frame = vime_host_send(host, key.c_str(), value, extra, input.c_str(), 0);
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+        if (frame && (key == "type" || key == "backspace" || key == "kana" || key == "kanaModifier" ||
+            key == "kanaUndo" || key == "select" || key == "selectExpanded" || key == "chooseSyllable" ||
+            key == "setRange" || key == "adjustRange"))
+            auto_schedule(env, host);
+#endif
+        return result(env, frame);
     } catch (...) { return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{}"); }
 }
 }
@@ -390,6 +429,8 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
 #if defined(VIME_MODEL) && defined(__ANDROID__)
         ranker.invalidate(true);
         model_root = directory;
+        zh_model_enabled = true;
+        ja_model_enabled = true;
 #endif
         current.swap(host);
         return JNI_TRUE;

@@ -429,7 +429,7 @@ public final class AndroidHost {
         state(NativeEngine.call("privateInput", 0, ""));
         state(NativeEngine.setMode(0, 0));
         state(NativeEngine.startInput());
-        check(NativeEngine.call("hanReading", 0, "你好").equals("你好\nni hao"));
+        check(NativeEngine.call("hanReading", 0, "你好").equals("你好\nnihao"));
         check(state(NativeEngine.call("selectionReading", 0, selection)).getString("reading").equals("ni hao"));
         preedit(NativeEngine.call("selectionReading", 1, selection), "nihao", 5);
         check(commit(NativeEngine.call("restoreSelection", 0, "你好")).equals("你好"));

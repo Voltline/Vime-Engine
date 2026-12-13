@@ -13,7 +13,7 @@
 
 UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使用独立包名、真实键盘控制器和 `EditText`。正式切换还要验证跨进程输入框、扩展内存压力、后台恢复、升级与[数据回退](../Native/README.md#整组迁移与回退演练)。
 
-原生宿主已提供 [Android 触点纠偏](../Native/README.md#android-触点纠偏)、[用户词典](../Native/README.md#android-用户词典)、[学习记录](../Native/README.md#android-学习记录)和[设置备份](../Native/README.md#设置备份)。导入旧词典后按内容生成标识，客户端应重新读取列表。登记词与学习记录分开迁移。Android 日语导入同时接受旧 Shift_JIS 文本和 macOS 导出的 XML、二进制属性列表。导入后核对新增和跳过数量。
+原生宿主已提供 [Android 触点纠偏](../Native/README.md#android-触点纠偏)、[用户词典](../Native/README.md#android-用户词典)、[学习记录](../Native/README.md#android-学习记录)和[设置备份](../Native/README.md#设置备份)。导入旧词典或保存登记词典后会保留已有词条的 UUID，新建词条才按内容生成标识，客户端应重新读取列表。登记词与学习记录分开迁移。Android 日语导入同时接受旧 Shift_JIS 文本和 macOS 导出的 XML、二进制属性列表。导入后核对新增和跳过数量。
 
 数字栏读取日语会话的 `convertsNumbers` 和 `numberForms`。中文逐键输入可进入[金额与混输](../Native/README.md#中文金额与字母数字混输)，在金额输入期间按 `compositionSymbols` 判断小数点能否继续组字。
 

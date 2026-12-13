@@ -4,6 +4,12 @@
 namespace vime {
 bool chinese_layout(uint32_t language);
 std::string convert(const Dictionary &dict, std::string_view text, uint32_t script);
+struct RetypeResult {
+    std::string keys;
+    uint64_t cost = 0;
+    uint32_t words = 0;
+};
+RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::string_view text, bool reading = false);
 std::string retype(const Dictionary &dict, uint32_t language, std::string_view text, bool reading = false);
 struct Correction {
     Word word;

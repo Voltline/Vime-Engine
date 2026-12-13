@@ -112,7 +112,8 @@ struct LearnedRequest {
             (language == "ja" && k.language == VIME_JA) || (language == "ko" && k.language == VIME_KOREAN));
     }
 
-    std::string run(Personal &store, const vime_dictionary *dictionary) const {
+    std::string run(Personal &store, const vime_dictionary *dictionary,
+                    bool ja_ready = false, bool zh_ready = false) const {
         if (language == "zh" && operation == "import") return import_learned(store, dictionary, data);
         if (language != "zh" && language != "ja" && language != "ko" &&
             !(language == "all" && (operation == "summary" || operation == "clear"))) throw VIME_INVALID_INPUT;
@@ -142,7 +143,8 @@ struct LearnedRequest {
         }
         if (operation == "summary")
             return "{\"dictionary\":" + std::to_string(registered.size()) + ",\"learned\":" + std::to_string(rows.size())
-                + ",\"paused\":false,\"ja\":false,\"zh\":false}";
+                + ",\"paused\":false,\"ja\":" + (ja_ready ? "true" : "false")
+                + ",\"zh\":" + (zh_ready ? "true" : "false") + "}";
         if (operation != "list" && operation != "export") throw VIME_INVALID_INPUT;
         std::string output;
         if (operation == "export" && language == "zh") output = "# Rime user dictionary export\n";

@@ -7,6 +7,10 @@
 namespace vime {
 void observe_document(vime_host *host, std::string id, std::string before, std::string after);
 std::string_view document_before(const vime_host *host);
+std::string_view ranking_context(const vime_host *host);
+uint32_t ranking_language(const vime_host *host);
+void set_special_options(vime_host *host, std::string date_format, std::string time_format,
+                         bool has_offset, int offset_seconds);
 void document_clusters(vime_host *host, std::vector<std::string> clusters);
 struct Management {
     const vime_dictionary *dictionary;
@@ -15,7 +19,8 @@ struct Management {
 Management management(vime_host *host);
 void reload_management(vime_host *host);
 struct LearnedRequest;
-std::string learned_words(vime_host *host, const LearnedRequest &request);
+std::string learned_words(vime_host *host, const LearnedRequest &request,
+                          bool ja_ready = false, bool zh_ready = false);
 using SwipeMap = std::map<char, std::string>;
 std::string resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
                         std::span<const KeyBody> keys, bool prior, std::string_view held, int interval);
