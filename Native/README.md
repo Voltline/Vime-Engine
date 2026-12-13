@@ -253,6 +253,19 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 `englishWord` 查询独立于当前输入，返回最多三个按词频排序的前缀补全、两个完整英文关键词对应的表情，以及可选的 `contraction`。`Dont` 和 `DONT` 分别修正为 `Don't` 和 `DON'T`，`cant` 保留原样。Swift 可直接读帧中的 `contraction`。Android 的 `NativeEngine.call("contraction", 0, word)` 直接返回替换字符串，无需替换时返回空串。
 
+### iOS 标记文本测试
+
+[UIKit 测试应用](tests/ios/HostProbe.swift) 使用指定 Vime 提交中的 `KeyboardHostConnection`、`KeyboardPreedit` 和编辑类型。将新引擎返回的编辑与选区应用到 `UITextView`，逐步核对文字、标记状态与 UTF-16 选区。构建使用 arm64 模拟器库和临时签名，在新目录保留客户端版本及链接清单。
+
+```sh
+revision=f68fa7c19c156e57dcbf23a365acacce2059fe9a
+bash Native/tests/ios/build.sh "$VIME_IOS" "$revision" "$dir/sim" "$dir/all.vdict" "$dir/uikit"
+bash Native/tests/ios/run.sh "$dir/uikit"
+simlease history --agent vime-native-host --limit 2
+```
+
+运行脚本通过 `simlease` 租用模拟器。仅安装本次随机包名的应用，分别在首次启动和重启后验证中文中间编辑、双拼、九宫格、日语分段上屏、韩语退格、英文直输及多次切换输入框。退出时卸载应用并归还设备。输入框与引擎在同一进程，键盘扩展与其他应用之间的远程代理时序仍需单独验证。
+
 ### Android 键盘控制器仪器测试
 
 [构建脚本](tests/android/build.sh) 从指定的 Vime-Android 提交导出应用源码到全新临时目录，使用该版本的 `KeyboardController`、`NativeEngine`、`EngineData` 和 Android `EditText`。不改客户端工作区。包名固定为 `com.voltline.vime.nativeprobe`，只能在指定的空闲 Android 模拟器测试。脚本要求 Gradle 离线缓存、arm64-v8a、`ANDROID_HOME`、`ANDROID_NDK_HOME`、`adb` 和 `aapt`。使用上一节启用 JNI 与共享 C++ 运行时的构建目录。
