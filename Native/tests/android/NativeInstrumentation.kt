@@ -68,6 +68,30 @@ class NativeInstrumentation : Instrumentation() {
         }
     }
 
+    private fun selection(language: Int, word: String, reading: String) {
+        ui {
+            field(language)
+            editor.view.setText(word)
+            editor.view.setSelection(0, word.length)
+            keyboard.selectionChanged(0, word.length)
+        }
+        var found = false
+        val deadline = android.os.SystemClock.elapsedRealtime() + 7000
+        while (!found && android.os.SystemClock.elapsedRealtime() < deadline) {
+            Thread.sleep(40)
+            ui { found = keyboard.selectedForConversion == word }
+        }
+        check(found) { "No selection reading for $word" }
+        ui {
+            keyboard.convertSelection()
+            expect(reading)
+            keyboard.restoreSelection()
+            expect(word)
+            check(!keyboard.composing)
+        }
+        report.appendLine("Reconverted and restored $word")
+    }
+
     private fun exercise() {
         field(0)
         keyboard.literal("𠮷")
@@ -147,6 +171,8 @@ class NativeInstrumentation : Instrumentation() {
                 ui { ready = keyboard.ready }
             }
             ui { exercise() }
+            selection(0, "你好", "nihao")
+            selection(1, "日本語", "にほんご")
             report.appendLine("NATIVE PROBE PASSED")
             result = Activity.RESULT_OK
         } catch (failure: Throwable) {

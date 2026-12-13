@@ -36,6 +36,7 @@ public struct NativeFrame: Decodable, Sendable {
     public let contraction: String?
     public let learningRevision: UInt64?
     public let forget: String?
+    public let reconvert: String?
     public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
 }
 

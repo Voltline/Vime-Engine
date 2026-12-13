@@ -720,6 +720,28 @@ struct vime_session {
     }
 };
 
+std::pair<std::string, std::string> vime::selection_reading(const vime_session *s, std::string_view text) {
+    std::u32string characters;
+    if (text.empty() || text.size() > 120 || !decode(text, characters) || characters.size() > 30) return {};
+    auto &dict = *s->dictionary;
+    if (chinese_layout(s->language)) {
+        auto simplified = convert(dict, text, VIME_SIMPLIFIED);
+        auto reading = retype(dict, VIME_ZH, simplified, true);
+        return {std::move(simplified), std::move(reading)};
+    }
+    if (s->language == VIME_JA || s->language == VIME_ROMAJI) {
+        auto reading = retype(dict, VIME_JA, text);
+        if (reading.empty() && std::all_of(characters.begin(), characters.end(), [](char32_t c) {
+                return (c >= U'ぁ' && c <= U'ゖ') || (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
+            })) {
+            for (auto &c : characters) if (c >= U'ァ' && c <= U'ヶ') c -= 0x60;
+            reading = encode(characters);
+        }
+        return {std::string(text), std::move(reading)};
+    }
+    return {};
+}
+
 bool vime::pending_learning(const vime_session *s) {
     return s->store && s->receipt && s->receipt->selection && !s->receipt->acknowledgement;
 }

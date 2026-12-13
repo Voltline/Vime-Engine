@@ -2,12 +2,16 @@
 #include <vime/host.h>
 #include "dictionary.hpp"
 #include "english.hpp"
+#include "android_json.hpp"
 #include <mutex>
 
 namespace {
 using Host = std::unique_ptr<vime_host, decltype(&vime_host_close)>;
 Host current{nullptr, vime_host_close};
 std::mutex owner;
+// The Android controller announces the next field's privacy before startInput.
+// Consume that announcement once, never carry it across actual key events.
+bool pending_learning = false;
 
 // JNI modified UTF-8 encodes surrogate halves independently. Convert from
 // the UTF-16 API instead, including supplementary emoji and CJK characters.
@@ -31,7 +35,16 @@ std::string text(JNIEnv *env, jstring value) {
 
 jstring result(JNIEnv *env, const char *json) {
     std::u32string decoded;
-    if (!json || !vime::decode(json, decoded)) return env->NewStringUTF("{}");
+    if (!json) return env->NewStringUTF("{}");
+    std::string_view data(json);
+    const auto newline = data.find('\n');
+    if (!vime::decode(data.substr(0, newline), decoded)) return env->NewStringUTF("{}");
+    if (newline != data.npos) {
+        std::u32string tail;
+        if (!vime::decode(data.substr(newline + 1), tail)) return env->NewStringUTF("{}");
+        decoded += U'\n';
+        decoded += tail;
+    }
     std::vector<jchar> units;
     for (auto code : decoded) {
         if (code > 0xffff) {
@@ -48,11 +61,35 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
                 jstring argument = nullptr, jstring name = nullptr) {
     try {
         auto key = name ? text(env, name) : std::string(command);
-        auto input = text(env, argument);
-        // The Android space-key handler expects plain text, including an empty result.
-        if (key == "contraction") return result(env, vime::contraction(input).c_str());
         std::lock_guard lock(owner);
-        return result(env, vime_host_send(current.get(), key.c_str(), value, extra, input.c_str(), 0));
+        auto *host = current.get();
+        if (key == "startInput") {
+            auto allow = pending_learning;
+            pending_learning = false;
+            auto frame = vime_host_send(host, "startInput", 0, 0, "", 0);
+            if (allow && frame) frame = vime_host_send(host, "privateInput", 0, 0, "", 0);
+            return result(env, frame);
+        }
+        if (key != "setPreferences" && key != "keyInfo" && key != "setMode" && key != "state")
+            pending_learning = false;
+        if (key == "privateInput") pending_learning = value == 0;
+        if (key == "glide") return result(env, vime::AndroidJSON(env, argument).glide(host).c_str());
+        if (key == "selectionReading") {
+            auto selected = text(env, vime::AndroidJSON(env, argument).string("text"));
+            auto frame = vime_host_send(host, "selectionReading", value, 0, selected.c_str(), 0);
+            // The caller only replaces a selection when the response is not {}.
+            if (!frame || !std::string_view(frame).starts_with("{\"status\":0,")) return env->NewStringUTF("{}");
+            return result(env, frame);
+        }
+        if (key == "observeDocument") {
+            auto before = text(env, vime::AndroidJSON(env, argument).string("before"));
+            return result(env, vime_host_send(host, "setLeftContext", 0, 0, before.c_str(), 0));
+        }
+        auto input = text(env, argument);
+        if (key == "hanReading" || key == "kanaReading")
+            return result(env, vime::lookup_reading(host, key == "kanaReading", input).c_str());
+        if (key == "contraction") return result(env, vime::contraction(input).c_str());
+        return result(env, vime_host_send(host, key.c_str(), value, extra, input.c_str(), 0));
     } catch (...) { return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{}"); }
 }
 }
@@ -69,6 +106,7 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
                                              store.empty() ? nullptr : store.c_str()), vime_host_close);
         if (!host) return JNI_FALSE;
         std::lock_guard lock(owner);
+        pending_learning = false;
         current.swap(host);
         return JNI_TRUE;
     } catch (...) { return JNI_FALSE; }

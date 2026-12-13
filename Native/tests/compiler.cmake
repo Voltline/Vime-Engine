@@ -42,6 +42,14 @@ if(NOT rc EQUAL 0 OR NOT output MATCHES "0\\] 科に / か に  keys=2 cost=9")
     message(FATAL_ERROR "Class transitions failed ${output}")
 endif()
 
+# The cheap reading of the first character has the wrong right class for 本.
+file(WRITE forms.tsv "ja\tひ\t日\t1\t1\t1\nja\tに\t日\t5\t2\t2\nja\tほん\t本\t1\t2\t1\n")
+matrix(reverse "3 0 1 1 0 1 20 0 1 2" TRUE)
+execute_process(COMMAND "${REPLAY}" reverse.vdict ja :reconvert=日本 RESULT_VARIABLE rc OUTPUT_VARIABLE output)
+if(NOT rc EQUAL 0 OR NOT output MATCHES "preedit=にほん")
+    message(FATAL_ERROR "Reverse class transitions failed ${output}")
+endif()
+
 compile(caret "zh\tji\t𠮷\t2\nzh\thao\t好\t3\n" TRUE)
 execute_process(COMMAND "${REPLAY}" caret.vdict zh jihao :caret=2 :pick=0 :caret=1 :caret=5 :pick=0
                 RESULT_VARIABLE rc OUTPUT_VARIABLE output)

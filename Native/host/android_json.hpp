@@ -1,0 +1,98 @@
+#pragma once
+#include <jni.h>
+#include <array>
+#include <cmath>
+#include "android_commands.hpp"
+
+namespace vime {
+// Use Android's own JSON parser. All refs are local to one JNI call; drop
+// each point array as it is consumed, including long glide traces.
+class AndroidJSON {
+    JNIEnv *env;
+    jclass object_type, array_type;
+    jmethodID object_value, array_value, length, list, coordinate;
+
+    template<class T> T require(T value) {
+        if (env->ExceptionCheck() || !value) throw VIME_INVALID_INPUT;
+        return value;
+    }
+    jmethodID method(jclass type, const char *name, const char *signature) {
+        return require(env->GetMethodID(type, name, signature));
+    }
+    jobject field(jobject obj, jmethodID id, const char *key) {
+        auto label = require(env->NewStringUTF(key));
+        auto value = env->CallObjectMethod(obj, id, label);
+        env->DeleteLocalRef(label);
+        return require(value);
+    }
+    int size(jobject array) {
+        int n = env->CallIntMethod(array, length);
+        if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+        return n;
+    }
+    float number(jobject array, int i) {
+        auto n = env->CallDoubleMethod(array, coordinate, i);
+        if (env->ExceptionCheck() || !std::isfinite(n) || std::abs(n) > 1000000) throw VIME_INVALID_INPUT;
+        return float(n);
+    }
+    vime_point point(jobject pair) {
+        if (size(pair) != 2) throw VIME_INVALID_INPUT;
+        vime_point value{number(pair, 0), number(pair, 1)};
+        env->DeleteLocalRef(pair);
+        return value;
+    }
+
+public:
+    jobject root;
+    AndroidJSON(JNIEnv *e, jstring json) : env(e) {
+        if (!json || env->GetStringLength(json) > 256 * 1024) throw VIME_INVALID_INPUT;
+        object_type = require(env->FindClass("org/json/JSONObject"));
+        auto init = method(object_type, "<init>", "(Ljava/lang/String;)V");
+        root = env->NewObject(object_type, init, json);
+        if (env->ExceptionCheck()) {
+            auto error = env->ExceptionOccurred();
+            env->ExceptionClear();
+            auto invalid = require(env->FindClass("org/json/JSONException"));
+            if (!env->IsInstanceOf(error, invalid)) env->Throw(error);
+            throw VIME_INVALID_INPUT;
+        }
+        require(root);
+    }
+
+    jstring string(const char *key) {
+        auto get = method(object_type, "opt", "(Ljava/lang/String;)Ljava/lang/Object;");
+        auto value = field(root, get, key);
+        if (!env->IsInstanceOf(value, require(env->FindClass("java/lang/String")))) throw VIME_INVALID_INPUT;
+        return static_cast<jstring>(value);
+    }
+
+    std::string glide(const vime_host *host) {
+        array_type = require(env->FindClass("org/json/JSONArray"));
+        object_value = method(object_type, "optJSONObject", "(Ljava/lang/String;)Lorg/json/JSONObject;");
+        array_value = method(object_type, "optJSONArray", "(Ljava/lang/String;)Lorg/json/JSONArray;");
+        list = method(array_type, "optJSONArray", "(I)Lorg/json/JSONArray;");
+        length = method(array_type, "length", "()I");
+        coordinate = method(array_type, "optDouble", "(I)D");
+        auto letters = field(root, object_value, "keys");
+        auto points = field(root, array_value, "points");
+        auto scale = point(field(root, array_value, "size"));
+        auto n = size(points);
+        if (n < 2 || n > 2048 || scale.x < 0.01f || scale.y < 0.01f) throw VIME_INVALID_INPUT;
+        std::array<vime_point, 26> keys;
+        for (int i = 0; i < 26; ++i) {
+            const char key[] = {char('a' + i), 0};
+            keys[i] = point(field(letters, array_value, key));
+        }
+        auto origin = keys['q' - 'a'];
+        auto normalize = [&](vime_point p) {
+            return vime_point{(p.x - origin.x) / scale.x, (p.y - origin.y) / scale.y};
+        };
+        for (auto &key : keys) key = normalize(key);
+        std::vector<vime_point> path;
+        path.reserve(n);
+        for (int i = 0; i < n; ++i)
+            path.push_back(normalize(point(require(env->CallObjectMethod(points, list, i)))));
+        return glide_words(host, path, keys.data());
+    }
+};
+} // namespace vime

@@ -5,6 +5,7 @@
 
 namespace vime {
 // Presentation helpers shared by the Swift and JNI adapters.
+std::pair<std::string, std::string> selection_reading(const vime_session *session, std::string_view text);
 bool pending_learning(const vime_session *session);
 vime_status forget_word(vime_session *session, uint64_t revision, uint32_t index);
 WordHints word_hints(const vime_session *session, std::string_view word);

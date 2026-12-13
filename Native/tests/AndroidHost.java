@@ -1,5 +1,6 @@
 import com.voltline.vime.engine.NativeEngine;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 // Compile against the client's unmodified Kotlin NativeEngine declaration.
 // Runs with app_process on an isolated Android test device.
@@ -25,7 +26,33 @@ public final class AndroidHost {
             if (items.getJSONObject(i).getString("text").equals(text)) return i;
         throw new AssertionError(text);
     }
-    public static void main(String[] args) throws Exception {
+    static void checkGlide() throws Exception {
+        var keys = new JSONObject();
+        int row = 0;
+        for (String letters : new String[]{"qwertyuiop", "asdfghjkl", "zxcvbnm"}) {
+            double x = new double[]{11.5, 12.0, 13.0}[row];
+            for (char letter : letters.toCharArray())
+                keys.put(String.valueOf(letter), new JSONArray().put(40 * x++).put(65 * (row + 2)));
+            row++;
+        }
+        var points = new JSONArray();
+        for (char letter : "hello".toCharArray()) points.put(keys.get(String.valueOf(letter)));
+        var request = new JSONObject().put("keys", keys).put("points", points)
+                .put("size", new JSONArray().put(40).put(65));
+        var words = new JSONObject(NativeEngine.call("glide", 0, request.toString())).getJSONArray("words");
+        check(words.getString(0).equals("hello") && words.length() <= 5);
+        check(NativeEngine.call("glide", 0, "{").equals("{}"));
+        check(NativeEngine.call("glide", 0, request.put("size", new JSONArray()).toString()).equals("{}"));
+    }
+    public static void main(String[] args) {
+        // app_process sends uncaught exceptions to logcat and only prints "Killed".
+        try { exercise(args); }
+        catch (Throwable failure) {
+            failure.printStackTrace(System.err);
+            System.exit(1);
+        }
+    }
+    static void exercise(String[] args) throws Exception {
         long start = System.nanoTime();
         check(NativeEngine.start(args[0], args[0], args[0]));
         long ready = System.nanoTime();
@@ -58,6 +85,17 @@ public final class AndroidHost {
         state(NativeEngine.type("nihao"));
         check(!state(NativeEngine.call("candidateActions", 0, "")).has("forget"));
         state(NativeEngine.startInput());
+        var selection = new JSONObject().put("text", "你好").toString();
+        check(NativeEngine.call("selectionReading", 0, selection).equals("{}"));
+        state(NativeEngine.call("privateInput", 0, ""));
+        state(NativeEngine.setMode(0, 0));
+        state(NativeEngine.startInput());
+        check(NativeEngine.call("hanReading", 0, "你好").equals("你好\nni hao"));
+        check(state(NativeEngine.call("selectionReading", 0, selection)).getString("reading").equals("ni hao"));
+        preedit(NativeEngine.call("selectionReading", 1, selection), "nihao", 5);
+        check(commit(NativeEngine.call("restoreSelection", 0, "你好")).equals("你好"));
+        state(NativeEngine.startInput());
+        check(NativeEngine.call("selectionReading", 1, selection).equals("{}"));
         NativeEngine.setLeftContext("𠮷");
         state(NativeEngine.hostChanged(""));
         preedit(NativeEngine.type("nihaoshijie"), "nihaoshijie", 11);
@@ -90,6 +128,13 @@ public final class AndroidHost {
         preedit(NativeEngine.startInput(), "", 0);
         check(new JSONObject(NativeEngine.select(0)).getJSONArray("edits").length() == 0);
         state(NativeEngine.setMode(1, 0));
+        state(NativeEngine.call("privateInput", 0, ""));
+        check(NativeEngine.call("kanaReading", 0, "日本語").equals("にほんご"));
+        preedit(NativeEngine.call("selectionReading", 1, "{\"text\":\"日本語\"}"), "にほんご", 4);
+        check(commit(NativeEngine.select(0)).equals("日本語"));
+        state(NativeEngine.call("observeDocument", 0, "{\"before\":\"日本語\"}"));
+        preedit(NativeEngine.call("reconvertCommit", 0, ""), "にほんご", 4);
+        state(NativeEngine.startInput());
         preedit(NativeEngine.kana(1, 0), "か", 1);
         preedit(NativeEngine.kanaModifier(), "が", 1);
         state(NativeEngine.call("clearComposition", 0, ""));
@@ -117,6 +162,7 @@ public final class AndroidHost {
         check(state(NativeEngine.call("englishWord", 0, "Hel")).getJSONArray("completions").length() > 0);
         state(NativeEngine.call("toggleEnglish", 0, ""));
         check(commit(NativeEngine.type("Hello")).equals("Hello"));
+        checkGlide();
         state(NativeEngine.call("handleMemoryPressure", 0, ""));
         preedit(NativeEngine.startInput(), "", 0);
         System.out.println("AndroidHost OK");
