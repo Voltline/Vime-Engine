@@ -57,6 +57,12 @@ if(VIME_HOST_TOOLS)
         set_tests_properties(pinyin PROPERTIES PASS_REGULAR_EXPRESSION "commit=好")
         add_test(NAME kana COMMAND vime-replay "${demo}" ja かな へんかん :range=2 :pick=0 :pick=0)
         set_tests_properties(kana PROPERTIES PASS_REGULAR_EXPRESSION "commit=変換")
+        find_package(Python3 COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME caret COMMAND "${Python3_EXECUTABLE}" -B
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/caret.py" $<TARGET_FILE:vime-replay>
+                     $<TARGET_FILE:vime-dictc> "${CMAKE_CURRENT_SOURCE_DIR}/data/demo.tsv")
+        endif()
         add_test(NAME compiler COMMAND ${CMAKE_COMMAND}
             -DDICTC=$<TARGET_FILE:vime-dictc> -DREPLAY=$<TARGET_FILE:vime-replay> -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/compiler.cmake")
     endif()

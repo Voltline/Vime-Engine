@@ -11,11 +11,23 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
         vime_reset(s);
         return VIME_OK;
     }
+    if (action == ":raw") return vime_chinese_keys(s) ? VIME_OK : VIME_UNSUPPORTED;
     if (action == ":back") return vime_backspace(s);
     if (!action.starts_with(':')) return vime_type(s, action.data(), action.size());
     const auto pos = action.find('=');
     if (pos == action.npos) return VIME_INVALID_ARGUMENT;
     const auto command = action.substr(0, pos);
+    if (command == ":choose") {
+        auto count = vime_candidate_count(s);
+        for (uint32_t i = 0; i < count; ++i) {
+            vime_candidate candidate{};
+            auto status = vime_candidate_at(s, i, &candidate);
+            if (status != VIME_OK) return status;
+            if (candidate.text == action.substr(pos + 1))
+                return vime_select(s, candidate.revision, candidate.index, commit);
+        }
+        return VIME_OUT_OF_RANGE;
+    }
     if (command == ":reconvert") return vime_reconvert(s, action.data() + pos + 1);
     if (command == ":next") return vime_lock_next(s, action.data() + pos + 1);
     if (command == ":syllable") return vime_lock_syllable(s, action.data() + pos + 1);
@@ -37,7 +49,7 @@ static vime_status step(vime_session *s, std::string_view action, const char **c
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        std::cerr << "usage: vime-replay file.vdict zh|ja KEY|:back|:reset|:range=N|:pick=N ...\n";
+        std::cerr << "usage: vime-replay file.vdict zh|ja KEY|:back|:reset|:range=N|:caret=N|:pick=N|:choose=TEXT|:raw ...\n";
         return 2;
     }
     vime_dictionary *dictionary;
@@ -75,6 +87,7 @@ int main(int argc, char **argv) {
         std::cout << argv[i] << "\tcommit=" << (commit ? commit : "")
                   << "\tpreedit=" << vime_preedit(s) << '\n';
         std::cout << "  caret=" << vime_caret(s) << '\n';
+        if (std::string_view(argv[i]) == ":raw") std::cout << "  raw=" << vime_chinese_keys(s) << '\n';
         std::cout << "  syllables=";
         if (vime_syllables(s, [](void *, const char *, const char *reading, uint32_t) {
                 std::cout << ' ' << reading;

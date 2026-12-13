@@ -76,11 +76,13 @@ func replayHangul() -> [String] {
 
 ## 未上屏文字里的光标
 
-本节是 [Native C ABI](../Native/include/vime/vime.h) 的宿主接入约定。八种中文布局和日语假名支持中间编辑。罗马字和韩语返回 `VIME_UNSUPPORTED`。现有 Swift 引擎与两端键盘尚未接入。
+本节是 [Native C ABI](../Native/include/vime/vime.h) 的宿主接入约定。八种中文布局支持中间编辑。其他语言的 `vime_set_caret` 返回 `VIME_UNSUPPORTED`，保持原有输入状态。C++ 独立实现偏移映射，行为用 Swift 的 `ChinesePreeditCaretTests` 对照。
 
-`vime_set_caret(session, offset)` 接收相对当前 `vime_preedit(session)` 起点的 UTF-16 偏移。越界或点进已选前缀会夹到最近的合法位置。调用成功后重新读取 `vime_preedit` 和 `vime_caret`，一起刷新文本、光标和候选版本。默认光标位于显示文本末尾，偏移等于其 UTF-16 长度。光标位置只通过 `vime_caret` 读取，移动光标不会更改 `vime_preedit` 的内容。双拼、九宫格默认保留按键串，显示读音需要在空会话单独设置 `VIME_DISPLAY_READING`。不要自行按拼音字母数推算原始键数。
+`vime_set_caret(session, offset)` 接收相对当前 `vime_preedit(session)` 起点的 UTF-16 偏移。越界或点进已选前缀会夹到最近的合法位置。调用成功后重新读取 `vime_preedit` 和 `vime_caret`，一起刷新文本、光标和候选版本。默认光标位于显示文本末尾，偏移等于其 UTF-16 长度。光标位置只通过 `vime_caret` 读取，移动光标不会更改 `vime_preedit` 的内容。双拼、九宫格默认保留按键串，显示读音需要在空会话单独设置 `VIME_DISPLAY_READING`。全拼和九宫格在字母之间停靠。双拼、注音、粤拼、仓颉、速成和五笔吸附到最近的音节或编码边界，等距时取靠前的位置。双拼 `ni hao` 中的偏移 5 会吸附到 6。
 
-光标前的输入参与选词。`vime_set_range` 用可编辑部分的按键数限制范围，和光标同时生效时取较短区间。中间选词返回空的 `commit`，已选汉字仍在预编辑里，只更新组合文本。后缀选完时才一次插入完整结果。删除最后一个可编辑键后若还保留已选前缀，可选择该前缀确认上屏。宿主要避免把这段文字重复插入。
+需要与 Swift 一样在末尾分段选词时，创建空会话后用 `vime_set_options` 启用 `VIME_HOLD_PREFIX`，需要读音显示时按位或上 `VIME_DISPLAY_READING`。未开启前缀保留时，末尾选词沿用立即提交的行为。`vime_chinese_keys` 可读取包含已选前缀的原始按键串。
+
+光标在中间时仅用左侧按键查词，暂停整串纠错、联想与附加组句。宿主也应丢弃旧版本的异步结果。每次选词后光标回到末尾，即使候选只覆盖了左侧的一部分。`vime_set_range` 用可编辑部分的按键数限制范围，和光标同时生效时取较短区间。中间选词返回空的 `commit`，已选汉字仍在预编辑里，只更新组合文本。后缀选完时才一次插入完整结果。删除最后一个可编辑键后若还保留已选前缀，可选择该前缀确认上屏。宿主要避免把这段文字重复插入。
 
 ### Android
 

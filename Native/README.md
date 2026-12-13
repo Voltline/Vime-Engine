@@ -26,11 +26,11 @@ cd .build/native
 
 ## 编辑未上屏文字
 
-`:caret=N` 把光标移到 `vime_preedit()` 第 N 个 UTF-16 代码单元之后，0 表示开头。每步输出的 `caret=` 是引擎夹取后的实际位置。支持八种中文布局和日语假名。罗马字、韩语暂时返回 `VIME_UNSUPPORTED`。以下命令从仓库根目录执行。
+`:caret=N` 把光标移到 `vime_preedit()` 第 N 个 UTF-16 代码单元之后，0 表示开头。每步输出的 `caret=` 是引擎夹取后的实际位置。支持八种中文布局。其他语言返回 `VIME_UNSUPPORTED`。`:choose=文字` 按候选内容选择，`:raw` 显示包含已选前缀的原始按键。以下命令从仓库根目录执行。
 
 ```sh
 .build/native/vime-replay .build/native/demo.vdict zh nihaoshijie :caret=5 :back i :pick=0 :caret=0 :caret=8 :pick=0
-.build/native/vime-replay .build/native/demo.vdict shuangpin :options=1024 nihc :caret=4 :back h
+.build/native/vime-replay .build/native/demo.vdict shuangpin :options=1024 n i h c :caret=5 :back c
 .build/native/vime-replay .build/native/demo.vdict nineKey :options=1024 64426 :caret=4 :back 4
 ```
 
@@ -42,9 +42,11 @@ cd .build/native
 | `:caret=0` | 已选前缀受保护，实际偏移为 2 |
 | `:caret=8 :pick=0` | 一次提交“你还世界”，清空预编辑，偏移归零 |
 
-光标默认在末尾，`vime_caret()` 等于当前显示文本的 UTF-16 长度。移动光标不改变 `vime_preedit()` 的任何字节。双拼和九宫格默认保留原始键串。需要显示读音时，在空会话中单独启用 `VIME_DISPLAY_READING`（`:options=1024`）。以 `ni hao` 为例，间隔两侧对应同一按键边界。双拼 `hc` 的 `h` 对应声母，`c` 对应整个 `ao`。九宫格 `426` 则逐个对应三个字母。落在一个按键表示的多个字母之间时取最近的可编辑边界，相同距离时顺着移动方向。
+光标默认在末尾，`vime_caret()` 等于当前显示文本的 UTF-16 长度。移动光标不改变 `vime_preedit()` 的任何字节。双拼和九宫格默认保留原始键串。需要显示读音时，在空会话中单独启用 `VIME_DISPLAY_READING`（`:options=1024`）。以 `ni hao` 为例，间隔两侧对应同一按键边界。全拼和九宫格可以在字母之间移动。双拼、注音、粤拼和形码只允许停在音节或编码边界，等距时取较早的位置。例如双拼 `hc` 显示为 `hao`，点击 `ha` 后方会吸附到 `hao` 末尾，退格一次删除 `c`。
 
-光标和 `:range=N` 同时存在时，在光标前的按键数与 N 中取较小值。选掉其中一部分会保留光标前还没选的按键。选完光标左边的全部按键后，光标移到剩余输入末尾，可直接继续选词。锁定后在原地退格会先撤销最后一个音节锁。移到锁内修改时，从受影响的音节起解除约束。客户端回写顺序见[宿主接入](../Docs/Integration.md#未上屏文字里的光标)。
+光标和 `:range=N` 同时存在时，在光标前的按键数与 N 中取较小值。中间选词仅查询左侧输入，暂停整串纠错和附加候选。每次选择后保留所有未消费按键，光标回到末尾。启用 `VIME_HOLD_PREFIX`（`:options=16384`）可在末尾选词时也保留已选前缀，默认沿用立即提交前缀的行为。锁定后在原地退格会先撤销最后一个音节锁。移到锁内修改时，从受影响的音节起解除约束。客户端回写顺序见[宿主接入](../Docs/Integration.md#未上屏文字里的光标)。
+
+CTest 的 `caret` 用例逐键复现 Swift `ChinesePreeditCaretTests` 的五个场景，覆盖全拼改字后选词、末尾追加、双拼吸附、已选汉字保护和其他语言拒绝移动。也可以用包含小鹤双拼的完整词库运行 `python3 -B Native/tests/caret.py .build/native/vime-replay /path/to/all.vdict`。
 
 ## 编译词典
 

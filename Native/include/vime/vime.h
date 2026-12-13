@@ -53,7 +53,8 @@ void vime_session_destroy(vime_session *session);
 
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
-       VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024 };
+       VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024,
+       VIME_HOLD_PREFIX = 16384 };
 /* English is direct input. Consume the edit once after each successful type,
    backspace, select or restore and before the next command. Replace only the exact
    prefix immediately before the current insertion point. For a selection
@@ -85,6 +86,8 @@ vime_status vime_set_date(vime_session *session, uint32_t date);
 const char *vime_live_preedit(const vime_session *session);
 /* Configure an empty session. Nine-key and shuangpin use raw keys by
    default. VIME_DISPLAY_READING explicitly enables their spaced readings.
+   VIME_HOLD_PREFIX keeps a partial Chinese selection in the preedit even
+   at the end. Without it, end selections commit the prefix immediately.
    Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
@@ -98,11 +101,16 @@ vime_status vime_reconvert(vime_session *session, const char *surface);
 vime_status vime_restore(vime_session *session, uint64_t selected_revision, const char *inserted);
 void vime_reset(vime_session *session);
 const char *vime_preedit(const vime_session *session);
+/* Chinese raw input including keys behind a held selection. NULL otherwise. */
+const char *vime_chinese_keys(const vime_session *session);
 /* Offsets are UTF-16 code units from the start of vime_preedit(), including
    any fixed, selected text. Before the first set, the caret is at the end.
    The setter returns VIME_OK even for an out-of-bounds offset. Read back the
    actual nearest legal position with vime_caret(). The fixed prefix is never
-   editable. Supports all Chinese layouts and VIME_JA. Other layouts return
+   editable. Full pinyin and nine-key allow letter boundaries. Other Chinese
+   layouts snap to syllable/code boundaries (earlier on ties). While inside,
+   candidates cover only the left input, with whole-input suggestions paused.
+   Every selection returns the caret to the end. Non-Chinese layouts return
    VIME_UNSUPPORTED. Always read preedit and caret together after a change.
    Moving the caret never changes the bytes of vime_preedit(). The offset
    is separate and defaults to the UTF-16 length of the displayed text. */

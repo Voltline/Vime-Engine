@@ -629,6 +629,28 @@ static void carets(vime_dictionary *d) {
     type(s, "nihao");
     CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)) == "你");
     state("hao", 3);
+    vime_reset(s);
+    type(s, "nihaoshijie");
+    move(5, 5);
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)).empty());
+    state("你haoshijie", 10);
+    CHECK(vime_chinese_keys(s) == "nihaoshijie"sv);
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_FUZZY) == VIME_OK);
+    for (auto input : {"niho"sv, "nihaoswift"sv, "zongguo"sv}) {
+        type(s, input);
+        CHECK(vime_candidate_flags(s, get(s).revision, 0) != 0);
+        type(s, "a");
+        move(input.size(), input.size());
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            auto item = get(s, i);
+            CHECK(item.consumed <= input.size() && !vime_candidate_flags(s, item.revision, i));
+        }
+        move(UINT32_MAX, input.size() + 1);
+        CHECK(vime_backspace(s) == VIME_OK);
+        CHECK(vime_candidate_flags(s, get(s).revision, 0) != 0);
+        vime_reset(s);
+    }
     vime_session_destroy(s);
 
     CHECK(vime_session_create(d, VIME_NINE_KEY, &s) == VIME_OK);
@@ -671,45 +693,44 @@ static void carets(vime_dictionary *d) {
     move(0, 0);
     type(s, "nihc");
     state("nihc", 4);
-    move(3, 3);
+    move(3, 2);
     move(UINT32_MAX, 4);
     vime_reset(s);
     CHECK(vime_set_options(s, VIME_DISPLAY_READING) == VIME_OK);
     type(s, "nihc");
     state("ni hao", 6);
-    move(4, 4);
+    move(4, 3);
     move(5, 6);
-    move(5, 4);
+    move(1, 0);
+    move(5, 6);
     CHECK(vime_backspace(s) == VIME_OK);
-    state("nic", 2);
-    type(s, "h");
-    state("ni hao", 4);
-    move(1000, 6);
+    state("nih", 3);
+    type(s, "c");
+    state("ni hao", 6);
     CHECK(get(s).consumed == 4 && select(s, get(s)) == "你好");
     vime_session_destroy(s);
 
     struct Example { uint32_t layout; const char *keys; const char *insert; uint32_t index; };
-    for (auto item : {Example{VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "ㄧ", 2},
-                      Example{VIME_CANGJIE, "onf", "n", 2}, Example{VIME_QUICK, "of", "o", 1},
-                      Example{VIME_WUBI, "wqi", "q", 2}, Example{VIME_JYUTPING, "neihou", "i", 3},
-                      Example{VIME_JA, "かなへんかん", "な", 2}}) {
+    for (auto item : {Example{VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "ˇ", 3},
+                      Example{VIME_CANGJIE, "onf", "f", 3}, Example{VIME_QUICK, "of", "f", 2},
+                      Example{VIME_WUBI, "wqi", "i", 3}, Example{VIME_JYUTPING, "neihou", "i", 3}}) {
         CHECK(vime_session_create(d, item.layout, &s) == VIME_OK);
         type(s, item.keys);
         const auto end = vime_caret(s);
-        move(item.index, item.index);
+        move(1, 0);
+        move(2, item.index);
         CHECK(vime_backspace(s) == VIME_OK && vime_caret(s) == item.index - 1);
         type(s, item.insert);
         state(item.keys, item.index);
-        if (item.layout == VIME_JA) {
-            CHECK(select(s, get(s)).empty());
-            state("仮名へんかん", 6);
-            CHECK(select(s, get(s)) == "仮名変換");
-        } else {
-            move(end, end);
-            CHECK(vime_candidate_count(s) > 0);
-        }
+        move(end, end);
+        CHECK(vime_candidate_count(s) > 0);
         vime_session_destroy(s);
     }
+    CHECK(vime_session_create(d, VIME_JA, &s) == VIME_OK);
+    type(s, "かな");
+    CHECK(vime_set_caret(s, 0) == VIME_UNSUPPORTED && !vime_chinese_keys(s));
+    state("かな", 2);
+    vime_session_destroy(s);
     CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
     type(s, "kyou");
     CHECK(vime_set_caret(s, 1) == VIME_UNSUPPORTED);

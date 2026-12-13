@@ -14,9 +14,9 @@ inline uint32_t utf16_length(std::string_view value) {
 // An explicit separator is an input key. A space added by the renderer
 // belongs to neither syllable: both edges address the same raw boundary.
 struct Caret {
-    struct Stop { uint32_t first, last; };
+    struct Stop { uint32_t first, last; bool legal = true; };
     std::vector<Stop> stops;
-    std::string prefix, display;
+    std::string prefix, display, original;
     size_t index = 0;
     uint32_t offset = 0;
 
@@ -36,22 +36,15 @@ struct Caret {
         stops.push_back({end, end});
     }
 
-    void syllable(std::string_view ascii, size_t keys, bool dual) {
+    void syllable(std::string_view text, size_t keys, bool by_letter) {
         const auto start = stops.back().last;
-        display += ascii;
-        if (dual && keys == 2 && ascii.size() > 1) {
-            // The first key spells the initial, the second the entire final.
-            const bool digraph = ascii.starts_with("zh") || ascii.starts_with("ch") || ascii.starts_with("sh");
-            const auto middle = start + (digraph ? 2u : 1u);
-            const auto end = start + uint32_t(ascii.size());
-            stops.push_back({middle, middle});
-            stops.push_back({end, end});
-            return;
+        const auto end = start + utf16_length(text);
+        display += text;
+        for (size_t i = 1; i < keys; ++i) {
+            auto pos = start + uint32_t((end - start) * i / keys);
+            stops.push_back({pos, pos, by_letter});
         }
-        for (size_t i = 1; i <= keys; ++i) {
-            const auto pos = start + uint32_t((ascii.size() * i + keys / 2) / keys);
-            stops.push_back({pos, pos});
-        }
+        stops.push_back({end, end});
     }
 
     void place(size_t i) {
@@ -62,18 +55,22 @@ struct Caret {
     size_t nearest(uint32_t &requested) const {
         requested = std::clamp(requested, stops.front().first, stops.back().last);
         if (requested == stops.back().last) return stops.size() - 1;
-        auto it = std::lower_bound(stops.begin(), stops.end(), requested,
-            [](Stop stop, uint32_t x) { return stop.last < x; });
-        if (requested < it->first) {
-            const auto earlier = (it - 1)->last;
-            const auto left = requested - earlier, right = it->first - requested;
-            // Break ties in the direction of travel for single-unit scrubbing.
-            if (left < right || (left == right && requested < offset)) {
-                requested = earlier;
-                --it;
-            } else requested = it->first;
+        // At most 128 keys. Keep the earlier legal stop on equal distance,
+        // matching min(by:) in ChineseInputSession.moveCaret.
+        uint32_t distance = UINT32_MAX, chosen = 0;
+        size_t key = 0;
+        for (size_t i = 0; i < stops.size(); ++i) {
+            if (!stops[i].legal) continue;
+            const auto pos = std::clamp(requested, stops[i].first, stops[i].last);
+            const auto delta = requested > pos ? requested - pos : pos - requested;
+            if (delta < distance) {
+                distance = delta;
+                chosen = pos;
+                key = i;
+            }
         }
-        return size_t(it - stops.begin());
+        requested = chosen;
+        return key;
     }
 };
 } // namespace vime
