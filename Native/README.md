@@ -271,6 +271,17 @@ Swift 可调用 `try session.configure([.traditionalLayouts, .fuzzyRetroflex, .p
 
 Android 设置中的 `vime.chinesePunctuation` 与 `vime.japaneseFullWidthSymbols` 控制上滑符号的本地化。`vime.japanesePunctuation` 可选「、。」「，．」「、．」「，。」并同步到假名标点按键。
 
+### 符号面板
+
+Android 使用 `NativeEngine.call("catalogs", 0, "")`，Swift 读取 `try session.send("catalogs").catalogs`。切换语言后重新读取第一组「常用」。每种语言提供 33 个常用键，其余符号、颜文字、八组表情、长按符号和肤色变体共享。`tones` 的每个数组从原始表情开始，比较肤色时忽略显示选择符。Android 读取 `setPreferences` 的 `region`，Swift 可以配置 `.regionCN`，使面板和表情搜索遵循同一地区设置。分类标题采用中文，字体对组合表情的支持仍需客户端检查。
+
+[符号表](data/symbols.json)整理自 Vime 的键盘符号和长按变体。表情采用与词典生成一致的 [Unicode 数据版本](data/sources.json)，分发时保留 [Unicode 许可](data/Unicode-LICENSE.txt)。常规构建使用生成好的 `host/catalog_data.hpp`。更新数据后在 `Native/` 中运行下列命令，`cache` 指向语言包的原始数据目录。
+
+```sh
+python3 tools/catalog.py "$cache" --fetch
+python3 tools/catalog.py "$cache" --check
+```
+
 ### 输入框隔离与学习确认
 
 每次 `startInput` 都清空前一输入框的会话并断开个人词库。默认不读写个人文件。确认输入框允许学习后，Swift 调用 `startInput(allowLearning: true)`，Android 在 `startInput()` 之后调用 `call("privateInput", 0, "")`。切换为私密模式用 `privateInput(1)`。进入下一个普通输入框时会重新读取文件，损坏的文件返回 `VIME_CORRUPT_STORE` 并保持私密模式。

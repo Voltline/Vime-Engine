@@ -73,6 +73,7 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key != "setPreferences" && key != "keyInfo" && key != "setMode" && key != "state")
             pending_learning = false;
         if (key == "privateInput") pending_learning = value == 0;
+        if (key == "catalogs") return result(env, vime::catalogs(host).c_str());
         if (key == "keyInfo") return result(env, vime::AndroidJSON(env, argument).keys(host, text).c_str());
         if (key == "setPreferences") {
             const int bits = vime::AndroidJSON(env, argument).preferences(text);

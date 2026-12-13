@@ -5,6 +5,7 @@
 
 namespace vime {
 using SwipeMap = std::map<char, std::string>;
+std::string catalogs(const vime_host *host);
 std::string key_info(vime_host *host, const SwipeMap &custom, bool address);
 
 // Android asks for readings as plain text, not a state frame.

@@ -30,6 +30,16 @@ public final class AndroidHost {
         return new JSONObject(NativeEngine.call("keyInfo", 0, request));
     }
     static void checkKeys() throws Exception {
+        var panels = new JSONObject(NativeEngine.call("catalogs", 0, ""));
+        var emoji = panels.getJSONArray("emoji");
+        check(emoji.length() == 8 && emoji.getJSONObject(1).getString("name").equals("人物"));
+        check(panels.getJSONObject("tones").getJSONArray("👍").length() == 6);
+        check(panels.getJSONArray("kaomoji").length() == 8);
+        check(panels.getJSONArray("symbols").getJSONObject(0).getJSONArray("items").length() == 33);
+        check(panels.getJSONObject("symbolVariants").getJSONArray("/").getString(0).equals("\\"));
+        check(panels.toString().contains("🇹🇼"));
+        state(NativeEngine.call("setPreferences", 0, "{\"bool\":{},\"region\":\"CN\"}"));
+        check(!NativeEngine.call("catalogs", 0, "").contains("🇹🇼"));
         String custom = new JSONObject().put("swipes", new JSONObject()
                 .put("q", "").put("w", "𠮷").put("e", "?")).toString();
         var zh = keys(custom);

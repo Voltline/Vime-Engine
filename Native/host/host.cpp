@@ -4,6 +4,7 @@
 #include "chinese.hpp"
 #include "kana.hpp"
 #include "keyboard.hpp"
+#include "catalog_data.hpp"
 #include "presentation.hpp"
 #include "android_commands.hpp"
 #include "japanese.hpp"
@@ -101,7 +102,7 @@ struct vime_host {
     }
 
     vime_status configure(int bits) {
-        if (bits < 0 || bits >= (VIME_PREF_JA_PERIOD << 1)) return VIME_INVALID_ARGUMENT;
+        if (bits < 0 || bits >= (VIME_PREF_REGION_CN << 1)) return VIME_INVALID_ARGUMENT;
         preferences = bits;
         explicit_script = true;
         live = bits & VIME_PREF_LIVE;
@@ -319,6 +320,10 @@ struct vime_host {
         return VIME_OK;
     }
 
+    bool hidden(std::string_view text) const {
+        return (preferences & VIME_PREF_REGION_CN) && text.find("🇹🇼") != text.npos;
+    }
+
     vime_status search(const char *text, Edits &edits) const {
         KanaInput input;
         if (!decode(text, input.keys)) return VIME_INVALID_INPUT;
@@ -327,10 +332,12 @@ struct vime_host {
         auto query = encode(input.keys);
         std::string matches;
         if (!query.empty()) {
+            struct Matches { const vime_host *host; std::string &items; } context{this, matches};
             auto status = vime_emoji_search(dict.get(), query.c_str(), 64,
                 [](void *out, const char *emoji, const char *, uint32_t) {
-                    add(*static_cast<std::string *>(out), quote(emoji));
-                }, &matches);
+                    auto &m = *static_cast<Matches *>(out);
+                    if (!m.host->hidden(emoji)) add(m.items, quote(emoji));
+                }, &context);
             if (status != VIME_OK && status != VIME_INVALID_INPUT) return status;
         }
         edits.fields = ",\"reading\":" + quote(transcribe(input, true) ? input.display : query)
@@ -341,6 +348,10 @@ struct vime_host {
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
         if (cmd == "state" || cmd == "expandedCandidates") return VIME_OK;
+        if (cmd == "catalogs") {
+            edits.fields = ",\"catalogs\":" + catalogs(this);
+            return VIME_OK;
+        }
         if (cmd == "keyInfo") {
             edits.fields = "," + labels.fields(active(), layout, preferences, dict.get(), {}, value != 0);
             return VIME_OK;
@@ -391,7 +402,7 @@ struct vime_host {
                 auto hints = word_hints(s, text);
                 std::string words, symbols;
                 for (auto &word : hints.completions) add(words, quote(word));
-                for (auto &symbol : hints.emoji) add(symbols, quote(symbol));
+                for (auto &symbol : hints.emoji) if (!hidden(symbol)) add(symbols, quote(symbol));
                 edits.fields = ",\"completions\":[" + words + "],\"emoji\":[" + symbols + "]";
             }
             auto fixed = contraction(text);
@@ -606,6 +617,29 @@ struct vime_host {
         return response.c_str();
     }
 };
+
+std::string vime::catalogs(const vime_host *host) {
+    if (!host) return "{}";
+    namespace data = catalog_data;
+    constexpr std::string_view common[]{data::chinese, data::japanese, data::korean, data::english};
+    // Join the language-specific first page to the shared list without
+    // parsing a JSON document on the keyboard thread.
+    std::string output = "{\"symbols\":[";
+    output += common[host->active()];
+    output += ',';
+    output += data::symbols.substr(1);
+    output += ",\"kaomoji\":";
+    output += data::kaomoji;
+    output += ",\"symbolVariants\":";
+    output += data::symbolVariants;
+    output += ",\"emoji\":";
+    output += data::emoji.substr(0, data::emoji.size() - 1);
+    output += ',';
+    output += host->preferences & VIME_PREF_REGION_CN ? data::flags_cn : data::flags;
+    output += "],\"tones\":";
+    output += data::tones;
+    return output + "}";
+}
 
 std::string vime::key_info(vime_host *host, const SwipeMap &custom, bool address) {
     if (!host) return "{}";

@@ -28,6 +28,12 @@ int main(int argc, char **argv) {
         return json;
     };
     auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+    auto panels = send("catalogs");
+    CHECK(contains(panels, "\"symbols\":[{\"name\":\"常用\",\"items\":[\"，\",\"。\""));
+    CHECK(contains(panels, "\"👍\":[\"👍\",\"👍🏻\""));
+    CHECK(contains(panels, "\"🇹🇼\""));
+    send("configure", "", VIME_PREF_REGION_CN);
+    CHECK(!contains(send("catalogs"), "\"🇹🇼\""));
     auto keys = send("keyInfo");
     CHECK(contains(keys, "\"v\":[\"ü\",\"ǖ\",\"ǘ\",\"ǚ\",\"ǜ\"]"));
     CHECK(contains(keys, "\"m\":\"……\""));

@@ -26,6 +26,11 @@ struct AppleHost {
             }
             return try s.select(index, in: frame)
         }
+        let panels = try s.send("catalogs").catalogs
+        check(panels?.symbols.first?.items.count == 33)
+        check(panels?.emoji.map { $0.name } == ["表情", "人物", "自然", "饮食", "出行", "活动", "物品", "旗帜"])
+        check(panels?.tones["👍"]?.count == 6)
+        check(panels?.symbolVariants["?"] == ["¿"])
         check(try s.send("keyInfo").holds?["v"] == ["ü", "ǖ", "ǘ", "ǚ", "ǜ"])
         _ = try s.send("setMode", value: 0, extra: 2)
         check(try s.send("keyInfo").keys?.hints?["c"] == "ao")

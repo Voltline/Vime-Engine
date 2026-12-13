@@ -111,6 +111,15 @@ class NativeInstrumentation : Instrumentation() {
         check(!keyboard.composing)
         report.appendLine("Chinese caret and partial selection OK")
 
+        keyboard.open(Panel.Symbols)
+        val panels = checkNotNull(keyboard.catalogs)
+        check(panels.symbols.first().items.size == 33 && panels.symbols.first().items.first() == "，")
+        keyboard.open(Panel.Emoji)
+        check(panels.emoji.map { it.name } == listOf("表情", "人物", "自然", "饮食", "出行", "活动", "物品", "旗帜"))
+        check(panels.tones["👍"]?.size == 6 && panels.symbolVariants["?"] == listOf("¿"))
+        keyboard.close()
+        report.appendLine("Symbols, emoji pages and tone variants OK")
+
         field(0, 1)
         type("64426")
         keyboard.chooseSyllable("ni")
