@@ -436,6 +436,12 @@ cmake --build .build/native-android
 
 [会话测试](tests/session.cpp) 按每一步输入和退格与小词表穷举结果比对，另测分段选择、失效令牌、词典截断、位翻转和非法编码。[编译器测试](tests/compiler.cmake) 核对确定性、去重和错误输入。[基准程序](tools/bench.cpp) 预热 100 轮，再统计 1,000 轮逐键追加、候选计数与首次候选读取的 p50、p95、p99。单位为微秒，不含装载、跨语言调用、宿主绘制或模型耗时。
 
+[增量对照](tests/incremental.cpp) 在每次按键和退格后建立新会话，对照预编辑、实时预览、光标、原始键、音节列表、候选次序、读音、代价、标志和消费范围。韩语退格可能删除一组连按或保留已经提交的音节，因此按完整输入和删除次数重放。英语同时核对每次写入与删除的文档内容。中文八种布局各执行选词、撤销、再转换和再次选词，九宫格另测 128 键连续输入与删除。
+
+```sh
+.build/native/vime-incremental-tests /path/to/all.vdict Native/evaluation/quality.tsv
+```
+
 默认 demo.vdict 是手工构造的功能样例。真机模型预算、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
 
 ## 与 Swift 接入分支并行开发
