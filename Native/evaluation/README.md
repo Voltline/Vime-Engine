@@ -22,6 +22,29 @@ python3 "$ev/compare.py" --native .build/native/vime-replay .build/native/demo.v
 - `platforms.json` 另存历史的两端候选样例。iOS 参考来自 Vime-Android `789de36` 的 `docs/ios-candidates.txt`，输入源为 iOS `a47e1fa`。Android 来自拆分试验在 arm64 模拟器上的仪器测试，按相同键串、模型开关和日期占位符对比，20 组前五顺序一致。该批使用异步候选与实时转换，和逐键基线分开统计。
 - 设备验收仍需记录真机型号、系统、构建类型、资源版本、冷热启动与内存压力分组，比较同一台设备的旧版与新版。模拟器与桌面数据不能用于判定这些性能门槛。
 
+## 中文与日语长短句对照
+
+[quality.tsv](quality.tsv) 使用四列，依次为布局、样本分组、按键和可接受的文本。简繁两种目标用 `|` 分隔。每个中文布局输入 15 组，日语假名与罗马字各 15 组。中文四字起归为长组，日语按六个假名起归为长组。每条独立开会话，输入中间不主动选词。形码长组考察连续编码，未模拟逐字按空格。每组样本量仅 5 到 10，适合发现回归。
+
+```sh
+ev=Native/evaluation
+python3 -B "$ev/quality.py" --native .build/native/vime-replay /path/to/all.vdict --check
+```
+
+工具按键回放，在最后一步分别统计各布局长短组的首选、前五命中数和前五截断平均倒数排名。`--check` 在任一组的首选或前五命中数低于旧版时失败。`rank_drops` 列出逐条排名下降，`review` 列出未命中首选的候选原文。此处没有实际选词按键数和真机性能数据。
+
+旧版与上方基线使用同一份 Swift 探针与资源。[quality-reference.json](quality-reference.json) 保留前五个候选与已上屏前缀拼接后的文本。五笔四码自动上屏且无剩余输入时，按已写入的文本计分。复核时先在临时目录重新取样。
+
+```sh
+tmp=$(mktemp -d)
+python3 -B "$ev/quality.py" --cases > "$tmp/cases.json"
+bash "$ev/capture.sh" /path/to/Shared/Resources "$tmp/legacy.json" "$tmp/cases.json"
+python3 -B "$ev/quality.py" --compact "$tmp/legacy.json" > "$tmp/final.json"
+diff -u "$ev/quality-reference.json" "$tmp/final.json"
+```
+
+初次对照使用 `b4df06b`、关闭模型和学习。旧版 150 条中首选 122、前五 130。原生版首选 133、前五 144。原生版仍有三条速成、两条粤拼和一条九宫格未进前五。原有 48 条逐键用例继续单独统计。
+
 ## 原生跨平台评测
 
 这里直接运行由同一份 C++ 源码构建的回放程序。每个模式只映射一次词典，每条用例单独建会话。比较全部按键的预编辑、UTF-16 光标、提交、音节列表和每项候选的文字、读音、消费范围与代价。模型模式只在最后一步重排相同消费范围的前八项。报告单列评分数、耗时和跨平台浮点分差。

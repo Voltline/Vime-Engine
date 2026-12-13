@@ -34,4 +34,4 @@ for asset in "$resources"/*; do
     dest="$bin/$(basename "$asset")"
     if [ ! -e "$dest" ]; then ln -s "$asset" "$dest"; fi
 done
-"$bin/LegacyProbe" "$here/cases.json" "$out"
+"$bin/LegacyProbe" "${3:-$here/cases.json}" "$out"
