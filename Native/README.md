@@ -178,6 +178,23 @@ python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
 
 `learned` 接受文字、拼音和次数组成的制表符分隔行。先传导出表，再按旧版文件顺序追加多个 `--input learned`。同词同读音的正数取最大值，负数删除该读音下的词，删除后再次登记从新次数开始。`vime_store_apply` 和无模式参数的 `vime-user` 仍然接受增量。其余三类输入为版本 1 的 JSON。中文多音节登记词同时建立简拼索引，日语区分登记词与完整读音才出现的快捷项，韩语同词取最高次数。旧韩语上下文哈希无法还原，报告单列 `unmapped_context_hashes`。工具只输出统计数字，保留原导出文件供回退。
 
+### 整组迁移与回退演练
+
+`transition.py` 面向导出的旧版快照，在新的私有目录准备切换或生成回退文件。源文件、新库与回退文件分别保留。宿主在切换前停止旧库写入，确认完成标记后再打开新库。回退前同样先停止写入。以下命令使用已经编译好的 `vime-user`，两个输出目录在首次运行前均不存在。
+
+```sh
+tool=.build/native/vime-user
+python3 -B Native/tools/transition.py --tool "$tool" "$private/upgrade" \
+  --input learned learned.tsv --input learned pending.tsv \
+  --input zh registered.json --input ja japanese.json --input ko korean.json
+python3 -B Native/tools/transition.py --tool "$tool" "$private/upgrade" \
+  --rollback "$private/rollback"
+```
+
+- 迁移在同一文件系统的私有暂存目录中复制源快照、导入、读回，并记录来源摘要和 `ready.json`。最后一次改名公布整个目录。相同输入重试只校验已发布目录，保留之后的学习和忘词。进程在公布前遭强制终止可能留下未发布的 `.vime-transition-*` 暂存目录，宿主只使用指定的正式目录。
+- 回退在写锁内核对源快照和当前库。`zh.json` 与 `ja.json` 保留已有登记项的 UUID。`ko.json` 保留重置标记，删除韩语词后不能确认旧哈希的前词，会移除旧搭配并报告数量。`native_only` 统计旧格式无法表达的记录，这些记录仍保留在新库。
+- `learned.tsv` 是中文学习词全量替换表。如果恢复的是原快照连同当时的待处理文件，则按顺序执行 `pending-00000.tsv` 的删除和 `pending-00001.tsv` 的新增或调整。两种恢复方式选其一。回退工具不会改写正在使用的客户端目录。
+
 ## 解码与会话
 
 [公共 C 头文件](include/vime/vime.h) 定义 ABI 版本 1。`vime_dictionary_map` 只读映射文件。`vime_dictionary_open` 复制传入的数据，调用方可释放文件缓冲。`vime_lookup` 可按表记反查读音或查询续词。每个输入框创建单独的会话，多个会话共享只读词典。每个会话的调用由宿主串行执行。

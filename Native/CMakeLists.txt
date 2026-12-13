@@ -74,6 +74,8 @@ if(VIME_HOST_TOOLS)
                      $<TARGET_FILE:vime-dictc> "${CMAKE_CURRENT_SOURCE_DIR}/data/demo.tsv")
             add_test(NAME migration COMMAND "${Python3_EXECUTABLE}" -B
                      "${CMAKE_CURRENT_SOURCE_DIR}/tests/migration.py" $<TARGET_FILE:vime-user>)
+            add_test(NAME transition COMMAND "${Python3_EXECUTABLE}" -B
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/transition.py" $<TARGET_FILE:vime-user>)
         endif()
         if(VIME_MODEL)
             add_executable(vime-score-tests tests/scorer.cpp)

@@ -1,6 +1,7 @@
 #include "personal.hpp"
 #include <charconv>
 #include <iostream>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,6 +14,14 @@ template<class T> bool parse(const std::string &text, T &out) {
 
 int main(int argc, char **argv) {
     using Mode = vime::Personal::Mode;
+    if (argc == 3 && std::string_view(argv[1]) == "--verify") {
+        std::error_code error;
+        if (!std::filesystem::is_regular_file(argv[2], error)) return 1;
+        vime_store *store = nullptr;
+        if (vime_store_open(argv[2], &store) != VIME_OK) return 1;
+        vime_store_close(store);
+        return 0;
+    }
     Mode mode = Mode::Delta;
     if (argc == 3 && std::string_view(argv[1]) == "--snapshot") mode = Mode::Snapshot;
     else if (argc == 3 && std::string_view(argv[1]) == "--preview") mode = Mode::Preview;
