@@ -118,7 +118,7 @@ vime_status Personal::save(const Snapshot &next) const {
 }
 
 vime_status Personal::apply(std::span<const vime_user_event> events, uint32_t &applied,
-                            uint64_t clear, uint64_t undo) {
+                            uint64_t clear, uint64_t undo, const PersonalKey *forget) {
     applied = 0;
     File lock{-1};
     if (!path.empty()) {
@@ -129,6 +129,7 @@ vime_status Personal::apply(std::span<const vime_user_event> events, uint32_t &a
     auto status = read(next);
     if (status != VIME_OK) return status;
     uint32_t changes = 0;
+    if (forget) changes += next.words.erase(*forget);
     if (clear && next.seen.insert(clear).second) {
         std::erase_if(next.words, [](const auto &item) { return item.first.kind == VIME_LEARNED; });
         ++changes;

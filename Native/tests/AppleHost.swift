@@ -12,7 +12,8 @@ struct AppleHost {
         let start = clock.now
         _ = try NativeSession(dictionary: dictionary, privateCache: cache)
         let ready = clock.now
-        let s = try NativeSession(dictionary: dictionary, privateCache: cache)
+        let store = cache.appendingPathComponent("native.vusr")
+        let s = try NativeSession(dictionary: dictionary, privateCache: cache, personalStore: store)
         let reopened = clock.now
         check(FileManager.default.fileExists(atPath: cache.appendingPathComponent("vime-native.validation").path))
         print("Validation", start.duration(to: ready), "reopen", ready.duration(to: reopened))
@@ -25,7 +26,23 @@ struct AppleHost {
             }
             return try s.select(index, in: frame)
         }
-        _ = try s.send("startInput")
+        _ = try s.startInput(allowLearning: true)
+        let picked = try choose("你好", in: s.send("type", text: "nihao"))
+        check(picked.learningRevision != nil && !FileManager.default.fileExists(atPath: store.path))
+        _ = try s.acknowledge(picked, eventID: 42)
+        let learned = try Data(contentsOf: store)
+        _ = try s.startInput()
+        let hidden = try choose("你好", in: s.send("type", text: "nihao"))
+        check(hidden.learningRevision == nil)
+        check(try Data(contentsOf: store) == learned)
+        _ = try s.startInput(allowLearning: true)
+        let again = try s.send("type", text: "nihao")
+        check(try s.send("candidateActions", revision: again.revision).forget == "你好")
+        _ = try s.send("forgetCandidate", revision: again.revision)
+        _ = try s.startInput(allowLearning: true)
+        _ = try s.send("type", text: "nihao")
+        check(try s.send("candidateActions").forget == nil)
+        _ = try s.startInput()
         _ = try s.send("type", text: "nihao")
         let grid = try s.send("expandedCandidates", value: 1)
         check(grid.candidates.count == 1 && grid.candidates.first?.text == "你好")

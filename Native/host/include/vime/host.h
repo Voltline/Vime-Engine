@@ -12,6 +12,12 @@ extern "C" {
 typedef struct vime_host vime_host;
 vime_host *vime_host_open(const char *dictionary_path);
 vime_host *vime_host_open_cached(const char *dictionary_path, const char *private_cache_directory);
+/* The optional personal store is opened only after privateInput(0) for the
+   current field. NULL selects in-memory learning. startInput detaches it.
+   After applying an edit with learningRevision, send acknowledge with that
+   revision and a unique nonzero decimal UInt64 event identifier as text. */
+vime_host *vime_host_open_with_store(const char *dictionary_path, const char *private_cache_directory,
+                                     const char *personal_store_path);
 void vime_host_close(vime_host *host);
 const char *vime_host_send(vime_host *host, const char *command, int32_t value,
                            int32_t extra, const char *text, uint64_t revision);

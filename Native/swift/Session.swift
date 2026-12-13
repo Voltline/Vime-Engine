@@ -34,6 +34,8 @@ public struct NativeFrame: Decodable, Sendable {
     public let completions: [String]?
     public let emoji: [String]?
     public let contraction: String?
+    public let learningRevision: UInt64?
+    public let forget: String?
     public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
 }
 
@@ -43,9 +45,9 @@ public final class NativeSession {
     public enum Failure: Error { case dictionary, request, invalidText, stale, engine(Int32) }
     private let host: OpaquePointer
 
-    public init(dictionary: URL, privateCache: URL? = nil) throws {
-        guard dictionary.isFileURL, privateCache?.isFileURL != false,
-              let handle = vime_host_open_cached(dictionary.path, privateCache?.path) else {
+    public init(dictionary: URL, privateCache: URL? = nil, personalStore: URL? = nil) throws {
+        guard dictionary.isFileURL, privateCache?.isFileURL != false, personalStore?.isFileURL != false,
+              let handle = vime_host_open_with_store(dictionary.path, privateCache?.path, personalStore?.path) else {
             throw Failure.dictionary
         }
         host = handle
@@ -63,6 +65,18 @@ public final class NativeSession {
         if frame.status == 5 { throw Failure.stale }
         guard frame.status == 0 else { throw Failure.engine(frame.status) }
         return frame
+    }
+
+    /// Each field starts private. Opt in only after examining its input traits.
+    public func startInput(allowLearning: Bool = false) throws -> NativeFrame {
+        let frame = try send("startInput")
+        return allowLearning ? try send("privateInput", value: 0) : frame
+    }
+
+    /// Acknowledge an applied selection once, with a persistent unique event ID.
+    public func acknowledge(_ frame: NativeFrame, eventID: UInt64) throws -> NativeFrame {
+        guard let revision = frame.learningRevision else { throw Failure.stale }
+        return try send("acknowledge", text: String(eventID), revision: revision)
     }
 
     public func select(_ index: Int, in frame: NativeFrame) throws -> NativeFrame {

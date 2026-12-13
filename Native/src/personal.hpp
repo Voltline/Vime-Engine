@@ -27,7 +27,7 @@ public:
     explicit Personal(std::string file): path(std::move(file)) {}
     vime_status open() { return read(data); }
     vime_status apply(std::span<const vime_user_event> events, uint32_t &applied,
-                      uint64_t clear = 0, uint64_t undo = 0);
+                      uint64_t clear = 0, uint64_t undo = 0, const PersonalKey *forget = nullptr);
     std::vector<Suggestion> query(uint32_t language, const std::string &keys) const;
 };
 } // namespace vime

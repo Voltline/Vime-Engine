@@ -59,11 +59,14 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
 
 #define ENGINE(name) Java_com_voltline_vime_engine_NativeEngine_##name
 extern "C" {
-JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring, jstring resources, jstring cache) {
+JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstring resources, jstring cache) {
     try {
         auto directory = text(env, resources);
         if (directory.empty()) return JNI_FALSE;
-        Host host(vime_host_open_cached((directory + "/native.vdict").c_str(), text(env, cache).c_str()), vime_host_close);
+        auto root = text(env, data);
+        auto store = root.empty() ? std::string{} : root + "/native.vusr";
+        Host host(vime_host_open_with_store((directory + "/native.vdict").c_str(), text(env, cache).c_str(),
+                                             store.empty() ? nullptr : store.c_str()), vime_host_close);
         if (!host) return JNI_FALSE;
         std::lock_guard lock(owner);
         current.swap(host);

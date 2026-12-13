@@ -220,7 +220,7 @@ let corrected = try session.send("type", text: "i")
 let chosen = try session.select(0, in: corrected)
 ```
 
-Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主偏好、忘词、自动学习与异步模型调度仍需接入，未实现的命令返回 `VIME_UNSUPPORTED`。
+Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主偏好与异步模型调度仍需接入，未实现的命令返回 `VIME_UNSUPPORTED`。
 
 按[跨平台评测](evaluation/README.md#原生跨平台评测)准备完整语言包与两个构建目录。Android 构建目录需额外启用 JNI 和共享 C++ 运行时。测试读取实际客户端的 Kotlin 声明，使用 JDK 17 以上、Kotlin 2.2、Android SDK 36 与构建工具 36.1.0。
 
@@ -231,6 +231,14 @@ bash Native/tests/android-host.sh "$dir/android" "$dir/all.vdict" "$ANDROID_NATI
 ```
 
 iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只在指定设备的临时目录运行，结束后清除本次测试文件。
+
+### 输入框隔离与学习确认
+
+每次 `startInput` 都清空前一输入框的会话并断开个人词库。默认不读写个人文件。确认输入框允许学习后，Swift 调用 `startInput(allowLearning: true)`，Android 在 `startInput()` 之后调用 `call("privateInput", 0, "")`。切换为私密模式用 `privateInput(1)`。进入下一个普通输入框时会重新读取文件，损坏的文件返回 `VIME_CORRUPT_STORE` 并保持私密模式。
+
+Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `NativeEngine.start` 第一个参数所指应用数据目录中的 `native.vusr`。未配置文件路径时使用随宿主销毁的内存词库。正式应用需为该文件准备独立、可写的私有目录。
+
+选词结果中有 `learningRevision` 且输入框写入成功时，Swift 传入该帧调用 `acknowledge(_:eventID:)`。Android 用 `call("acknowledge", 0, "$learningRevision:$eventID")`。每次确认分配一个持久唯一的非零 UInt64 编号，重试沿用原编号。确认前不落盘，旧输入框、过期版本和重复确认都不会重复写入。`restore` 撤销此次选词时也撤销对应的学习增量。`candidateActions` 对学习过的候选返回 `forget`，`forgetCandidate` 接收同一索引与面板来源，只移除此读音下的学习记录，保留登记词和基础词库。
 
 ### 候选面板和日语文节
 

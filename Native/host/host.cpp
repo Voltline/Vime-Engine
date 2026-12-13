@@ -40,6 +40,13 @@ bool ideograph(char32_t c) {
            (c >= 0x2f800 && c <= 0x2fa1f) || (c >= 0x30000 && c <= 0x3347f) || c == 0x3007;
 }
 
+bool positive_id(std::string_view text, uint64_t &out) {
+    if (text.empty()) return false;
+    auto end = text.data() + text.size();
+    auto parsed = std::from_chars(text.data(), end, out);
+    return parsed.ec == std::errc{} && parsed.ptr == end && out;
+}
+
 struct Edits {
     std::string items, fields;
     void insert(std::string_view text) {
@@ -61,6 +68,8 @@ struct Edits {
 
 struct vime_host {
     std::unique_ptr<vime_dictionary, decltype(&vime_dictionary_close)> dict{nullptr, vime_dictionary_close};
+    std::unique_ptr<vime_store, decltype(&vime_store_close)> store{nullptr, vime_store_close};
+    std::string store_path;
     Session session{nullptr, vime_session_destroy};
     int language = 0, chinese = 0, korean = 0;
     uint32_t layout = VIME_ZH;
@@ -86,6 +95,36 @@ struct vime_host {
         pad.last = -1;
         receipt = 0;
         inserted.clear();
+    }
+
+    vime_status privacy(bool enabled) {
+        if (private_input == enabled) return VIME_OK;
+        reset();
+        if (!enabled && !store) {
+            vime_store *opened = nullptr;
+            auto status = vime_store_open(store_path.empty() ? nullptr : store_path.c_str(), &opened);
+            if (status != VIME_OK) return status;
+            store.reset(opened);
+        }
+        private_input = enabled;
+        vime_session_set_store(session.get(), enabled ? nullptr : store.get());
+        // Reopen on the next non-private field to pick up external registrations.
+        if (enabled && !store_path.empty()) store.reset();
+        return VIME_OK;
+    }
+
+    vime_status acknowledge(std::string_view arg, uint64_t revision) {
+        if (private_input) return VIME_UNSUPPORTED;
+        if (!revision) {
+            // JNI only carries a 32-bit command value. Keep both IDs lossless.
+            auto colon = arg.find(':');
+            if (colon == arg.npos || !positive_id(arg.substr(0, colon), revision)) return VIME_INVALID_ARGUMENT;
+            arg.remove_prefix(colon + 1);
+        }
+        uint64_t event = 0;
+        if (!positive_id(arg, event)) return VIME_INVALID_ARGUMENT;
+        if (revision != receipt) return VIME_STALE;
+        return vime_acknowledge(session.get(), revision, event);
     }
 
     vime_status select(uint32_t index, uint64_t revision, Edits &edits) {
@@ -131,6 +170,7 @@ struct vime_host {
         auto status = vime_session_create(dict.get(), next, &raw);
         if (status != VIME_OK) return status;
         Session fresh(raw, vime_session_destroy);
+        if (!private_input) vime_session_set_store(raw, store.get());
         if (target == 0 && !english) {
             uint32_t options = VIME_HOLD_PREFIX;
             if (next == VIME_SHUANGPIN || next == VIME_NINE_KEY) options |= VIME_DISPLAY_READING;
@@ -184,6 +224,7 @@ struct vime_host {
             auto status = vime_session_create(dict.get(), layout, &tmp);
             if (status != VIME_OK) return status;
             Session fresh(tmp, vime_session_destroy);
+            if (!private_input) vime_session_set_store(tmp, store.get());
             status = vime_type(tmp, new_text.c_str(), new_text.size());
             if (status != VIME_OK) return status;
             session.swap(fresh);
@@ -195,13 +236,19 @@ struct vime_host {
         return VIME_OK;
     }
 
-    vime_status character(bool commit, uint32_t index, std::string_view arg, uint64_t revision, Edits &edits) {
+    vime_status menu(std::string_view cmd, uint32_t index, std::string_view arg, uint64_t revision, Edits &edits) {
+        const bool commit = cmd == "chooseCharacter";
         const bool grid = commit ? arg.starts_with("expanded:") : arg == "expanded";
         vime_candidate c{};
         auto *s = session.get();
         if (vime_candidate_at(s, index, &c) != VIME_OK ||
             (grid && (index >= grid_count || grid_revision != c.revision)) ||
             (revision && c.revision != revision)) return VIME_STALE;
+        if (cmd == "forgetCandidate") {
+            auto status = forget_word(s, c.revision, index);
+            if (status == VIME_OK) highlighted.reset();
+            return status;
+        }
         std::u32string keys, chars;
         if (active() != 0 || !decode(vime_chinese_keys(s), keys) || c.consumed != keys.size() ||
             !decode(c.text, chars) || chars.size() < 2 || chars.size() > 8 ||
@@ -210,6 +257,8 @@ struct vime_host {
             std::string list;
             for (auto ch : chars) add(list, quote(encode(std::u32string_view(&ch, 1))));
             edits.fields = ",\"characters\":[" + list + "]";
+            if (vime_candidate_flags(s, c.revision, index) & VIME_LEARNED)
+                edits.fields += ",\"forget\":" + quote(c.text);
             return VIME_OK;
         }
         if (grid) arg.remove_prefix(9);
@@ -253,8 +302,8 @@ struct vime_host {
             if (uint32_t(value) >= grid_count || (revision && revision != grid_revision)) return VIME_STALE;
             return select(uint32_t(value), grid_revision, edits);
         }
-        if (cmd == "candidateActions" || cmd == "chooseCharacter")
-            return character(cmd == "chooseCharacter", uint32_t(value), text, revision, edits);
+        if (cmd == "candidateActions" || cmd == "chooseCharacter" || cmd == "forgetCandidate")
+            return menu(cmd, uint32_t(value), text, revision, edits);
         if (cmd == "emojiSearch") return search(text, edits);
         if (cmd == "englishWord" || cmd == "contraction") {
             if (cmd == "englishWord") {
@@ -277,11 +326,8 @@ struct vime_host {
             if (active() == 3 && !std::string_view(text).ends_with(vime_direct_prefix(s))) reset();
             return VIME_OK;
         }
-        if (cmd == "privateInput") {
-            if (private_input != (value != 0)) reset();
-            private_input = value != 0;
-            return VIME_OK;
-        }
+        if (cmd == "privateInput") return privacy(value != 0);
+        if (cmd == "acknowledge") return acknowledge(text, revision);
         if (cmd == "handleMemoryPressure" || cmd == "releaseInactiveResources") {
             vime_trim(s);
             return VIME_OK;
@@ -309,6 +355,7 @@ struct vime_host {
         punctuation = -1;
         if (cmd != "kana") pad.last = -1;
         if (cmd == "startInput" || cmd == "clearComposition") {
+            if (cmd == "startInput" && !private_input) return privacy(true);
             reset();
             return VIME_OK;
         }
@@ -445,6 +492,8 @@ struct vime_host {
             grid_count = n;
         }
         response += edits.fields;
+        if (receipt && pending_learning(s))
+            response += ",\"learningRevision\":" + std::to_string(receipt);
         if (active() == 1 || grid_limit) response += ",\"range\":" + quote(kana_range(s));
         if (lock) response += ",\"syllable\":" + quote(lock);
         if (active() == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
@@ -460,11 +509,16 @@ vime_host *vime_host_open(const char *path) {
 }
 
 vime_host *vime_host_open_cached(const char *path, const char *cache) {
+    return vime_host_open_with_store(path, cache, nullptr);
+}
+
+vime_host *vime_host_open_with_store(const char *path, const char *cache, const char *store_path) {
     try {
         auto host = std::make_unique<vime_host>();
         vime_dictionary *dictionary = nullptr;
         if (vime_dictionary_map_cached(path, cache, &dictionary) != VIME_OK) return nullptr;
         host->dict.reset(dictionary);
+        if (store_path) host->store_path = store_path;
         Edits edits;
         return host->change(0, 0, false, edits) == VIME_OK ? host.release() : nullptr;
     } catch (...) { return nullptr; }

@@ -720,6 +720,24 @@ struct vime_session {
     }
 };
 
+bool vime::pending_learning(const vime_session *s) {
+    return s->store && s->receipt && s->receipt->selection && !s->receipt->acknowledgement;
+}
+
+vime_status vime::forget_word(vime_session *s, uint64_t revision, uint32_t index) {
+    if (!s->store) return VIME_UNSUPPORTED;
+    if (s->revision != revision) return VIME_STALE;
+    uint32_t consumed;
+    const auto *path = s->locate(index, consumed);
+    if (!path || !(path->flags & VIME_LEARNED)) return VIME_UNSUPPORTED;
+    // Use the dictionary form even when the host displays a script conversion.
+    PersonalKey key{s->user_language(), s->user_keys(consumed), path->reading, path->text, VIME_LEARNED};
+    uint32_t applied = 0;
+    auto status = s->store->apply({}, applied, 0, 0, &key);
+    if (status == VIME_OK) s->changed(s->range);
+    return status;
+}
+
 vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
     return english_word(*s->dictionary, word);
 }
