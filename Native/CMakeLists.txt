@@ -28,6 +28,10 @@ option(VIME_REPLAY "Build the replay binary without generating a host dictionary
 option(VIME_MODEL "Enable optional portable VimeML sentence scoring" OFF)
 if(VIME_MODEL)
     add_subdirectory(model)
+    if(ANDROID AND VIME_JNI)
+        target_include_directories(VimeEngine PRIVATE host model)
+        target_link_libraries(VimeEngine PRIVATE vime-model android)
+    endif()
 endif()
 
 if(VIME_REPLAY OR VIME_HOST_TOOLS)

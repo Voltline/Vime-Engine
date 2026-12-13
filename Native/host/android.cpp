@@ -6,6 +6,10 @@
 #include "calculation.hpp"
 #include "interchange.hpp"
 #include "backup_keys.hpp"
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+#include "android_rank.hpp"
+#include <charconv>
+#endif
 #include <ctime>
 #include <mutex>
 
@@ -240,12 +244,52 @@ std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
         ",\"skipped\":" + std::to_string(rows.skipped + rows.entries.size() - added) + "}";
 }
 
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+vime::AndroidRanker ranker;
+std::string model_root;
+
+jstring publish(JNIEnv *env, uint64_t generation, uint64_t revision, std::span<const int32_t> costs) {
+    std::lock_guard lock(owner);
+    if (!ranker.valid(generation)) return nullptr;
+    auto frame = vime::apply_rank(current.get(), revision, costs);
+    return frame ? result(env, frame) : nullptr;
+}
+
+jstring schedule(JNIEnv *env, jint budget, std::string_view input) {
+    auto split = input.find(':');
+    auto token = input.substr(0, split);
+    auto context = split == input.npos ? std::string_view{} : input.substr(split + 1);
+    uint64_t revision = 0;
+    auto end = token.data() + token.size();
+    auto parsed = std::from_chars(token.data(), end, revision);
+    vime_status status = VIME_INVALID_ARGUMENT;
+    if (budget > 0 && parsed.ec == std::errc{} && parsed.ptr == end && revision && context.size() <= 1024) {
+        vime::RankInput job;
+        status = vime::rank_input(current.get(), revision, uint32_t(budget), job);
+        if (status == VIME_OK) {
+            if (ranker.open(env, publish)) ranker.enqueue(std::move(job), model_root, std::string(context));
+            else status = VIME_UNSUPPORTED;
+        }
+    }
+    return env->ExceptionCheck() ? nullptr :
+        result(env, ("{\"status\":" + std::to_string(status) + "}").c_str());
+}
+#endif
+
 jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0,
                 jstring argument = nullptr, jstring name = nullptr) {
     try {
         auto key = name ? text(env, name) : std::string(command);
         std::lock_guard lock(owner);
         auto *host = current.get();
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+        if (key == "rankAsync") return schedule(env, value, text(env, argument));
+        if (key == "startInput" || key == "privateInput" || key == "setMode" || key == "hostChanged" ||
+            key == "observeDocument" || key == "setLeftContext" ||
+            key == "setPreferences" || key == "clearComposition" || key == "rankFreeze" ||
+            key == "handleMemoryPressure" || key == "releaseInactiveResources")
+            ranker.invalidate(key == "handleMemoryPressure" || key == "releaseInactiveResources");
+#endif
         if (key == "settingsArchive") {
             auto archive = settings_archive(env, host, value, argument);
             return result(env, archive.c_str());
@@ -337,6 +381,10 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
         std::lock_guard lock(owner);
         pending_learning = false;
         cache_directory.swap(cache_path);
+#if defined(VIME_MODEL) && defined(__ANDROID__)
+        ranker.invalidate(true);
+        model_root = directory;
+#endif
         current.swap(host);
         return JNI_TRUE;
     } catch (...) { return JNI_FALSE; }

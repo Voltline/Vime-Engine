@@ -3,6 +3,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,7 +17,31 @@ def sha256(stream):
     return digest.hexdigest()
 
 
-def verify(apk, declaration, dictionary):
+MODELS = ("TinyChineseV2KVBatchV4FP32KVINT8.mlmodelc/model.vimeml", "VimeChineseTokenizerV1.model",
+          "TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc/model.vimeml", "VimeJapaneseTokenizerV6.model")
+
+
+def version(digests):
+    if len(digests) == 1:
+        return digests["native.vdict"]
+    return hashlib.sha256("".join(f"{k} {v}\n" for k, v in sorted(digests.items())).encode()).hexdigest()
+
+
+def prepare(assets, dictionary, models=None):
+    sources = {"native.vdict": dictionary}
+    if models:
+        sources.update({name: models / name for name in MODELS})
+    digests = {}
+    for name, src in sources.items():
+        dst = assets / name
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        with dst.open("rb") as f:
+            digests[name] = sha256(f)
+    (assets / "VERSION").write_text(version(digests) + "\n")
+
+
+def verify(apk, declaration, dictionary, models=None):
     ndk = Path(os.environ["ANDROID_NDK_HOME"])
     reader, = ndk.glob("toolchains/llvm/prebuilt/*/bin/llvm-readelf")
     with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as temp:
@@ -24,15 +49,25 @@ def verify(apk, declaration, dictionary):
         if len(names) != len(set(names)):
             raise ValueError("duplicate archive members")
         files = {name for name in names if name.startswith("assets/engine/")}
-        if files != {"assets/engine/VERSION", "assets/engine/native.vdict"}:
+        expected = {"assets/engine/VERSION", "assets/engine/native.vdict"}
+        if models:
+            expected.update("assets/engine/" + name for name in MODELS)
+        if files != expected:
             raise ValueError(f"unexpected engine assets: {files}")
         with archive.open("assets/engine/native.vdict") as stream:
             digest = sha256(stream)
         with dictionary.open("rb") as stream:
             if digest != sha256(stream):
                 raise ValueError("pack differs from the input")
-        if digest != archive.read("assets/engine/VERSION").decode().strip():
-            raise ValueError("engine version does not match dictionary digest")
+        digests = {"native.vdict": digest}
+        if models:
+            for name in MODELS:
+                with archive.open("assets/engine/" + name) as stream, (models / name).open("rb") as original:
+                    digests[name] = sha256(stream)
+                    if digests[name] != sha256(original):
+                        raise ValueError("model mismatch " + name)
+        if version(digests) != archive.read("assets/engine/VERSION").decode().strip():
+            raise ValueError("engine version does not match resource digests")
         for name in names:
             if name.startswith("lib/") and re.search("rime|azookey|swift|kanakanji", name, re.I):
                 raise ValueError(f"legacy library {name}")
@@ -50,4 +85,7 @@ def verify(apk, declaration, dictionary):
 
 
 if __name__ == "__main__":
-    verify(*map(Path, sys.argv[1:]))
+    if sys.argv[1] == "--prepare":
+        prepare(*map(Path, sys.argv[2:]))
+    else:
+        verify(*map(Path, sys.argv[1:]))

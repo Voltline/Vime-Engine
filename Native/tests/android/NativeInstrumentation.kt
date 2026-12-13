@@ -220,6 +220,56 @@ class NativeInstrumentation : Instrumentation() {
         report.appendLine("Repeated input fields and trim OK")
     }
 
+    private fun ranking() {
+        if (targetContext.assets.list("engine")?.contains("VimeJapaneseTokenizerV6.model") != true) return
+        fun revision() = org.json.JSONObject(NativeEngine.call("state", 0, "")).getLong("revision")
+        fun request(revision: Long = revision()): Int {
+            return org.json.JSONObject(NativeEngine.call("rankAsync", 5_000_000, revision.toString())).getInt("status")
+        }
+        for ((language, keys) in listOf(0 to "nihao", 1 to "ikitai")) {
+            val done = java.util.concurrent.CountDownLatch(1)
+            var error: Throwable? = null
+            var original: ((String) -> Unit)? = null
+            try {
+                ui {
+                    original = NativeEngine.listener
+                    check(original != null)
+                    // Hold the main looper until the old work has been invalidated.
+                    field(0)
+                    type("ni")
+                    val old = revision()
+                    check(request(old) == 0)
+                    field(0, password = true)
+                    check(request(old) == 7)
+                    keyboard.trimMemory()
+                    field(language)
+                    type(keys)
+                    val before = text
+                    var calls = 0
+                    NativeEngine.listener = { json ->
+                        try {
+                            check(android.os.Looper.myLooper() === android.os.Looper.getMainLooper())
+                            check(++calls == 1) { "Unexpected duplicate update" }
+                            val frame = org.json.JSONObject(json)
+                            check(frame.getJSONArray("edits").length() == 0)
+                            original?.invoke(json)
+                            check(keyboard.state.candidates.first().text == if (language == 0) "你好" else "行きたい")
+                            check(text == before || (language == 1 && keyboard.prefs.liveConversion))
+                            // Calling back into JNI here must not deadlock.
+                            check(org.json.JSONObject(NativeEngine.call("state", 0, "")).getLong("revision") ==
+                                frame.getLong("revision"))
+                        } catch (cause: Throwable) { error = cause }
+                        finally { done.countDown() }
+                    }
+                    check(request() == 0)
+                }
+                check(done.await(8, java.util.concurrent.TimeUnit.SECONDS)) { "No model update for $keys" }
+                error?.let { throw it }
+            } finally { ui { NativeEngine.listener = original } }
+        }
+        report.appendLine("Private-field cancellation, main-thread model delivery and JNI reentry OK")
+    }
+
     override fun onStart() {
         var result = Activity.RESULT_CANCELED
         try {
@@ -238,6 +288,7 @@ class NativeInstrumentation : Instrumentation() {
                 ui { ready = keyboard.ready }
             }
             ui { exercise() }
+            ranking()
             selection(0, "你好", "nihao")
             selection(1, "日本語", "にほんご")
             report.appendLine("NATIVE PROBE PASSED")

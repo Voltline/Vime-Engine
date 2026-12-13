@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Assemble a disposable controller test from a tracked client revision.
 set -euo pipefail
-if [[ $# -ne 5 ]]; then
-    echo "usage: build.sh Vime-Android revision native-build full.vdict new-output-directory" >&2
+if [[ $# -ne 5 && $# -ne 6 ]]; then
+    echo "usage: build.sh Vime-Android revision native-build full.vdict new-output-directory [model-directory]" >&2
     exit 2
 fi
 : "${ANDROID_NDK_HOME:?}" "${ANDROID_HOME:?}"
@@ -22,8 +22,9 @@ cp "$here/NativeInstrumentation.kt" "$out/app/src/androidTest/java/com/voltline/
 cp "$3/host/libVimeEngine.so" "$jni/"
 cp "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so "$jni/"
 dictionary=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
-cp "$dictionary" "$assets/native.vdict"
-shasum -a 256 "$assets/native.vdict" | cut -d ' ' -f1 > "$assets/VERSION"
+models=()
+if [[ $# == 6 ]]; then models=("$(cd "$6" && pwd)"); fi
+python3 "$here/verify.py" --prepare "$assets" "$dictionary" ${models[@]+"${models[@]}"}
 printf '%s\n' "$revision" > "$out/client-revision"
 # Configure the test application only in the disposable checkout.
 cat >> "$out/app/build.gradle.kts" <<'GRADLE'
@@ -36,4 +37,4 @@ GRADLE
 cd "$out"
 ./gradlew --offline --max-workers=4 :app:assembleDebug :app:assembleDebugAndroidTest
 python3 "$here/verify.py" "$out/app/build/outputs/apk/debug/app-debug.apk" \
-    "$main/java/com/voltline/vime/engine/NativeEngine.kt" "$dictionary"
+    "$main/java/com/voltline/vime/engine/NativeEngine.kt" "$dictionary" ${models[@]+"${models[@]}"}
