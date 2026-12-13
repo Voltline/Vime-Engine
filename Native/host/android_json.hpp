@@ -45,8 +45,8 @@ class AndroidJSON {
 
 public:
     jobject root;
-    AndroidJSON(JNIEnv *e, jstring json) : env(e) {
-        if (!json || env->GetStringLength(json) > 256 * 1024) throw VIME_INVALID_INPUT;
+    AndroidJSON(JNIEnv *e, jstring json, int limit = 256 * 1024) : env(e) {
+        if (!json || env->GetStringLength(json) > limit) throw VIME_INVALID_INPUT;
         object_type = require(env->FindClass("org/json/JSONObject"));
         auto init = method(object_type, "<init>", "(Ljava/lang/String;)V");
         root = env->NewObject(object_type, init, json);

@@ -118,6 +118,26 @@ vime_status Personal::save(const Snapshot &next, bool preview) const {
     return VIME_OK;
 }
 
+// Management edits share the writer lock and atomic replacement used for
+// acknowledged events. Preserve the receipt set even when clearing a language.
+vime_status Personal::edit(const std::function<vime_status(PersonalWords &)> &change) {
+    File lock{-1};
+    if (!path.empty()) {
+        lock.fd = ::open((path + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (lock.fd < 0 || flock(lock.fd, LOCK_EX)) return VIME_IO_ERROR;
+    }
+    Snapshot next;
+    auto status = read(next);
+    if (status != VIME_OK) return status;
+    if ((status = change(next.words)) != VIME_OK) return status;
+    for (const auto &[key, value] : next.words)
+        if (!valid(key) || !value.count || value.count > max_count ||
+            (value.last && !next.seen.contains(value.last))) return VIME_INVALID_INPUT;
+    if ((status = save(next, false)) != VIME_OK) return status;
+    data = std::move(next);
+    return VIME_OK;
+}
+
 vime_status Personal::apply(std::span<const vime_user_event> events, uint32_t &applied,
                             uint64_t clear, uint64_t undo, const PersonalKey *forget, Mode mode) {
     applied = 0;

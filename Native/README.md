@@ -304,6 +304,14 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 选词结果中有 `learningRevision` 且输入框写入成功时，Swift 传入该帧调用 `acknowledge(_:eventID:)`。Android 用 `call("acknowledge", 0, "$learningRevision:$eventID")`。每次确认分配一个持久唯一的非零 UInt64 编号，重试沿用原编号。确认前不落盘，旧输入框、过期版本和重复确认都不会重复写入。`restore` 撤销此次选词时也撤销对应的学习增量。`candidateActions` 对学习过的候选返回 `forget`，`forgetCandidate` 接收同一索引与面板来源，只移除此读音下的学习记录，保留登记词和基础词库。
 
+### Android 学习记录
+
+应用设置页调用 `NativeEngine.call("learned", 0, request)`。`request` 是含 `op`、`lang` 的 JSON 字符串。`summary/all` 只返回数量与模型状态，不含词条正文。当前原生宿主默认关闭在线重排，离线评分器的测试状态不计入这里的模型就绪状态。
+
+- `list`、`export` 和 `forget` 支持 `zh`、`ja`、`ko`。同一词与读音按语言聚合，删除时传回列表中的 `text` 和 `reading`。移除已经不存在的词会返回错误。
+- `import/zh` 的 `data` 是 Base64 编码的 UTF-8 制表符文件，解码后上限 4 MiB。列依次为词、拼音、次数。用当前全拼词库拆分连写拼音，次数取已有值与导入值的较大者。重复导入不会叠加频率。
+- `clear` 可指定语言，`all` 同时清除触点校准。登记词、快捷短语和已经处理过的确认编号保留。打开私密输入框期间拒绝学习记录管理请求。
+
 ### 候选面板和日语文节
 
 - `expandedCandidates` 接收请求条数（1 至 512），返回 `candidates`、`revision` 和 `range`。`selectExpanded` 只能选择上次返回的列表内的项。关闭时发送 `setExpanded(0)`。输入变化或列表已关闭时，旧索引返回 `VIME_STALE`，不会产生编辑。

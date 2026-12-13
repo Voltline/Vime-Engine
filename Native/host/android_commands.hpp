@@ -5,6 +5,8 @@
 #include "calibration.hpp"
 
 namespace vime {
+struct LearnedRequest;
+std::string learned_words(vime_host *host, const LearnedRequest &request);
 using SwipeMap = std::map<char, std::string>;
 std::string resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
                         std::span<const KeyBody> keys, bool prior, std::string_view held, int interval);

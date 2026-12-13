@@ -4,6 +4,7 @@
 #include "english.hpp"
 #include "android_json.hpp"
 #include "calculation.hpp"
+#include "management.hpp"
 #include <mutex>
 
 namespace {
@@ -64,6 +65,22 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         auto key = name ? text(env, name) : std::string(command);
         std::lock_guard lock(owner);
         auto *host = current.get();
+        if (key == "learned") {
+            try {
+                vime::AndroidJSON json(env, argument, 6 * 1024 * 1024);
+                vime::LearnedRequest req;
+                req.operation = text(env, json.string("op"));
+                req.language = text(env, json.string("lang"));
+                if (req.operation == "forget") {
+                    req.text = text(env, json.string("text"));
+                    req.reading = text(env, json.string("reading"));
+                }
+                if (req.operation == "import") req.data = text(env, json.string("data"));
+                return result(env, vime::learned_words(host, req).c_str());
+            } catch (...) {
+                return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{\"error\":\"learningStore\"}");
+            }
+        }
         if (key == "startInput") {
             auto allow = pending_learning;
             pending_learning = false;

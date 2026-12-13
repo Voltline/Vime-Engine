@@ -1,6 +1,7 @@
 #pragma once
 #include "dictionary.hpp"
 #include <map>
+#include <functional>
 #include <set>
 
 namespace vime {
@@ -15,9 +16,11 @@ struct PersonalValue {
     uint64_t last;
 };
 
+using PersonalWords = std::map<PersonalKey, PersonalValue>;
+
 class Personal {
     struct Snapshot {
-        std::map<PersonalKey, PersonalValue> words;
+        PersonalWords words;
         std::set<uint64_t> seen;
     } data;
     std::string path;
@@ -30,6 +33,8 @@ public:
     vime_status apply(std::span<const vime_user_event> events, uint32_t &applied,
                       uint64_t clear = 0, uint64_t undo = 0, const PersonalKey *forget = nullptr,
                       Mode mode = Mode::Delta);
+    const PersonalWords &words() const { return data.words; }
+    vime_status edit(const std::function<vime_status(PersonalWords &)> &change);
     std::vector<Suggestion> query(uint32_t language, const std::string &keys) const;
 };
 } // namespace vime

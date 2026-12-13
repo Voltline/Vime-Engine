@@ -797,6 +797,44 @@ vime_status vime::forget_word(vime_session *s, uint64_t revision, uint32_t index
     return status;
 }
 
+std::string vime::normalize_pinyin(const vime_dictionary *dictionary, std::string_view input) {
+    std::u32string text;
+    if (!dictionary || input.empty() || input.size() > 512 || !decode(input, text)) return {};
+    std::string normalized, word;
+    size_t count = 0;
+    text += U' ';
+    for (auto ch : text) {
+        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        if (ch == U'ü' || ch == U'Ü') ch = 'v';
+        if (ch == ':' && word.ends_with('u')) { word.back() = 'v'; continue; }
+        if (ch >= 'a' && ch <= 'z') { word += char(ch); continue; }
+        if (ch != ' ' && ch != '\'' && ch != U'’') return {};
+        if (word.empty()) continue;
+        if (word.size() > 96) return {};
+        std::vector<size_t> best(word.size() + 1, 17), previous(word.size() + 1);
+        best[0] = 0;
+        for (size_t end = 1; end <= word.size(); ++end) {
+            for (size_t i = end > 6 ? end - 6 : 0; i < end; ++i) {
+                if (best[i] + 1 >= best[end]) continue;
+                auto syllable = std::string_view(word).substr(i, end - i);
+                dictionary->data->lookup(VIME_ZH, syllable, false, false, [&](const Word &w) {
+                    if (w.reading != syllable) return true;
+                    previous[end] = i;
+                    best[end] = best[i] + 1;
+                    return false;
+                });
+            }
+        }
+        count += best.back();
+        if (count > 16) return {};
+        for (size_t i = previous.back(); i; i = previous[i]) word.insert(i, 1, ' ');
+        if (!normalized.empty()) normalized += ' ';
+        normalized += word;
+        word.clear();
+    }
+    return normalized;
+}
+
 bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t key) {
     if (!s || key < 'a' || key > 'z' || held.size() > 16 ||
         held.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != held.npos) return true;

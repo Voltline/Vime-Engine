@@ -4,6 +4,7 @@
 #include "chinese.hpp"
 #include "kana.hpp"
 #include "keyboard.hpp"
+#include "management.hpp"
 #include "catalog_data.hpp"
 #include "calculation.hpp"
 #include "presentation.hpp"
@@ -118,6 +119,7 @@ struct vime_host {
     std::string response;
     KanaPad pad;
     KeyLabels labels;
+    bool in_field = false;
     Calibration calibration;
     bool calibration_loaded = false;
     std::string calibration_path() const { return store_path.empty() ? "" : store_path + ".touch"; }
@@ -478,6 +480,7 @@ struct vime_host {
         punctuation = -1;
         if (cmd != "kana") pad.last = -1;
         if (cmd == "startInput" || cmd == "clearComposition") {
+            if (cmd == "startInput") in_field = true;
             calibration.clear();
             if (cmd == "startInput" && !private_input) return privacy(true);
             reset();
@@ -646,6 +649,23 @@ struct vime_host {
         return response.c_str();
     }
 };
+
+std::string vime::learned_words(vime_host *host, const LearnedRequest &request) {
+    if (!host || (host->private_input && host->in_field) || host->store_path.empty()) throw VIME_UNSUPPORTED;
+    Personal snapshot(host->store_path);
+    if (snapshot.open() != VIME_OK) throw VIME_CORRUPT_STORE;
+    auto reply = request.run(snapshot, host->dict.get());
+    if (request.operation == "clear" && request.language == "all") {
+        host->calibration = {};
+        host->calibration_loaded = false;
+        if (unlink(host->calibration_path().c_str()) && errno != ENOENT) throw VIME_IO_ERROR;
+    }
+    if (host->store && request.operation != "summary" && request.operation != "list" && request.operation != "export") {
+        *host->store->data = std::move(snapshot);
+        vime_session_set_store(host->session.get(), host->store.get());
+    }
+    return reply;
+}
 
 std::string vime::resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
                               std::span<const KeyBody> keys, bool prior, std::string_view held, int interval) {

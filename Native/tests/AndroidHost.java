@@ -74,6 +74,32 @@ public final class AndroidHost {
         check(keys("{}").getJSONObject("holds").getJSONArray("a").getString(4).equals("æ"));
         state(NativeEngine.setMode(0, 0));
     }
+    static JSONObject learned(String op, String lang, JSONObject extra) throws Exception {
+        return new JSONObject(NativeEngine.call("learned", 0, extra.put("lang", lang).put("op", op).toString()));
+    }
+    static void checkLearned(String dir) throws Exception {
+        var empty = new JSONObject();
+        check(learned("list", "zh", empty).has("error")); // private input field
+        check(NativeEngine.start(dir, dir, dir));
+        check(learned("clear", "all", empty).getBoolean("ok"));
+        check(!java.nio.file.Files.exists(java.nio.file.Path.of(dir, "native.vusr.touch")));
+        var raw = "你好\tnihao\t12\n坏\tzzz\t1\n";
+        var data = new JSONObject().put("data", java.util.Base64.getEncoder().encodeToString(raw.getBytes("UTF-8")));
+        var imported = learned("import", "zh", data);
+        check(imported.getInt("added") == 1 && imported.getInt("skipped") == 1);
+        check(learned("import", "zh", data).getInt("added") == 0);
+        check(learned("import", "zh", new JSONObject().put("data", "???")).has("error"));
+        var summary = learned("summary", "all", empty);
+        check(!summary.has("entries") && summary.getInt("learned") == 1 && !summary.toString().contains("你好"));
+        var row = learned("list", "zh", empty).getJSONArray("entries").getJSONObject(0);
+        check(row.getString("reading").equals("ni hao") && row.getInt("count") == 12);
+        var exported = learned("export", "zh", empty).getString("data");
+        check(new String(java.util.Base64.getDecoder().decode(exported), "UTF-8").endsWith("你好\tni hao\t12\n"));
+        check(learned("clear", "ja", empty).getBoolean("ok"));
+        check(learned("forget", "zh", row).getBoolean("ok"));
+        check(learned("forget", "zh", row).has("error"));
+        check(learned("list", "zh", empty).getJSONArray("entries").length() == 0);
+    }
     static void checkTouch(String dir) throws Exception {
         var path = java.nio.file.Path.of(dir, "native.vusr.touch");
         var keys = new JSONArray();
@@ -286,6 +312,7 @@ public final class AndroidHost {
         checkGlide();
         state(NativeEngine.call("handleMemoryPressure", 0, ""));
         preedit(NativeEngine.startInput(), "", 0);
+        checkLearned(args[0]);
         System.out.println("AndroidHost OK");
     }
 }

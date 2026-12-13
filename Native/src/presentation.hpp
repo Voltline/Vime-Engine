@@ -4,6 +4,7 @@
 #include "english.hpp"
 
 namespace vime {
+std::string normalize_pinyin(const vime_dictionary *dictionary, std::string_view input);
 bool plausible_key(const vime_session *session, std::string_view held, char32_t key);
 std::vector<std::pair<char, std::string>> shuangpin_hints(const vime_dictionary *dictionary);
 // Presentation helpers shared by the Swift and JNI adapters.
