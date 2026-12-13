@@ -77,6 +77,53 @@ def summarize(cases, reference, current):
     return dict(groups=report, regressed_groups=regression, rank_drops=changes, review=misses)
 
 
+def selection_cases(cases, current):
+    """Replay a direct tap on the first acceptable visible candidate."""
+    result = []
+    for case in cases:
+        name = case["id"]
+        for index, word in enumerate(current[name][:5]):
+            if word in case["accept"]:
+                result.append(dict(id=name, layout=case["layout"], group=case["group"],
+                                   actions=[*case["actions"], f":pick={index}"], document=word))
+                break
+    return result
+
+
+def verify_selections(cases, targets, states):
+    by_id = {case["id"]: case for case in targets}
+    groups = defaultdict(lambda: dict(cases=0, direct=0, missing=0, failed=0))
+    failures = {}
+    for case in cases:
+        name = case["id"]
+        group = groups[case["layout"] + "/" + case["group"]]
+        group["cases"] += 1
+        if name not in by_id:
+            group["missing"] += 1
+            continue
+        target = by_id[name]
+        frames = parse_frames(states[name], target)
+        # A prefix can match the target text yet leave an unwanted suffix.
+        if (score(target, frames) != 1 or frames[-1]["preedit"] or
+                frames[-1]["edits"] != [target["document"]] or frames[-1]["candidates"]):
+            failures[name] = dict(expected=target["document"], final=frames[-1] if frames else None)
+            group["failed"] += 1
+        else:
+            group["direct"] += 1
+    return dict(groups=dict(sorted(groups.items())), failures=failures)
+
+
+def replay_batch(replay, pack, cases):
+    if not cases:
+        return {}
+    with TemporaryDirectory() as directory:
+        steps, trace = (Path(directory) / name for name in ("actions.tsv", "trace.txt"))
+        steps.write_text(prepare(cases), encoding="utf8")
+        with trace.open("wb") as f:
+            subprocess.run([replay, pack, "--batch", steps], check=True, stdout=f, timeout=120)
+        return read(cases, trace, "base")[0]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_mutually_exclusive_group(required=True)
@@ -84,8 +131,11 @@ def main():
     commands.add_argument("--combined", action="store_true", help="include the original matrix cases")
     commands.add_argument("--compact", type=Path)
     commands.add_argument("--native", type=Path, nargs=2, metavar=("REPLAY", "DICTIONARY"))
-    p.add_argument("--check", action="store_true", help="fail if any group loses top-one or top-five hits")
+    p.add_argument("--check", action="store_true", help="fail on a group regression or incorrect selection")
+    p.add_argument("--selections", action="store_true", help="emit direct selection cases for replay")
     args = p.parse_args()
+    if args.selections and (not args.native or args.check):
+        p.error("--selections requires --native without --check")
     cases = corpus()
     if args.combined:
         original = json.loads((HERE / "cases.json").read_text())
@@ -99,21 +149,21 @@ def main():
         return
     baseline = json.loads((HERE / "quality-reference.json").read_text())
     replay, pack = args.native
-    with TemporaryDirectory() as directory:
-        steps, trace = (Path(directory) / name for name in ("actions.tsv", "trace.txt"))
-        steps.write_text(prepare(cases), encoding="utf8")
-        with trace.open("wb") as f:
-            subprocess.run([replay, pack, "--batch", steps], check=True, stdout=f, timeout=120)
-        states, _, _, _, _ = read(cases, trace, "base")
-        current = compact(cases, {c["id"]: parse_frames(states[c["id"]], c) for c in cases})
+    states = replay_batch(replay, pack, cases)
+    current = compact(cases, {c["id"]: parse_frames(states[c["id"]], c) for c in cases})
+    targets = selection_cases(cases, current)
+    if args.selections:
+        print(json.dumps(targets, ensure_ascii=False))
+        return
     report = summarize(cases, baseline, current)
+    report["selections"] = verify_selections(cases, targets, replay_batch(replay, pack, targets))
     with pack.open("rb") as f:
         digest = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 20), b""):
             digest.update(chunk)
     report.update(cases=len(cases), steps=sum(len(c["actions"]) for c in cases), sha256=digest.hexdigest())
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if args.check and report["regressed_groups"]:
+    if args.check and (report["regressed_groups"] or report["selections"]["failures"]):
         raise SystemExit(1)
 
 
