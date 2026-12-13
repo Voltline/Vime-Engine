@@ -1,0 +1,68 @@
+import Foundation
+import CVimeHost
+
+public struct NativeFrame: Decodable, Sendable {
+    public struct Edit: Decodable, Sendable {
+        public let insert: String?
+        public let delete: Int?
+        public let `return`: Bool?
+        public let move: Int?
+    }
+
+    public struct Candidate: Decodable, Sendable {
+        public let text: String
+        public let reading: String
+        public let consumed: Int
+        public let flags: UInt32
+        public let selected: Bool?
+    }
+
+    public let status: Int32
+    public let edits: [Edit]
+    public let language: String
+    public let composing: Bool
+    public let preedit: String
+    public let caret: Int
+    public let revision: UInt64
+    public let candidates: [Candidate]
+    public let syllables: [String]
+    public let syllable: String?
+    public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
+}
+
+/// Keep a session on one serial executor. All returned values own their text.
+/// Apply edits in order, then replace the marked text and its selected range.
+public final class NativeSession {
+    public enum Failure: Error { case dictionary, request, invalidText, stale, engine(Int32) }
+    private let host: OpaquePointer
+
+    public init(dictionary: URL) throws {
+        guard dictionary.isFileURL, let handle = vime_host_open(dictionary.path) else {
+            throw Failure.dictionary
+        }
+        host = handle
+    }
+
+    deinit { vime_host_close(host) }
+
+    public func send(_ command: String, value: Int32 = 0, extra: Int32 = 0,
+                     text: String = "", revision: UInt64 = 0) throws -> NativeFrame {
+        guard !command.utf8.contains(0), !text.utf8.contains(0) else { throw Failure.invalidText }
+        guard let json = vime_host_send(host, command, value, extra, text, revision) else {
+            throw Failure.request
+        }
+        let frame = try JSONDecoder().decode(NativeFrame.self, from: Data(bytes: json, count: strlen(json)))
+        if frame.status == 5 { throw Failure.stale }
+        guard frame.status == 0 else { throw Failure.engine(frame.status) }
+        return frame
+    }
+
+    public func select(_ index: Int, in frame: NativeFrame) throws -> NativeFrame {
+        guard frame.candidates.indices.contains(index), frame.revision != 0 else { throw Failure.stale }
+        return try send("select", value: Int32(index), revision: frame.revision)
+    }
+
+    public func moveCaret(toPreeditOffset offset: Int) throws -> NativeFrame {
+        try send("moveCaret", value: Int32(clamping: offset))
+    }
+}

@@ -188,6 +188,36 @@ python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
 4. `vime_candidate_at` 返回的 `revision` 与 `index` 必须配对传回 `vime_select`。更新输入、改变范围、选词或重置都会使旧选择失效。过期选择返回 `VIME_STALE`，不会产生第二次提交。
 5. 选词成功后插入一次返回的文字，用 `vime_preedit` 替换标记。提交后只重建剩余输入。所有返回字符串均由会话持有，宿主要在下一次修改前复制所需内容。
 
+## 持续输入的宿主接口
+
+[宿主接口](host/include/vime/host.h) 每个实例持有一份映射词库和一个活动会话。`startInput` 用于新输入框。`setMode` 的两个参数沿用 Android 语言编号（中文 0、日语 1、韩语 2）和中文布局编号（全拼 0 至粤拼 7）。切换语言时先提交当前组合。`toggleEnglish` 进入直输模式，再次调用返回原语言。`setLeftContext` 用于核对英文替换的目标词，外部移动光标后需先更新上下文。
+
+Swift 客户端可在测试构建引用此目录的本地包 `VimeNative`。将同一 `NativeSession` 的所有调用放在一个串行执行器上。先按顺序应用 `edits`，再通过 `preedit` 和 `selectedRange` 更新标记文本。选词时传入用户实际触摸的那一帧。上一输入框或上一次输入的候选会得到 `Failure.stale`。
+
+```swift
+import VimeNative
+
+let session = try NativeSession(dictionary: dictionaryURL)
+_ = try session.send("startInput")
+let original = try session.send("type", text: "nihaoshijie")
+let moved = try session.moveCaret(toPreeditOffset: 5)
+_ = try session.send("backspace")
+let corrected = try session.send("type", text: "i")
+let chosen = try session.select(0, in: corrected)
+```
+
+Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主偏好、候选菜单、自动学习与异步模型调度仍需接入，未实现的命令返回 `VIME_UNSUPPORTED`。
+
+按[跨平台评测](evaluation/README.md#原生跨平台评测)准备完整语言包与两个构建目录。Android 构建目录需额外启用 JNI 和共享 C++ 运行时。测试读取实际客户端的 Kotlin 声明，使用 JDK 17 以上、Kotlin 2.2、Android SDK 36 与构建工具 36.1.0。
+
+```sh
+VIME_TEST_PACK="$dir/all.vdict" swift test --package-path Native
+bash Native/tests/ios-host.sh "$dir/sim" "$dir/all.vdict"
+bash Native/tests/android-host.sh "$dir/android" "$dir/all.vdict" "$ANDROID_NATIVE_ENGINE_KT"
+```
+
+iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只在指定设备的临时目录运行，结束后清除本次测试文件。
+
 ## 平台验证
 
 以下示例从仓库根目录运行，使用相同的小词表。Swift 和 Kotlin 两个程序均校验中文和日语选词，预期输出为 `你 hao` 与 `仮名 へんかん`。

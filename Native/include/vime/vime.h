@@ -90,6 +90,9 @@ typedef struct {
     uint64_t revision;
 } vime_edit;
 vime_status vime_take_edit(vime_session *session, vime_edit *out);
+/* English word before the insertion point as tracked by this session.
+   Compare it to the field suffix before accepting a completion. */
+const char *vime_direct_prefix(const vime_session *session);
 /* Coordinates in key widths, origin at the Q key centre. Pass 26 centres
    ordered a..z, or NULL for staggered QWERTY. Touch types the best key.
    Glide produces a candidate list for explicit selection, with no edit. */

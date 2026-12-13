@@ -1,0 +1,21 @@
+#ifndef VIME_HOST_H
+#define VIME_HOST_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* One serial owner per host. Strings are NUL-terminated UTF-8. The result
+   belongs to the host until the next request. An error snapshot has no edits.
+   Each field begins with startInput. Use a displayed revision for select.
+   Revision zero is reserved for synchronous legacy index-only selection. */
+typedef struct vime_host vime_host;
+vime_host *vime_host_open(const char *dictionary_path);
+void vime_host_close(vime_host *host);
+const char *vime_host_send(vime_host *host, const char *command, int32_t value,
+                           int32_t extra, const char *text, uint64_t revision);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

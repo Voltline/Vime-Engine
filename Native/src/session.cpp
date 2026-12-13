@@ -1066,6 +1066,12 @@ vime_status vime_type(vime_session *session, const char *keys, size_t length) {
     });
 }
 
+const char *vime_direct_prefix(const vime_session *session) {
+    if (!session || session->language != VIME_ENGLISH) return nullptr;
+    const auto &english = session->composition.english;
+    return english ? english->prefix.c_str() : "";
+}
+
 vime_status vime_take_edit(vime_session *session, vime_edit *out) {
     if (!session || !out) return VIME_INVALID_ARGUMENT;
     *out = {};

@@ -1,0 +1,67 @@
+import com.voltline.vime.engine.NativeEngine;
+import org.json.JSONObject;
+
+// Compile against the client's unmodified Kotlin NativeEngine declaration.
+// Runs with app_process on an isolated Android test device.
+public final class AndroidHost {
+    static JSONObject state(String json) throws Exception {
+        JSONObject s = new JSONObject(json);
+        if (s.getInt("status") != 0) throw new AssertionError(json);
+        return s;
+    }
+    static void check(boolean condition) {
+        if (!condition) throw new AssertionError();
+    }
+    static String commit(String json) throws Exception {
+        return state(json).getJSONArray("edits").getJSONObject(0).getString("insert");
+    }
+    static void preedit(String json, String text, int caret) throws Exception {
+        JSONObject s = state(json);
+        check(s.getString("preedit").equals(text) && s.getInt("caret") == caret);
+    }
+    static int index(String json, String text) throws Exception {
+        var items = state(json).getJSONArray("candidates");
+        for (int i = 0; i < items.length(); ++i)
+            if (items.getJSONObject(i).getString("text").equals(text)) return i;
+        throw new AssertionError(text);
+    }
+    public static void main(String[] args) throws Exception {
+        check(NativeEngine.start(args[0], args[0], args[0]));
+        state(NativeEngine.setMode(0, 0));
+        state(NativeEngine.startInput());
+        NativeEngine.setLeftContext("𠮷");
+        state(NativeEngine.hostChanged(""));
+        preedit(NativeEngine.type("nihaoshijie"), "nihaoshijie", 11);
+        preedit(NativeEngine.call("setCaret", 5, ""), "nihaoshijie", 5);
+        preedit(NativeEngine.backspace(), "nihashijie", 4);
+        preedit(NativeEngine.select(index(NativeEngine.type("i"), "你还")), "你还shijie", 8);
+        preedit(NativeEngine.call("moveCaret", 0, ""), "你还shijie", 2);
+        String suffix = NativeEngine.call("moveCaret", 8, "");
+        check(commit(NativeEngine.select(index(suffix, "世界"))).equals("你还世界"));
+        check(commit(NativeEngine.insertLiteral("𠮷👩‍💻\"\\\n")).equals("𠮷👩‍💻\"\\\n"));
+        state(NativeEngine.setMode(0, 1));
+        state(NativeEngine.type("64426"));
+        state(NativeEngine.chooseSyllable("ni"));
+        check(commit(NativeEngine.space()).equals("你好"));
+        state(NativeEngine.type("64"));
+        preedit(NativeEngine.startInput(), "", 0);
+        check(new JSONObject(NativeEngine.select(0)).getJSONArray("edits").length() == 0);
+        state(NativeEngine.setMode(1, 0));
+        preedit(NativeEngine.kana(1, 0), "か", 1);
+        preedit(NativeEngine.kanaModifier(), "が", 1);
+        state(NativeEngine.call("clearComposition", 0, ""));
+        state(NativeEngine.type("nihongo"));
+        state(NativeEngine.space());
+        check(commit(NativeEngine.enter()).equals("日本語"));
+        check(commit(NativeEngine.kanaPunctuation(1)).equals("。"));
+        state(NativeEngine.setMode(2, 0));
+        preedit(NativeEngine.type("ㅎㅏㄴㄱㅡㄹ"), "한글", 2);
+        preedit(NativeEngine.backspace(), "한그", 2);
+        check(commit(NativeEngine.confirm()).equals("한그"));
+        state(NativeEngine.call("toggleEnglish", 0, ""));
+        check(commit(NativeEngine.type("Hello")).equals("Hello"));
+        state(NativeEngine.call("handleMemoryPressure", 0, ""));
+        preedit(NativeEngine.startInput(), "", 0);
+        System.out.println("AndroidHost OK");
+    }
+}
