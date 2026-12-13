@@ -96,6 +96,12 @@ class NativeInstrumentation : Instrumentation() {
 
     private fun exercise() {
         field(0)
+        val backup = PortableSettings.export(keyboard.prefs)
+        val exported = org.json.JSONObject(backup)
+        check(exported.getString("format") == "vime-settings-backup")
+        val restored = PortableSettings.prepare(backup, emptySet())
+        check(restored.settings.getInt("language") == 0)
+        report.appendLine("Portable preferences round trip OK")
         keyboard.literal("𠮷")
         type("nihaoshijie")
         expect("𠮷nihaoshijie")

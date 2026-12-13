@@ -304,6 +304,18 @@ Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `N
 
 选词结果中有 `learningRevision` 且输入框写入成功时，Swift 传入该帧调用 `acknowledge(_:eventID:)`。Android 用 `call("acknowledge", 0, "$learningRevision:$eventID")`。每次确认分配一个持久唯一的非零 UInt64 编号，重试沿用原编号。确认前不落盘，旧输入框、过期版本和重复确认都不会重复写入。`restore` 撤销此次选词时也撤销对应的学习增量。`candidateActions` 对学习过的候选返回 `forget`，`forgetCandidate` 接收同一索引与面板来源，只移除此读音下的学习记录，保留登记词和基础词库。
 
+### 设置备份
+
+`settingsArchive` 使用与 Swift `KeyboardSettingsBackup.Archive` 一致的版本 1 外层 JSON，`settings` 是 Base64 编码的二进制属性列表。通过 [共享字段清单](host/backup_keys.hpp) 筛选设置。`vime.keyLayout` 按 JSON 数据块存储。学习记录、触点统计和剪贴板不随备份转移。Android 独有的应用语言和键盘顶角由客户端在外层写入。Apple 自定义键盘定义的二进制数据不在 Android 还原。
+
+| 指令值 | 行为 |
+| --- | --- |
+| 0 | 把设置和两份登记词典写成备份，省略空词典 |
+| 1 | 解析共享设置与应恢复默认值的键，校验词典，不改写个人库 |
+| 2 | 在一次加锁事务内合并中日词典，保留原有词条和学习记录 |
+
+文件上限 8 MiB。回归覆盖 Foundation 写出的备份、非 BMP 字符、默认值与显式值冲突、损坏的第二份词典、循环引用和重复合并。Android 的 `PortableSettings` 负责检查设置值范围并应用本地偏好。
+
 ### Android 用户词典
 
 设置页使用 `dictionary`，`lang` 为 `zh` 或 `ja`。`list` 返回版本 1 的 JSON 词典，`save` 用完整 `archive` 字符串替换该语言的登记词。中文拼音拆成至多 16 个音节，生成全拼与首字母索引。日语读音接受罗马字、平假名和片假名，支持 `word` 与 `shortcut`。每种语言最多 1,024 项、1 MiB。列表按内容生成稳定的 UUID，编辑词条或从旧客户端导入后标识可能改变。

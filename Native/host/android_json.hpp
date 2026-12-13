@@ -4,7 +4,7 @@
 #include <cmath>
 #include <optional>
 #include "android_commands.hpp"
-#include "registry.hpp"
+#include "plist.hpp"
 
 namespace vime {
 // Use Android's own JSON parser. All refs are local to one JNI call; drop
@@ -163,6 +163,69 @@ public:
         length = method(array_type, "length", "()I");
         coordinate = method(array_type, "optDouble", "(I)D");
     }
+    // Convert only JSON-compatible property list values. Drop Java local
+    // references as each collection member is consumed.
+    plist::Value properties(jobject obj, Text text) {
+        arrays();
+        auto json_string = require(env->FindClass("java/lang/String"));
+        auto number_type = require(env->FindClass("java/lang/Number"));
+        auto boolean_type = require(env->FindClass("java/lang/Boolean"));
+        auto bool_value = method(boolean_type, "booleanValue", "()Z");
+        auto number_text = method(number_type, "toString", "()Ljava/lang/String;");
+        auto names = method(object_type, "names", "()Lorg/json/JSONArray;");
+        auto get = method(object_type, "opt", "(Ljava/lang/String;)Ljava/lang/Object;");
+        auto at = method(array_type, "opt", "(I)Ljava/lang/Object;");
+        size_t visited = 0;
+        auto value = [&](auto &&self, jobject item, unsigned depth) -> plist::Value {
+            require(item);
+            if (depth > 24 || ++visited > plist::max_objects) throw VIME_INVALID_INPUT;
+            if (env->IsInstanceOf(item, json_string)) return {text(env, static_cast<jstring>(item))};
+            if (env->IsInstanceOf(item, boolean_type)) {
+                bool flag = env->CallBooleanMethod(item, bool_value);
+                if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+                return {flag};
+            }
+            if (env->IsInstanceOf(item, number_type)) {
+                auto str = static_cast<jstring>(require(env->CallObjectMethod(item, number_text)));
+                auto raw = text(env, str);
+                env->DeleteLocalRef(str);
+                int64_t integer = 0;
+                auto end = raw.data() + raw.size();
+                auto parsed = std::from_chars(raw.data(), end, integer);
+                if (parsed.ec == std::errc{} && parsed.ptr == end) return {integer};
+                auto number = env->CallDoubleMethod(item, method(number_type, "doubleValue", "()D"));
+                if (env->ExceptionCheck() || !std::isfinite(number)) throw VIME_INVALID_INPUT;
+                return {double(number)};
+            }
+            if (env->IsInstanceOf(item, array_type)) {
+                plist::Value::Array array;
+                auto count = size(item);
+                for (int i = 0; i < count; ++i) {
+                    auto child = require(env->CallObjectMethod(item, at, i));
+                    array.push_back(self(self, child, depth + 1));
+                    env->DeleteLocalRef(child);
+                }
+                return {std::move(array)};
+            }
+            if (!env->IsInstanceOf(item, object_type)) throw VIME_INVALID_INPUT;
+            auto labels = env->CallObjectMethod(item, names);
+            if (env->ExceptionCheck()) throw VIME_INVALID_INPUT;
+            plist::Value::Map fields;
+            if (!labels) return {std::move(fields)};
+            auto count = size(labels);
+            for (int i = 0; i < count; ++i) {
+                auto label = static_cast<jstring>(require(env->CallObjectMethod(labels, at, i)));
+                auto child = require(env->CallObjectMethod(item, get, label));
+                fields.emplace(text(env, label), self(self, child, depth + 1));
+                env->DeleteLocalRef(child);
+                env->DeleteLocalRef(label);
+            }
+            env->DeleteLocalRef(labels);
+            return {std::move(fields)};
+        };
+        return value(value, obj, 0);
+    }
+
     void registrations(Registry &out, Text text) {
         if (scalar(root, "version") != 1) throw VIME_INVALID_INPUT;
         arrays();

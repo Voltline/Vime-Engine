@@ -5,6 +5,8 @@
 #include "android_json.hpp"
 #include "calculation.hpp"
 #include "interchange.hpp"
+#include "backup_keys.hpp"
+#include <ctime>
 #include <mutex>
 
 namespace {
@@ -62,12 +64,100 @@ jstring result(JNIEnv *env, const char *json) {
 
 void read_archive(JNIEnv *env, vime::Registry &target, std::string data) {
     if (data.size() > 1024 * 1024) throw VIME_OUT_OF_RANGE;
+    if (data.find('\0') != data.npos) throw VIME_INVALID_INPUT;
     // JSON control characters are only legal as whitespace outside strings.
     for (auto &ch : data) if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
     auto raw = result(env, data.c_str());
     if (!raw) throw VIME_INVALID_INPUT;
     vime::AndroidJSON(env, raw, 1024 * 1024).registrations(target, text);
     env->DeleteLocalRef(raw);
+}
+
+bool archive_date(std::string_view timestamp) {
+    if (timestamp.size() != 20) return false;
+    std::tm parsed{};
+    std::string raw(timestamp);
+    auto end = strptime(raw.c_str(), "%Y-%m-%dT%H:%M:%SZ", &parsed);
+    return end && *end == 0 && vime::valid_date((parsed.tm_year + 1900) * 10000 +
+        (parsed.tm_mon + 1) * 100 + parsed.tm_mday);
+}
+
+std::string settings_archive(JNIEnv *env, vime_host *host, int command, jstring argument) {
+    using namespace vime;
+    using Value = plist::Value;
+    auto site = management(host);
+    AndroidJSON json(env, argument, plist::max_bytes);
+    auto document = json.properties(json.root, text);
+    auto &fields = std::get<Value::Map>(document.value);
+    Registry zh{site.dictionary, false}, ja{site.dictionary, true};
+    Personal store(site.path);
+
+    if (command == 0) {
+        std::erase_if(fields, [](auto &entry) { return !portable_setting(entry.first); });
+        if (auto it = fields.find("vime.keyLayout"); it != fields.end()) {
+            it->second.as<Value::Map>();
+            it->second = Value{plist::Data{it->second.json()}};
+        }
+        if (store.open() != VIME_OK) throw VIME_IO_ERROR;
+        zh.collect(store.words());
+        ja.collect(store.words());
+        auto now = std::time(nullptr);
+        std::tm utc{};
+        char date[32];
+        if (!gmtime_r(&now, &utc) || !std::strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%SZ", &utc))
+            throw VIME_INVALID_INPUT;
+        Value::Map out{{"format", Value{std::string("vime-settings-backup")}}, {"version", Value{int64_t(1)}},
+                       {"created", Value{std::string(date)}}, {"defaultSettings", Value{Value::Array{}}},
+                       {"settings", Value{base64(plist::Writer().encode(document))}}};
+        if (!zh.entries.empty()) out.emplace("chineseDictionary", Value{base64(zh.serialize())});
+        if (!ja.entries.empty()) out.emplace("japaneseDictionary", Value{base64(ja.serialize())});
+        auto result = Value{std::move(out)}.json();
+        if (result.size() > plist::max_bytes) throw VIME_OUT_OF_RANGE;
+        return result;
+    }
+
+    if ((command != 1 && command != 2) || fields.at("format").as<std::string>() != "vime-settings-backup" ||
+        fields.at("version").as<int64_t>() != 1 || !archive_date(fields.at("created").as<std::string>()))
+        throw VIME_INVALID_INPUT;
+    auto bytes = unbase64(fields.at("settings").as<std::string>(), plist::max_bytes);
+    auto decoded = plist::Reader(bytes).parse();
+    auto &settings = std::get<Value::Map>(decoded.value);
+    Value::Array defaults;
+    if (auto it = fields.find("defaultSettings"); it != fields.end()) {
+        for (auto &item : it->second.as<Value::Array>()) {
+            auto &name = item.as<std::string>();
+            if (portable_setting(name) && !settings.contains(name)) defaults.push_back(item);
+        }
+    }
+    std::erase_if(settings, [](auto &entry) {
+        if (!portable_setting(entry.first)) return true;
+        if (entry.first == "vime.theme" && entry.second.template as<std::string>() == "custom") return true;
+        // Custom keyboard definitions use an Apple-only opaque data value.
+        return entry.first == "vime.customKeyboards" && std::holds_alternative<plist::Data>(entry.second.value);
+    });
+    if (auto it = settings.find("vime.keyLayout"); it != settings.end()) {
+        auto layout = decode_document(it->second.as<plist::Data>().bytes);
+        for (auto &ch : layout) if (ch == '\t' || ch == '\n' || ch == '\r') ch = ' ';
+        auto string = result(env, layout.c_str());
+        AndroidJSON parsed(env, string);
+        it->second = parsed.properties(parsed.root, text);
+    }
+    // Validate the response and both dictionaries before modifying either.
+    auto reply = "{\"settings\":" + decoded.json() + ",\"defaults\":" + Value{std::move(defaults)}.json() + "}";
+    for (auto *dict : {&zh, &ja}) {
+        auto it = fields.find(dict->japanese ? "japaneseDictionary" : "chineseDictionary");
+        if (it != fields.end()) read_archive(env, *dict, unbase64(it->second.as<std::string>(), 1024 * 1024));
+    }
+    if (command == 2 && (!zh.entries.empty() || !ja.entries.empty())) {
+        auto status = store.edit([&](PersonalWords &words) {
+            if (!zh.entries.empty()) zh.apply(words, true);
+            if (!ja.entries.empty()) ja.apply(words, true);
+            return VIME_OK;
+        });
+        if (status != VIME_OK) throw status;
+        reload_management(host);
+    }
+    return reply;
 }
 
 std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
@@ -120,6 +210,10 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         auto key = name ? text(env, name) : std::string(command);
         std::lock_guard lock(owner);
         auto *host = current.get();
+        if (key == "settingsArchive") {
+            auto archive = settings_archive(env, host, value, argument);
+            return result(env, archive.c_str());
+        }
         if (key == "dictionary") {
             try { return result(env, dictionary_request(env, host, argument).c_str()); }
             catch (...) { return env->ExceptionCheck() ? nullptr : env->NewStringUTF("{\"error\":\"dictionary\"}"); }

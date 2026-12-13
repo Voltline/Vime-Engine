@@ -74,6 +74,49 @@ public final class AndroidHost {
         check(keys("{}").getJSONObject("holds").getJSONArray("a").getString(4).equals("æ"));
         state(NativeEngine.setMode(0, 0));
     }
+    static JSONObject settings(int command, String data) throws Exception {
+        return new JSONObject(NativeEngine.call("settingsArchive", command, data));
+    }
+    static void checkSettings(String dir) throws Exception {
+        check(NativeEngine.start(dir,dir,dir));
+        // Encoded by Foundation using KeyboardSettingsBackup.Archive v1.
+        String apple = new String(java.util.Base64.getDecoder().decode(
+            "eyJjcmVhdGVkIjoiMjAyNS0wMS0wMVQwMDowMDowMFoiLCJkZWZhdWx0U2V0dGluZ3MiOlsidmltZS5zb3VuZCIsInZp"
+            + "bWUua2FuYUxheW91dCJdLCJmb3JtYXQiOiJ2aW1lLXNldHRpbmdzLWJhY2t1cCIsInNldHRpbmdzIjoiWW5Cc2FYTjBN"
+            + "RERXQVFJREJBVUdCd2dKQ2dzTVduWnBiV1V1YzI5MWJtUmZFQkoyYVcxbExtbHVjSFYwVEdGdVozVmhaMlZmRUJGMmFX"
+            + "MWxMbWhsYVdkb2RFWmhZM1J2Y2w1MmFXMWxMbXRsZVV4aGVXOTFkRnAyYVcxbExuUm9aVzFsWHhBUmRtbHRaUzV6YTJs"
+            + "dVVtVjJhWE5wYjI0SldHcGhjR0Z1WlhObEl6XC94SHJoUjY0VWZUeEFwZXlKemQybHdaVk41YldKdmJITWlPbnNpWVNJ"
+            + "Nkl2Q2dycmNpZlN3aWRtVnljMmx2YmlJNk1YMVdZM1Z6ZEc5dEVBUUlGU0ExU1ZoamQzaUJpcmE5QUFBQUFBQUFBUUVB"
+            + "QUFBQUFBQUFEUUFBQUFBQUFBQUFBQUFBQUFBQUFMOD0iLCJ2ZXJzaW9uIjoxfQ=="), "UTF-8");
+        var fromApple = settings(1, apple);
+        var values = fromApple.getJSONObject("settings");
+        check(values.getBoolean("vime.sound") && values.getString("vime.inputLanguage").equals("japanese"));
+        check(values.getDouble("vime.heightFactor") == 1.07 && !values.has("vime.theme") && !values.has("vime.skinRevision"));
+        check(values.getJSONObject("vime.keyLayout").getJSONObject("swipeSymbols").getString("a").equals("𠮷"));
+        check(fromApple.getJSONArray("defaults").length() == 1 &&
+              fromApple.getJSONArray("defaults").getString(0).equals("vime.kanaLayout"));
+        values.put("vime.customSkinID","private").put("vime.numberSymbols",new JSONArray().put("€").put("%"));
+        var backup = settings(0, values.toString());
+        check(backup.getString("format").equals("vime-settings-backup"));
+        check(backup.has("japaneseDictionary") && backup.has("chineseDictionary"));
+        var restored = settings(1, backup.toString()).getJSONObject("settings");
+        check(restored.getJSONArray("vime.numberSymbols").getString(0).equals("€") && !restored.has("vime.customSkinID"));
+        check(restored.getBoolean("vime.sound") && restored.getDouble("vime.heightFactor") == 1.07);
+        check(backup.getString("settings").startsWith("YnBsaXN0MD"));
+        var clear = new JSONObject().put("archive","{\"version\":1,\"entries\":[]}");
+        check(dictionary("save","zh",clear).getBoolean("ok"));
+        check(dictionary("save","ja",clear).getBoolean("ok"));
+        var empty = new JSONObject();
+        check(settings(1, backup.toString()).has("settings"));
+        check(learned("summary","all",empty).getInt("dictionary") == 0);
+        var bad = new JSONObject(backup.toString()).put("japaneseDictionary","YWJj");
+        check(!settings(2,bad.toString()).has("settings"));
+        check(learned("summary","all",empty).getInt("dictionary") == 0);
+        check(settings(2, backup.toString()).has("settings"));
+        check(settings(2, backup.toString()).has("settings"));
+        check(learned("summary","all",empty).getInt("dictionary") == 3);
+        check(!settings(2, backup.put("version",2).toString()).has("settings"));
+    }
     static JSONObject dictionary(String op, String lang, JSONObject obj) throws Exception {
         return new JSONObject(NativeEngine.call("dictionary", 0, obj.put("op",op).put("lang",lang).toString()));
     }
@@ -359,6 +402,7 @@ public final class AndroidHost {
         preedit(NativeEngine.startInput(), "", 0);
         checkLearned(args[0]);
         checkDictionary(args[0]);
+        checkSettings(args[0]);
         System.out.println("AndroidHost OK");
     }
 }

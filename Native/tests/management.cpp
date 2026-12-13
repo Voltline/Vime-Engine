@@ -1,4 +1,5 @@
-#include "interchange.hpp"
+#include "plist.hpp"
+#include "backup_keys.hpp"
 #include <iostream>
 #include <cstdlib>
 
@@ -72,5 +73,30 @@ int main(int argc, char **argv) {
     try { CellDictionary{scel}.merge(store, dict); CHECK(false); }
     catch (decltype(VIME_INVALID_INPUT) status) { CHECK(status == VIME_INVALID_INPUT); }
     CHECK(store.words().size() == 4);
+    using V = plist::Value;
+    V object{V::Map{
+        {"vime.sound", V{true}}, {"offset", V{int64_t(-199)}}, {"vime.heightFactor", V{1.07}},
+        {"items", V{V::Array{V{std::string("😀")}, V{std::string("日本語")}}}},
+        {"vime.keyLayout", V{plist::Data{"{}"}}}
+    }};
+    auto bytes = plist::Writer().encode(object);
+    auto parsed = plist::Reader(bytes).parse();
+    CHECK(plist::Writer().encode(parsed) == bytes);
+    auto &map = parsed.as<V::Map>();
+    CHECK(map.at("vime.keyLayout").as<plist::Data>().bytes == "{}");
+    CHECK(map.at("items").as<V::Array>()[0].as<std::string>() == "😀");
+    CHECK(map.at("offset").as<int64_t>() == -199);
+    CHECK(portable_setting("vime.heightFactor") && !portable_setting("vime.customSkinID"));
+    auto rejected = [](std::string_view raw) {
+        try { plist::Reader(raw).parse(); return false; }
+        catch (decltype(VIME_INVALID_INPUT)) { return true; }
+    };
+    CHECK(rejected(bytes.substr(0, bytes.size()-1)));
+    auto loop = plist::Writer().encode(V{V::Array{V{true}}});
+    loop[13] = 0; // Root array points to itself.
+    CHECK(rejected(loop));
+    bytes.back() = char(0xff);
+    bytes[bytes.size()-8] = char(0xff);
+    CHECK(rejected(bytes));
     vime_dictionary_close(dict);
 }
