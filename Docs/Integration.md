@@ -2,6 +2,17 @@
 
 这份指南面向维护 iOS 键盘、Android 输入法或新宿主的开发者。独立包已经可以单独编译。下文将仓库内的接口与客户端拆分分支中的接法分开说明。客户端正式切换时应记录各自采用的引擎提交和资源版本。
 
+## 验证原生宿主
+
+现有客户端使用根目录的 Swift 包。测试新引擎时，从 [Native](../Native/README.md) 单独构建 `VimeNative` 或 `libVimeEngine.so`，使用同一份 `native.vdict`。记录引擎和客户端的提交、词典哈希、布局与学习状态。两端的测试脚本使用指定提交导出的源码，不会改写客户端工作区。
+
+1. 每个输入框先开始独立会话，确认允许学习后再连接个人词库。Swift 使用 `startInput(allowLearning:)`。Android 在 `startInput` 之前发送一次 `privateInput(0)` 表示允许，未授权的输入框保持私密。不要把上一个输入框的确认、候选或选区回调交给新会话。
+2. 设置语言与布局，传入[输入偏好](../Native/README.md#输入偏好)。读取 `keyInfo` 更新字母上滑、长按、字根、双拼提示、注音或韩语键位。切换语言、布局或地址栏状态时重新读取。
+3. 按返回顺序执行 `edits`，再更新组合文字与光标。选词时校验候选版本。只有确认文档已接受写入后，才用 `learningRevision` 和唯一事件编号调用 `acknowledge`。输入框拒绝写入、切换或失去焦点时丢弃待确认事件。
+4. 分别运行 [iOS 测试](../Native/README.md#ios-标记文本测试)和 [Android 测试](../Native/README.md#android-键盘控制器仪器测试)。iOS 模拟器由 `simlease run` 租用，脚本使用租约内的 `SIMLEASE_UDID`。完成后通过 `simlease history --agent vime-native-host --limit 2` 检查归还记录。
+
+UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使用独立包名、真实键盘控制器和 `EditText`。正式切换还要验证跨进程输入框、扩展内存压力、后台恢复、升级与[数据回退](../Native/README.md#整组迁移与回退演练)。目前宿主仍需补齐触点校准、用户词典管理和设置归档等命令。JNI 方法签名一致只说明客户端可以加载动态库。
+
 ## 准备开发环境
 
 [包清单](../Package.swift) 声明 Swift tools 6.0、iOS 18 和 macOS 15，`VimeCore` 使用 Swift 5 语言模式。下列命令在 macOS 上使用 Swift 6.4 工具链验证过。首次运行时 SwiftPM 需要下载 [Package.resolved](../Package.resolved) 锁定的外部依赖。
