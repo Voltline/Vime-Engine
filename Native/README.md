@@ -145,6 +145,24 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 
 扩展测试含 34 条常见词轨迹和 1 条镜像键盘轨迹，从前 5,000 个高频词中按频率加权抽样 400 次。键心偏移标准差为 0.22 个键宽，沿曲线加入采样噪声。测试要求首选至少 85%，前三至少 95%。这些是合成手势，设备上的真实轨迹另测。
 
+## 个人词库与迁移
+
+新会话默认不访问个人词库。在允许学习的输入框中，用 `vime_store_open` 打开用户文件或传入 `NULL` 建立内存库，再用 `vime_session_set_store` 关联会话。一个库和关联的会话由同一串行队列操作。隐私输入框使用独立的未关联会话。切换输入框时清空旧会话，并按新输入框策略重新关联。
+
+- 宿主成功写入选词结果后，调用 `vime_acknowledge(session, revision, event_id)`。传选词时的版本和持久唯一的非零事件编号，宿主事件使用低 63 位，迁移事件使用高位。空提交、快捷短语和登记词不产生学习记录。撤销时 `vime_restore` 同步撤回本次仍可识别的增量。
+- `vime_store_apply` 按顺序接收学习、登记和快捷短语事件。负数删除同语言、同按键、同读音、同文字和同来源的条目。`vime_store_clear_learning` 只清除学习数据。已显示的候选保留到下一次会话变更。中间编辑时暂停个人候选。
+- 文件采用带校验值的 `VUSR1` 格式，最大 32 MiB。写入时持有旁路锁，重新读取当前快照，写入同目录临时文件，落盘并读回校验后原子替换。内容包含明文词条，放在应用私有目录，确认写入和导入应在宿主串行工作队列执行。
+
+从旧版本导出文件迁移时，先对一份固定快照执行预检。去掉 `--dry-run` 后会按输入顺序批量导入。相同快照重复导入会跳过已执行的事件。
+
+```sh
+python3 -B Native/tools/migrate.py --tool .build/native/vime-user --dry-run \
+  --input learned learned.tsv --input zh registered.json \
+  --input ja japanese.json --input ko korean.json user.vusr
+```
+
+`learned` 接受文字、拼音和次数组成的制表符分隔行，负次数表示删除。其余三类输入为版本 1 的 JSON。中文多音节登记词同时建立简拼索引，日语区分登记词与完整读音才出现的快捷项，韩语同词取最高次数。旧韩语上下文哈希无法还原，报告单列 `unmapped_context_hashes`。工具只输出统计数字，保留原导出文件供回退。
+
 ## 解码与会话
 
 [公共 C 头文件](include/vime/vime.h) 定义 ABI 版本 1。`vime_dictionary_map` 只读映射文件。`vime_dictionary_open` 复制传入的数据，调用方可释放文件缓冲。`vime_lookup` 可按表记反查读音或查询续词。每个输入框创建单独的会话，多个会话共享只读词典。每个会话的调用由宿主串行执行。
@@ -191,7 +209,7 @@ cmake --build .build/native-android
 
 [会话测试](tests/session.cpp) 按每一步输入和退格与小词表穷举结果比对，另测分段选择、失效令牌、词典截断、位翻转和非法编码。[编译器测试](tests/compiler.cmake) 核对确定性、去重和错误输入。[基准程序](tools/bench.cpp) 预热 100 轮，再统计 1,000 轮逐键追加、候选计数与首次候选读取的 p50、p95、p99。单位为微秒，不含装载、跨语言调用、宿主绘制或模型耗时。
 
-默认 demo.vdict 是手工构造的功能样例。模型、学习、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
+默认 demo.vdict 是手工构造的功能样例。模型、异步编辑批次及正式客户端迁移仍在[后续计划](../Docs/Rewrite.md)中。
 
 ## 与 Swift 接入分支并行开发
 

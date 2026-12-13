@@ -3,6 +3,7 @@
 #include "japanese.hpp"
 #include "korean.hpp"
 #include "english.hpp"
+#include "personal.hpp"
 #include <optional>
 #include <algorithm>
 #include <atomic>
@@ -491,8 +492,33 @@ struct vime_session {
         Composition before;
         uint64_t selected_revision;
         uint32_t selected_range;
+        std::optional<PersonalKey> selection{};
+        uint64_t acknowledgement = 0;
     };
     std::optional<Receipt> receipt;
+    std::shared_ptr<Personal> store;
+    std::vector<Path> personalized;
+    uint32_t personalized_keys = 0;
+
+    uint32_t user_language() const {
+        if (language == VIME_ROMAJI) return VIME_JA;
+        if (language == VIME_CHEONJIIN) return VIME_KOREAN;
+        return language;
+    }
+
+    std::string user_keys(uint32_t n) const {
+        const auto &c = composition;
+        if (c.english) return c.english->prefix;
+        if (c.hangul) return c.hangul->display;
+        if (c.japanese) {
+            auto &ends = c.japanese->ends;
+            auto it = std::find(ends.begin(), ends.end(), n);
+            if (it == ends.end()) return {};
+            return c.raw.substr(0, c.frames[it - ends.begin()].byte_end);
+        }
+        if (n && c.frames[n].separator) --n;
+        return c.raw.substr(0, c.frames[n].byte_end);
+    }
 
     const std::string &render(const Path &path) const {
         if (script == VIME_ORIGINAL) return path.text;
@@ -590,11 +616,17 @@ struct vime_session {
         direct.reset();
         revision = next_revision.fetch_add(1);
         range = limit;
+        personalized.clear();
+        if (store) {
+            // The visible revision stays frozen until another user action.
+            try { personalize(); }
+            catch (const std::bad_alloc &) { personalized.clear(); }
+        }
     }
 
     // Visit complete paths before prefix conversions. A trailing apostrophe
     // belongs to the consumed prefix, never to the next preedit.
-    template<class F> void visit(F callback) const {
+    template<class F> void base(F callback) const {
         if (composition.english) {
             callback(composition.choices, uint32_t(composition.english->prefix.size()));
             return;
@@ -628,6 +660,40 @@ struct vime_session {
             if (!paths.empty() && callback(paths, uint32_t(i + separator))) return;
             if (range) return;
         }
+    }
+
+    void personalize() {
+        if (composition.cursor() < composition.input_size()) return;
+        auto n = composition.english ? composition.english->prefix.size() : composition.cursor();
+        if (range) n = std::min<size_t>(n, range);
+        if (!n) return;
+        const auto keys = user_keys(uint32_t(n));
+        auto entries = store->query(user_language(), keys);
+        if (entries.empty()) return;
+        personalized_keys = uint32_t(n);
+        auto add = [&](Path path) {
+            if (std::none_of(personalized.begin(), personalized.end(), [&](const auto &previous) {
+                return previous.text == path.text && previous.reading == path.reading;
+            })) personalized.push_back(std::move(path));
+        };
+        for (auto &word : entries) {
+            if (!composition.allows(0, word.reading)) continue;
+            if (word.flags == VIME_SHORTCUT && n != composition.input_size()) continue;
+            add({word.cost, std::move(word.text), std::move(word.reading), word.flags});
+        }
+        if (personalized.empty()) return;
+        base([&](const auto &paths, uint32_t length) {
+            if (length == n) for (const auto &path : paths) add(path);
+            return true;
+        });
+    }
+
+    template<class F> void visit(F callback) const {
+        if (personalized.empty()) return base(callback);
+        if (callback(personalized, personalized_keys)) return;
+        base([&](const auto &paths, uint32_t n) {
+            return n != personalized_keys && callback(paths, n);
+        });
     }
 
     const Path *locate(uint32_t index, uint32_t &consumed) const {
@@ -792,6 +858,59 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
 
 void vime_session_destroy(vime_session *session) { delete session; }
 
+vime_status vime_store_open(const char *path, vime_store **out) {
+    if (!out) return VIME_INVALID_ARGUMENT;
+    *out = nullptr;
+    if (path && !*path) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        auto store = std::make_unique<vime_store>();
+        store->data = std::make_shared<Personal>(path ? path : "");
+        const auto status = store->data->open();
+        if (status == VIME_OK) *out = store.release();
+        return status;
+    });
+}
+
+void vime_store_close(vime_store *store) { delete store; }
+
+vime_status vime_store_apply(vime_store *store, const vime_user_event *events, uint32_t count, uint32_t *applied) {
+    if (applied) *applied = 0;
+    if (!store || !events || !count || !applied || count > 100000) return VIME_INVALID_ARGUMENT;
+    return guarded([&] { return store->data->apply({events, count}, *applied); });
+}
+
+vime_status vime_store_clear_learning(vime_store *store, uint64_t event_id) {
+    if (!store || !event_id) return VIME_INVALID_ARGUMENT;
+    uint32_t count;
+    return guarded([&] { return store->data->apply({}, count, event_id); });
+}
+
+vime_status vime_session_set_store(vime_session *s, const vime_store *store) {
+    if (!s) return VIME_INVALID_ARGUMENT;
+    s->store = store ? store->data : nullptr;
+    s->changed(s->range);
+    return VIME_OK;
+}
+
+vime_status vime_acknowledge(vime_session *s, uint64_t revision, uint64_t event_id) {
+    if (!s || !event_id) return VIME_INVALID_ARGUMENT;
+    if (!s->store) return VIME_UNSUPPORTED;
+    if (!s->receipt || s->receipt->selected_revision != revision || s->receipt->acknowledgement)
+        return VIME_STALE;
+    if (!s->receipt->selection) return VIME_UNSUPPORTED;
+    const auto &key = *s->receipt->selection;
+    const vime_user_event event{event_id, key.language, VIME_LEARNED, key.keys.c_str(),
+                                key.reading.c_str(), key.text.c_str(), 1};
+    return guarded([&]() -> vime_status {
+        uint32_t count = 0;
+        auto status = s->store->apply({&event, 1}, count);
+        if (status != VIME_OK) return status;
+        if (!count) return VIME_STALE;
+        s->receipt->acknowledgement = event_id;
+        return VIME_OK;
+    });
+}
+
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
     if (!s || !s->composition.display().empty()) return VIME_INVALID_ARGUMENT;
     if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN) {
@@ -818,9 +937,9 @@ vime_status vime_set_date(vime_session *s, uint32_t date) {
 }
 
 const char *vime_live_preedit(const vime_session *s) {
-    if (!s || !s->composition.japanese || s->composition.caret || s->range || s->composition.choices.empty())
-        return vime_preedit(s);
-    return s->composition.choices.front().text.c_str();
+    if (!s || !s->composition.japanese || s->composition.caret || s->range) return vime_preedit(s);
+    if (!s->personalized.empty()) return s->personalized.front().text.c_str();
+    return s->composition.choices.empty() ? vime_preedit(s) : s->composition.choices.front().text.c_str();
 }
 
 vime_status vime_set_script(vime_session *s, uint32_t script) {
@@ -861,6 +980,11 @@ vime_status vime_restore(vime_session *s, uint64_t revision, const char *inserte
         std::optional<vime_session::DirectEdit> edit;
         if (s->receipt->before.english)
             edit.emplace(vime_session::DirectEdit{s->commit, s->receipt->before.english->prefix});
+        if (s->receipt->acknowledgement) {
+            uint32_t changes;
+            auto status = s->store->apply({}, changes, 0, s->receipt->acknowledgement);
+            if (status != VIME_OK) return status;
+        }
         s->composition = std::move(s->receipt->before);
         s->changed(s->receipt->selected_range);
         s->direct = std::move(edit);
@@ -1112,8 +1236,15 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         }
         std::optional<vime_session::DirectEdit> edit;
         if (old.english) edit.emplace(vime_session::DirectEdit{old.english->prefix, text});
+        std::optional<PersonalKey> selection;
+        if (session->store && consumed && !text.empty() && !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT |
+            VIME_REGISTERED)) && (!old.caret || old.caret->prefix.empty())) {
+            selection.emplace(PersonalKey{session->user_language(), session->user_keys(consumed),
+                                          path->reading, path->text, VIME_LEARNED});
+        }
         session->commit = std::move(text);
-        vime_session::Receipt receipt{std::move(session->composition), revision, session->range};
+        vime_session::Receipt receipt{std::move(session->composition), revision, session->range,
+                                      std::move(selection)};
         session->composition = std::move(next);
         session->changed();
         session->receipt.emplace(std::move(receipt));

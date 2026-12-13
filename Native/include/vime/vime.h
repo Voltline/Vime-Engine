@@ -18,7 +18,7 @@ typedef int32_t vime_status;
 enum {
     VIME_OK = 0, VIME_INVALID_ARGUMENT = 1, VIME_BAD_DICTIONARY = 2,
     VIME_INVALID_INPUT = 3, VIME_OUT_OF_RANGE = 4, VIME_STALE = 5,
-    VIME_NO_MEMORY = 6, VIME_UNSUPPORTED = 7
+    VIME_NO_MEMORY = 6, VIME_UNSUPPORTED = 7, VIME_IO_ERROR = 8, VIME_CORRUPT_STORE = 9
 };
 
 typedef struct vime_dictionary vime_dictionary;
@@ -54,7 +54,32 @@ void vime_session_destroy(vime_session *session);
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
        VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_GLIDE = 512, VIME_DISPLAY_READING = 1024,
-       VIME_HOLD_PREFIX = 16384 };
+       VIME_LEARNED = 2048, VIME_REGISTERED = 4096, VIME_SHORTCUT = 8192, VIME_HOLD_PREFIX = 16384 };
+
+/* All access to a store and its attached sessions is serial. A NULL path
+   creates an in-memory store. NULL attachment (the default) is private:
+   no personal candidates, no acknowledgement or learning file access. */
+typedef struct vime_store vime_store;
+typedef struct {
+    uint64_t event_id;
+    uint32_t language;
+    uint32_t kind; /* VIME_LEARNED, VIME_REGISTERED or VIME_SHORTCUT */
+    const char *keys;
+    const char *reading;
+    const char *text;
+    int32_t count; /* positive delta, negative forget */
+} vime_user_event;
+vime_status vime_store_open(const char *path, vime_store **out);
+void vime_store_close(vime_store *store);
+/* Atomic, ordered import. Event IDs are stable across retries and must be
+   unique within this store. On success applied excludes duplicate IDs. */
+vime_status vime_store_apply(vime_store *store, const vime_user_event *events,
+                             uint32_t count, uint32_t *applied);
+vime_status vime_store_clear_learning(vime_store *store, uint64_t event_id);
+vime_status vime_session_set_store(vime_session *session, const vime_store *store);
+/* Acknowledge only a successful insertion in the same field and revision.
+   Registration and learning are separate. Restore retracts this increment. */
+vime_status vime_acknowledge(vime_session *session, uint64_t selected_revision, uint64_t event_id);
 /* English is direct input. Consume the edit once after each successful type,
    backspace, select or restore and before the next command. Replace only the exact
    prefix immediately before the current insertion point. For a selection
