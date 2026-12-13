@@ -119,8 +119,9 @@ vime_status vime_japanese_next(const vime_dictionary *dictionary, const char *pr
 vime_status vime_set_date(vime_session *session, uint32_t date);
 /* A read-only preview. No insertion is performed. */
 const char *vime_live_preedit(const vime_session *session);
-/* Configure an empty session. Nine-key and shuangpin use raw keys by
-   default. VIME_DISPLAY_READING explicitly enables their spaced readings.
+/* Configure an empty session. Nine-key, Shuangpin and Jyutping use raw keys
+   by default. VIME_DISPLAY_READING enables spaced readings. In Jyutping
+   only explicitly typed tones appear as digits.
    VIME_HOLD_PREFIX keeps a partial Chinese selection in the preedit even
    at the end. Without it, end selections commit the prefix immediately.
    VIME_FUZZY enables all three groups. The individual flags enable only
@@ -160,7 +161,9 @@ const char *vime_chinese_keys(const vime_session *session);
 vime_status vime_set_caret(vime_session *session, uint32_t offset);
 uint32_t vime_caret(const vime_session *session);
 /* Insert a nonempty UTF-8 span atomically at the caret. Backspace removes
-   one input key before it, after undoing a lock at that position. */
+   one input key before it, after undoing a lock at that position.
+   Jyutping accepts optional tone digits 1..6 or v/x/q/vv/xx/qq after a
+   syllable. A doubled tone letter consumes two input keys. */
 vime_status vime_type(vime_session *session, const char *keys, size_t length);
 /* Cheonjiin taps carry elapsed time since the last tap. At 1000 ms the
    consonant starts a new cycle. vime_type uses 100 ms for scripted input. */

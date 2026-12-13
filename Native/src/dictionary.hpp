@@ -32,6 +32,11 @@ static_assert(language_names[latin] == "latin");
 std::string encode(std::u32string_view text);
 bool decode(std::string_view bytes, std::u32string &out);
 bool is_key(uint32_t language, char32_t key);
+inline bool tone_key(char key) {
+    return (key >= '1' && key <= '6') || key == 'v' || key == 'x' || key == 'q';
+}
+// Consume a digit or one of the single/doubled tone letters.
+char take_tone(std::string_view &keys);
 bool separator(uint32_t language, char32_t key);
 uint32_t checksum(std::span<const uint8_t> data);
 
@@ -93,9 +98,12 @@ public:
     std::string encode_reading(std::string_view reading) const;
     using Visitor = std::function<bool(const Word &)>;
     void lookup_pairs(std::string_view keys, const Visitor &visit) const;
+    void lookup_jyutping(std::string_view keys, const Visitor &visit) const;
     template<class F>
     void lookup_keys(uint32_t language, std::string_view keys, F visit) const {
         if (language == VIME_SHUANGPIN && scheme) lookup_pairs(keys, visit);
+        else if (language == VIME_JYUTPING && keys.find_first_of("vxq123456") != keys.npos)
+            lookup_jyutping(keys, visit);
         else lookup(language, keys, false, false, visit);
     }
     bool load(std::span<const uint8_t> data);

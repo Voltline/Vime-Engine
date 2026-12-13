@@ -9,6 +9,49 @@
 
 namespace vime {
 
+char take_tone(std::string_view &keys) {
+    if (keys.empty() || !tone_key(keys.front())) return 0;
+    const char first = keys.front();
+    keys.remove_prefix(1);
+    if (first >= '1' && first <= '6') return first;
+    char tone = first == 'v' ? '1' : first == 'x' ? '2' : '3';
+    if (!keys.empty() && keys.front() == first) {
+        tone += 3;
+        keys.remove_prefix(1);
+    }
+    return tone;
+}
+
+void Dictionary::lookup_jyutping(std::string_view keys, const Visitor &visit) const {
+    if (keys.empty() || keys.size() > max_reading || tone_key(keys.front())) return;
+    // The index is toneless. Compare explicit tones with the syllables in
+    // the reading and project each matched boundary back onto input keys.
+    char plain[max_reading];
+    size_t length = 0;
+    for (char c : keys) if (!tone_key(c)) plain[length++] = c;
+    lookup(VIME_JYUTPING, {plain, length}, false, false, [&](Word word) {
+        auto rest = keys;
+        auto reading = word.reading;
+        word.breaks = 0;
+        while (!reading.empty()) {
+            auto end = reading.find(' ');
+            auto part = reading.substr(0, end);
+            if (part.size() < 2 || part.back() < '1' || part.back() > '6') return true;
+            const auto syllable = part.substr(0, part.size() - 1);
+            if (!rest.starts_with(syllable)) return true;
+            rest.remove_prefix(syllable.size());
+            if (auto tone = take_tone(rest); tone && tone != part.back()) return true;
+            if (end == reading.npos) break;
+            if (rest.empty()) return true;
+            word.breaks |= uint64_t{1} << rest.size();
+            reading.remove_prefix(end + 1);
+        }
+        if (!rest.empty()) return true;
+        word.key = keys;
+        return visit(word);
+    });
+}
+
 // Both directions borrow strings from the mapped pack. Each session selects
 // its own mapping, leaving other sessions on the same dictionary unchanged.
 struct Shuangpin {
@@ -159,7 +202,8 @@ bool is_key(uint32_t language, char32_t key) {
     case VIME_JA: return (key >= 0x3041 && key <= 0x3096) ||
                          (key >= 0x30a1 && key <= 0x30fa) || key == 0x30fc;
     case VIME_SHUANGPIN: return (key >= 'a' && key <= 'z') || key == ';';
-    case VIME_ZH: case VIME_CANGJIE: case VIME_QUICK: case VIME_WUBI: case VIME_JYUTPING:
+    case VIME_JYUTPING: return (key >= 'a' && key <= 'z') || (key >= '1' && key <= '6');
+    case VIME_ZH: case VIME_CANGJIE: case VIME_QUICK: case VIME_WUBI:
         return key >= 'a' && key <= 'z';
     default: return false;
     }

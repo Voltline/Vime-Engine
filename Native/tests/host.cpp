@@ -106,6 +106,11 @@ int main(int argc, char **argv) {
     CHECK(contains(keys, "\"v\":[\"ü\",\"ǖ\",\"ǘ\",\"ǚ\",\"ǜ\"]"));
     CHECK(contains(keys, "\"m\":\"……\""));
     CHECK(contains(send("keyInfo", "", 1), "\"m\":\"*\""));
+    send("setMode", "", 0, 7);
+    CHECK(contains(send("type", "5"), "\"insert\":\"5\""));
+    send("type", "neixx");
+    CHECK(contains(send("type", "hou2"), "\"preedit\":\"nei5 hou2\""));
+    CHECK(contains(send("select"), "\"insert\":\"你好\""));
     send("setMode", "", 0, 4);
     CHECK(contains(send("keyInfo"), "\"x\":\"難\""));
     send("setMode", "", 0, 6);

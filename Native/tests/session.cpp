@@ -757,6 +757,46 @@ static void carets(vime_dictionary *d) {
     CHECK(select(s, get(s)) == "你好");
     vime_session_destroy(s);
 
+    CHECK(vime_session_create(d, VIME_JYUTPING, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_DISPLAY_READING | VIME_HOLD_PREFIX) == VIME_OK);
+    const char *tone_keys[] = {"v", "x", "q", "vv", "xx", "qq"};
+    const char *tones[] = {"詩", "史", "試", "時", "市", "事"};
+    for (int i = 0; i < 6; ++i) {
+        const std::string numeric = "si" + std::to_string(i + 1);
+        for (auto keys : {numeric, std::string("si") + tone_keys[i]}) {
+            vime_reset(s);
+            type(s, keys);
+            CHECK(vime_preedit(s) == numeric && vime_caret(s) == 3);
+            CHECK(vime_candidate_count(s) == 1 && get(s).consumed == keys.size());
+            CHECK(select(s, get(s)) == tones[i]);
+        }
+    }
+    type(s, "neixxhoux");
+    state("nei5 hou2", 9);
+    CHECK(get(s).consumed == 9 && get(s).text == "你好"sv);
+    move(3, 4);
+    CHECK(get(s).text == "你"sv && get(s).consumed == 5);
+    CHECK(select(s, get(s)).empty());
+    state("你hou2", 5);
+    move(0, 1);
+    move(UINT32_MAX, 5);
+    CHECK(select(s, get(s)) == "你好");
+    type(s, "nei5hou2");
+    CHECK(get(s).consumed == 8 && get(s).text == "你好"sv);
+    vime_reset(s);
+    type(s, "nei5hou");
+    CHECK(get(s).consumed == 7 && get(s).text == "你好"sv);
+    vime_reset(s);
+    type(s, "sixx");
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("si2", 3);
+    CHECK(get(s).text == "史"sv);
+    CHECK(vime_backspace(s) == VIME_OK && vime_candidate_count(s) == 6);
+    vime_reset(s);
+    type(s, "nei2");
+    CHECK(!vime_candidate_count(s));
+    vime_session_destroy(s);
+
     struct Example { uint32_t layout; const char *keys; const char *insert; uint32_t index; };
     for (auto item : {Example{VIME_BOPOMOFO, "ㄋㄧˇㄏㄠˇ", "ˇ", 3},
                       Example{VIME_CANGJIE, "onf", "f", 3}, Example{VIME_QUICK, "of", "f", 2},

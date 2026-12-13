@@ -98,6 +98,10 @@ public final class AndroidHost {
             check(index(result, "你好") == 0);
             state(NativeEngine.call("clearComposition", 0, ""));
         }
+        state(NativeEngine.setMode(0, 7));
+        preedit(NativeEngine.type("neixxhoux"), "nei5 hou2", 9);
+        preedit(NativeEngine.call("setCaret", 3, ""), "nei5 hou2", 4);
+        state(NativeEngine.call("clearComposition", 0, ""));
         state(NativeEngine.setMode(0, 3));
         var rows = keys("{}").getJSONObject("keys").getJSONArray("bopomofo");
         check(rows.length() == 4 && rows.getJSONArray(0).getString(2).equals("ˇ"));

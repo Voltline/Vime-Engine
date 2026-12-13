@@ -168,6 +168,14 @@ class NativeInstrumentation : Instrumentation() {
             expect("你好")
         }
         report.appendLine("Nine-key grid and live shuangpin scheme changes OK")
+        field(0, 7)
+        type("nei")
+        keyboard.numberKey("5")
+        type("houx")
+        expect("nei5 hou2")
+        choose("你好")
+        expect("你好")
+        report.appendLine("Cantonese mixed tone keys OK")
 
         field(1)
         type("nihongo")

@@ -103,7 +103,8 @@ struct vime_host {
             if (preferences & VIME_PREF_KATAKANA) flags |= VIME_MIXED_ENGLISH;
         } else if (chinese_layout(target)) {
             flags |= VIME_HOLD_PREFIX;
-            if (target == VIME_NINE_KEY || target == VIME_SHUANGPIN) flags |= VIME_DISPLAY_READING;
+            if (target == VIME_NINE_KEY || target == VIME_SHUANGPIN || target == VIME_JYUTPING)
+                flags |= VIME_DISPLAY_READING;
             if (target == VIME_ZH) {
                 if (preferences & VIME_PREF_RETROFLEX) flags |= VIME_FUZZY_RETROFLEX;
                 if (preferences & VIME_PREF_NASAL) flags |= VIME_FUZZY_NASAL;
@@ -275,6 +276,12 @@ struct vime_host {
     }
 
     vime_status type(std::string_view text, Edits &edits) {
+        if (layout == VIME_JYUTPING && text.size() == 1 && text[0] >= '0' && text[0] <= '9' &&
+            (!composing() || !tone_key(text[0]))) {
+            confirm(edits);
+            edits.insert(text);
+            return VIME_OK;
+        }
         auto *s = session.get();
         auto status = prepare();
         if (status != VIME_OK) return status;

@@ -51,6 +51,11 @@ struct AppleHost {
             _ = try s.send("clearComposition")
         }
         _ = try s.setShuangpin(nil)
+        _ = try s.send("setMode", value: 0, extra: 7)
+        let cantonese = try s.send("type", text: "nei5houx")
+        check(cantonese.preedit == "nei5 hou2" && cantonese.candidates.first?.text == "你好")
+        check(try s.moveCaret(toPreeditOffset: 3).caret == 4)
+        _ = try s.send("clearComposition")
         _ = try s.send("setMode", value: 2)
         check(try s.send("keyInfo").keys?.korean?["q"] == ["ㅂ", "ㅃ"])
         _ = try s.send("setMode", value: 0)

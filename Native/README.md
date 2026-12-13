@@ -38,6 +38,7 @@ cd .build/native
 .build/native/vime-replay .build/native/demo.vdict zh nihaoshijie :caret=5 :back i :pick=0 :caret=0 :caret=8 :pick=0
 .build/native/vime-replay .build/native/demo.vdict shuangpin :options=1024 n i h c :caret=5 :back c
 .build/native/vime-replay .build/native/demo.vdict nineKey :options=1024 64426 :caret=4 :back 4
+.build/native/vime-replay .build/native/demo.vdict jyutping :options=1024 nei x x hou 2 :caret=4 :raw
 ```
 
 | 操作 | 可见结果 |
@@ -51,6 +52,8 @@ cd .build/native
 光标默认在末尾，`vime_caret()` 等于当前显示文本的 UTF-16 长度。移动光标不改变 `vime_preedit()` 的任何字节。双拼和九宫格默认保留原始键串。需要显示读音时，在空会话中单独启用 `VIME_DISPLAY_READING`（`:options=1024`）。以 `ni hao` 为例，间隔两侧对应同一按键边界。全拼和九宫格可以在字母之间移动。双拼、注音、粤拼和形码只允许停在音节或编码边界，等距时取较早的位置。例如双拼 `hc` 显示为 `hao`，点击 `ha` 后方会吸附到 `hao` 末尾，退格一次删除 `c`。
 
 光标和 `:range=N` 同时存在时，在光标前的按键数与 N 中取较小值。中间选词仅查询左侧输入，暂停整串纠错和附加候选。每次选择后保留所有未消费按键，光标回到末尾。启用 `VIME_HOLD_PREFIX`（`:options=16384`）可在末尾选词时也保留已选前缀，默认沿用立即提交前缀的行为。锁定后在原地退格会先撤销最后一个音节锁。移到锁内修改时，从受影响的音节起解除约束。客户端回写顺序见[宿主接入](../Docs/Integration.md#未上屏文字里的光标)。
+
+粤拼可以不输声调，也可在音节后输入数字 1 至 6，或依次用 `v`、`x`、`q`、`vv`、`xx`、`qq`。指定声调时，只保留该音节读音匹配的候选。宿主开启 `VIME_DISPLAY_READING` 后，`neixxhou2` 显示为 `nei5 hou2`。光标只停在音节边界。退格按原始按键计数，`xx` 删除一个键后变为 `x`，显示声调从 5 变为 2。
 
 CTest 的 `caret` 用例逐键复现 Swift `ChinesePreeditCaretTests` 的五个场景，覆盖全拼改字后选词、末尾追加、双拼吸附、已选汉字保护和其他语言拒绝移动。也可以用包含小鹤双拼的完整词库运行 `python3 -B Native/tests/caret.py .build/native/vime-replay /path/to/all.vdict`。
 

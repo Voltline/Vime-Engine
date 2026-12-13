@@ -195,7 +195,20 @@ struct Composition {
         };
         size_t end = size();
         if (language == VIME_SHUANGPIN && position < end) end = position;
-        while (end && frames[end].paths.empty()) --end;
+        while (end && (frames[end].paths.empty() ||
+               (language == VIME_JYUTPING && end < size() && tone_key(raw[end])))) --end;
+        auto cantonese = [&](std::string_view part, size_t width) {
+            if (index && !frames[index].separator) next.separate();
+            std::string text;
+            while (!part.empty()) {
+                if (auto tone = take_tone(part)) text += tone;
+                else {
+                    text += part.front();
+                    part.remove_prefix(1);
+                }
+            }
+            next.syllable(text, width, false);
+        };
         if (end && (reading || !letters)) {
             const auto &path = frames[end].paths.front();
             std::string_view rest = path.reading;
@@ -203,6 +216,11 @@ struct Composition {
                 while (index < end && frames[index + 1].separator) literal();
                 if (!width || index + width > end) break;
                 auto piece = span(index, index + width);
+                if (reading && language == VIME_JYUTPING) {
+                    cantonese(piece, width);
+                    index += width;
+                    continue;
+                }
                 if (reading) {
                     piece = rest.substr(0, rest.find(' '));
                     if (piece.empty() || piece.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != piece.npos) break;
@@ -225,6 +243,11 @@ struct Composition {
             size_t stop = index + 1;
             while (stop < limit && !frames[stop + 1].separator) ++stop;
             auto piece = span(index, stop);
+            if (reading && language == VIME_JYUTPING) {
+                cantonese(piece, stop - index);
+                index = stop;
+                continue;
+            }
             if (reading && position < size()) {
                 if (index && !frames[index].separator) next.separate();
                 if (stop - index == 2) {
@@ -664,6 +687,11 @@ struct vime_session {
         const auto &frames = composition.prefix_frames.empty() ? composition.frames : composition.prefix_frames;
         const size_t end = limit;
         for (size_t i = composition.before_separator(end); i; --i) {
+            // A partial choice must never strand a tone on the right.
+            if (language == VIME_JYUTPING && i < composition.size() && tone_key(composition.raw[i])) {
+                if (range) return;
+                continue;
+            }
             const auto &paths = frames[i].paths;
             const bool separator = i < (composition.caret ? limit : cursor) && composition.frames[i + 1].separator;
             if (!paths.empty() && callback(paths, uint32_t(i + separator))) return;
@@ -1214,7 +1242,7 @@ vime_status vime_set_shuangpin(vime_session *s, const char *scheme) {
 
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
     if (!s || !s->composition.display().empty()) return VIME_INVALID_ARGUMENT;
-    if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN) {
+    if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN || s->language == VIME_JYUTPING) {
         if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX)) return VIME_INVALID_ARGUMENT;
     } else if (s->language == VIME_ZH) {
         if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | fuzzy_mask | VIME_HOLD_PREFIX))
