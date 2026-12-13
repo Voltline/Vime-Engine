@@ -159,7 +159,7 @@ struct Composition {
             next.literal(text.substr(start, frames[index + 1].byte_end - start));
             ++index;
         };
-        if (language == VIME_SHUANGPIN || language == VIME_NINE_KEY) {
+        if (options & VIME_DISPLAY_READING) {
             size_t end = size();
             while (end && frames[end].paths.empty()) --end;
             if (end) {
@@ -486,7 +486,7 @@ struct vime_session {
             const auto status = next.append(*dictionary, language, encode(original), 100, true);
             if (status != VIME_OK) return status;
         }
-        next.map_caret(language, start + keys.size(), old.caret->prefix);
+        next.map_caret(language, start + keys.size(), old.caret ? old.caret->prefix : std::string{});
         if (original.empty() && !next.caret->prefix.empty())
             next.choices.push_back({0, next.caret->prefix, next.caret->prefix, VIME_LITERAL});
         composition = std::move(next);
@@ -696,8 +696,10 @@ vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t lang
 void vime_session_destroy(vime_session *session) { delete session; }
 
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
-    if (!s || s->composition.size()) return VIME_INVALID_ARGUMENT;
-    if (s->language == VIME_ZH) {
+    if (!s || !s->composition.display().empty()) return VIME_INVALID_ARGUMENT;
+    if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN) {
+        if (flags & ~VIME_DISPLAY_READING) return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_ZH) {
         if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | VIME_FUZZY))
             return VIME_INVALID_ARGUMENT;
     } else if (s->language == VIME_ROMAJI) {
@@ -792,9 +794,10 @@ vime_status vime_set_caret(vime_session *session, uint32_t offset) {
     return guarded([&]() -> vime_status {
         auto &buffer = session->composition;
         if (!buffer.caret) {
-            // Before opting in these layouts display one BMP scalar per key.
+            // Raw layouts display one BMP scalar per key. A projected
+            // reading already has its offset map from the last edit.
             const auto index = std::min<size_t>(offset, buffer.input_size());
-            if (index == buffer.input_size() && index) return VIME_OK;
+            if (index == buffer.input_size()) return VIME_OK;
             buffer.map_caret(session->language, index, {});
         } else {
             auto &caret = *buffer.caret;
@@ -812,7 +815,8 @@ vime_status vime_set_caret(vime_session *session, uint32_t offset) {
 vime_status vime_type(vime_session *session, const char *keys, size_t length) {
     if (!session || !keys) return VIME_INVALID_ARGUMENT;
     return guarded([&] {
-        if (session->composition.caret) return session->edit({keys, length}, false);
+        if (session->composition.caret || (session->composition.options & VIME_DISPLAY_READING))
+            return session->edit({keys, length}, false);
         auto status = session->composition.append(*session->dictionary, session->language, {keys, length});
         if (status == VIME_OK) session->changed();
         return status;
@@ -957,6 +961,8 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                                       ? old.cursor() - consumed : next.size();
                 next.map_caret(session->language, position, std::move(text));
                 text.clear();
+            } else if (!remaining.empty() && (next.options & VIME_DISPLAY_READING)) {
+                next.map_caret(session->language, next.size(), {});
             }
         }
         session->commit = std::move(text);

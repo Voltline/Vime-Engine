@@ -53,7 +53,7 @@ void vime_session_destroy(vime_session *session);
 
 enum { VIME_SPELLING = 1, VIME_MIXED_ENGLISH = 2, VIME_INITIALS = 4, VIME_FUZZY = 8,
        VIME_PINYIN_KANJI = 16, VIME_LITERAL = 32, VIME_CALENDAR = 64,
-       VIME_COMPLETION = 128, VIME_PARTICLE = 256 };
+       VIME_COMPLETION = 128, VIME_PARTICLE = 256, VIME_DISPLAY_READING = 1024 };
 /* Search results borrow text until the callback returns. Hosts apply emoji tone
    preference and platform availability after ranking. */
 vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *query, uint32_t limit,
@@ -64,7 +64,9 @@ vime_status vime_japanese_next(const vime_dictionary *dictionary, const char *pr
 vime_status vime_set_date(vime_session *session, uint32_t date);
 /* A read-only preview. No insertion is performed. */
 const char *vime_live_preedit(const vime_session *session);
-/* Opt in on an empty full-pinyin or romaji session. Corrections retain the original input length. */
+/* Configure an empty session. Nine-key and shuangpin use raw keys by
+   default. VIME_DISPLAY_READING explicitly enables their spaced readings.
+   Corrections retain the original input length. */
 vime_status vime_set_options(vime_session *session, uint32_t flags);
 uint32_t vime_candidate_flags(const vime_session *session, uint64_t revision, uint32_t index);
 enum { VIME_ORIGINAL, VIME_SIMPLIFIED, VIME_TRADITIONAL, VIME_TAIWAN, VIME_HONG_KONG };
@@ -83,8 +85,8 @@ const char *vime_preedit(const vime_session *session);
    actual nearest legal position with vime_caret(). The fixed prefix is never
    editable. Supports all Chinese layouts and VIME_JA. Other layouts return
    VIME_UNSUPPORTED. Always read preedit and caret together after a change.
-   On the first set the offset refers to the current display. Nine-key and
-   shuangpin can then expand raw keys to spaced readings for caret editing. */
+   Moving the caret never changes the bytes of vime_preedit(). The offset
+   is separate and defaults to the UTF-16 length of the displayed text. */
 vime_status vime_set_caret(vime_session *session, uint32_t offset);
 uint32_t vime_caret(const vime_session *session);
 /* Insert a nonempty UTF-8 span atomically at the caret. Backspace removes

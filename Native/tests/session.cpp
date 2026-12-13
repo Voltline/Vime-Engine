@@ -491,7 +491,9 @@ static void carets(vime_dictionary *d) {
     vime_session *s;
     CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
     auto move = [&](uint32_t requested, uint32_t actual) {
+        const std::string before = vime_preedit(s);
         CHECK(vime_set_caret(s, requested) == VIME_OK);
+        CHECK(vime_preedit(s) == before);
         CHECK(vime_caret(s) == actual);
     };
     auto state = [&](std::string_view text, uint32_t pos) {
@@ -576,8 +578,17 @@ static void carets(vime_dictionary *d) {
     CHECK(vime_session_create(d, VIME_NINE_KEY, &s) == VIME_OK);
     type(s, "64426");
     state("64426", 5);
+    move(3, 3);
+    CHECK(vime_backspace(s) == VIME_OK);
+    state("6426", 2);
+    type(s, "4");
+    state("64426", 3);
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_DISPLAY_READING) == VIME_OK);
+    type(s, "64426");
+    state("ni hao", 6);
     CHECK(vime_lock_syllable(s, "ni") == VIME_OK && vime_lock_next(s, "hao") == VIME_OK);
-    move(3, 4); // after the first key of hao in the original raw display
+    move(4, 4); // after the first key of hao in the spaced reading
     state("ni hao", 4);
     CHECK(vime_backspace(s) == VIME_OK);
     state("ni26", 2);
@@ -602,6 +613,12 @@ static void carets(vime_dictionary *d) {
 
     CHECK(vime_session_create(d, VIME_SHUANGPIN, &s) == VIME_OK);
     move(0, 0);
+    type(s, "nihc");
+    state("nihc", 4);
+    move(3, 3);
+    move(UINT32_MAX, 4);
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_DISPLAY_READING) == VIME_OK);
     type(s, "nihc");
     state("ni hao", 6);
     move(4, 4);

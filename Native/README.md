@@ -30,8 +30,8 @@ cd .build/native
 
 ```sh
 .build/native/vime-replay .build/native/demo.vdict zh nihaoshijie :caret=5 :back i :pick=0 :caret=0 :caret=8 :pick=0
-.build/native/vime-replay .build/native/demo.vdict shuangpin :caret=0 nihc :caret=4 :back h
-.build/native/vime-replay .build/native/demo.vdict nineKey :caret=0 64426 :caret=4 :back 4
+.build/native/vime-replay .build/native/demo.vdict shuangpin :options=1024 nihc :caret=4 :back h
+.build/native/vime-replay .build/native/demo.vdict nineKey :options=1024 64426 :caret=4 :back 4
 ```
 
 | 操作 | 可见结果 |
@@ -42,7 +42,7 @@ cd .build/native
 | `:caret=0` | 已选前缀受保护，实际偏移为 2 |
 | `:caret=8 :pick=0` | 一次提交“你还世界”，清空预编辑，偏移归零 |
 
-从未设置过光标时沿用原始显示和前缀提交方式。第一次移动按屏幕上现有的文本解释偏移。双拼和九宫格进入编辑后按读音显示，空会话先发 `:caret=0` 可以从第一键启用。以 `ni hao` 为例，间隔两侧对应同一按键边界。双拼 `hc` 的 `h` 对应声母，`c` 对应整个 `ao`。九宫格 `426` 则逐个对应三个字母。落在一个按键表示的多个字母之间时取最近的可编辑边界，相同距离时顺着移动方向。
+光标默认在末尾，`vime_caret()` 等于当前显示文本的 UTF-16 长度。移动光标不改变 `vime_preedit()` 的任何字节。双拼和九宫格默认保留原始键串。需要显示读音时，在空会话中单独启用 `VIME_DISPLAY_READING`（`:options=1024`）。以 `ni hao` 为例，间隔两侧对应同一按键边界。双拼 `hc` 的 `h` 对应声母，`c` 对应整个 `ao`。九宫格 `426` 则逐个对应三个字母。落在一个按键表示的多个字母之间时取最近的可编辑边界，相同距离时顺着移动方向。
 
 光标和 `:range=N` 同时存在时，在光标前的按键数与 N 中取较小值。选掉其中一部分会保留光标前还没选的按键。选完光标左边的全部按键后，光标移到剩余输入末尾，可直接继续选词。锁定后在原地退格会先撤销最后一个音节锁。移到锁内修改时，从受影响的音节起解除约束。客户端回写顺序见[宿主接入](../Docs/Integration.md#未上屏文字里的光标)。
 
