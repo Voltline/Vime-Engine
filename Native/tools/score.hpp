@@ -24,7 +24,10 @@ public:
     void rank(vime_session *s, uint32_t layout) {
         if (!model) return;
         bool japanese = layout == VIME_JA || layout == VIME_ROMAJI;
-        if (japanese != (language == VIME_JA) || (!japanese && !vime_chinese_keys(s))) return;
+        // The Mandarin model does not cover Cantonese or radical codes.
+        bool mandarin = layout == VIME_ZH || layout == VIME_NINE_KEY ||
+                        layout == VIME_SHUANGPIN || layout == VIME_BOPOMOFO;
+        if (language == VIME_JA ? !japanese : !mandarin) return;
         vime_rank_batch batch{};
         using Clock = std::chrono::steady_clock;
         auto start = Clock::now();

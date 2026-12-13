@@ -7,10 +7,10 @@ import json
 from matrix import prepare, HERE
 
 
-def capture(binary, pack, resources, out, serial):
+def capture(binary, pack, resources, out, serial, cases=HERE / "cases.json"):
     out.mkdir(parents=True, exist_ok=True)
     source = out / "matrix.tsv"
-    source.write_text(prepare(json.loads((HERE / "cases.json").read_text())), encoding="utf-8")
+    source.write_text(prepare(json.loads(cases.read_text())), encoding="utf-8")
     files = {"replay": binary, "pack": pack, "cases": source}
     for language, model, tokenizer in (("zh", "ChineseV2", "ChineseTokenizerV1"), ("ja", "JapaneseV6", "JapaneseTokenizerV6")):
         files[language] = resources / f"Tiny{model}KVBatchV4FP32KVINT8.mlmodelc" / "model.vimeml"
@@ -50,5 +50,6 @@ if __name__ == "__main__":
     for arg in ("binary", "pack", "resources", "out"):
         parser.add_argument(arg, type=Path)
     parser.add_argument("--android", metavar="SERIAL")
+    parser.add_argument("--cases", type=Path, default=HERE / "cases.json")
     args = parser.parse_args()
-    capture(args.binary, args.pack, args.resources, args.out, args.android)
+    capture(args.binary, args.pack, args.resources, args.out, args.android, args.cases)

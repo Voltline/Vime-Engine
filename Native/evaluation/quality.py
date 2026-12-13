@@ -81,12 +81,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     commands = p.add_mutually_exclusive_group(required=True)
     commands.add_argument("--cases", action="store_true")
+    commands.add_argument("--combined", action="store_true", help="include the original matrix cases")
     commands.add_argument("--compact", type=Path)
     commands.add_argument("--native", type=Path, nargs=2, metavar=("REPLAY", "DICTIONARY"))
     p.add_argument("--check", action="store_true", help="fail if any group loses top-one or top-five hits")
     args = p.parse_args()
     cases = corpus()
-    if args.cases:
+    if args.combined:
+        original = json.loads((HERE / "cases.json").read_text())
+        cases = original + [dict(c, id="expanded-" + c["id"]) for c in cases]
+    if args.cases or args.combined:
         print(json.dumps(cases, ensure_ascii=False))
         return
     if args.compact:

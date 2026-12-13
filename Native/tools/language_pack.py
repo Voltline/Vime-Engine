@@ -114,8 +114,47 @@ def counts(path):
                 if n.isdigit()}
 
 
+def time_phrases(freq, traditional, simplify):
+    # Interpolate date + time-of-day combinations using two corpora. Project
+    # a continuation onto a more precise time only if both kinds of time
+    # expressions have actually been seen with that continuation.
+    days = ("今天", "明天", "后天", "昨天", "前天") + tuple(
+        stem + day for stem in ("星期", "周") for day in "一二三四五六日")
+    periods = ("早上", "上午", "中午", "下午", "傍晚", "晚上", "凌晨")
+    observed = Counter()
+    heads = days + periods
+    for source, conversion in ((freq, None), (traditional, simplify)):
+        for word, n in source.items():
+            if n and 2 <= len(word) <= 5:
+                if conversion is not None:
+                    word = word.translate(conversion)
+                if word.startswith(heads):
+                    observed[word] += n
+    total = sum(observed[p] for p in periods)
+    if not total:
+        return {}
+    generated = {}
+    for day in days:
+        if not observed[day]:
+            continue
+        tails = [w[len(day):] for w in observed if w.startswith(day) and len(w) > len(day)
+                 and any(observed[p + w[len(day):]] for p in periods)]
+        for part in periods:
+            if not observed[part]:
+                continue
+            # Limit inferred frequency to a small fraction of the observed
+            # day expression. Preserve explicit counts when higher.
+            fraction = observed[part] / total
+            label = day + part
+            generated[label] = max(observed[label], round(observed[day] * fraction / 128))
+            for tail in tails:
+                generated[label + tail] = round(observed[day + tail] * fraction / 16)
+    return {text: n for text, n in generated.items() if n > freq.get(text, 0)}
+
+
 def mandarin(source):
     frequencies = counts(source("essay-zh-hans.txt"))
+    frequencies.update(time_phrases(frequencies, counts(source("essay.txt")), translations(source("TSCharacters.txt"))))
     readings = {}
     variants = {}
     for name in ("kMandarin_8105.txt", "kTGHZ2013.txt"):
@@ -366,21 +405,38 @@ def records(layouts, source, scheme):
                         yield "spCode", syllable, code, 0, name
     if layouts.intersection(("cangjie", "quick")):
         freq = counts(source("essay.txt"))
+        shapes = {}
         for name in ("cangjie5.base.dict.yaml", "quick5.supplement.dict.yaml"):
             for text, code, _ in table(source(name)):
                 if not re.fullmatch("[a-z]+", code):
                     continue
                 weight = cost(freq.get(text, 1))
+                if len(text) == 1 and name.startswith("cangjie"):
+                    shapes.setdefault(text, code)
                 if "cangjie" in layouts and name.startswith("cangjie"):
                     yield "cangjie", code, text, weight, ""
                 if "quick" in layouts:
                     yield "quick", code, text, weight, code[0] + code[-1] if len(code) > 1 else code
+        # Preserve character boundaries in frequent compounds. Exclude
+        # very short codes that would collide with single radical keys.
+        for text, n in freq.items():
+            if n < 500 or not 2 <= len(text) <= 6 or not all(c in shapes for c in text):
+                continue
+            parts = [shapes[c] for c in text]
+            for mode in ("cangjie", "quick"):
+                if mode not in layouts:
+                    continue
+                if mode == "quick":
+                    parts = [s[0] + s[-1] if len(s) > 1 else s for s in parts]
+                if sum(map(len, parts)) >= 3:
+                    yield mode, " ".join(parts), text, cost(n), " ".join(parts)
     if "wubi" in layouts:
         for text, code, weight in table(source("wubi86.dict.yaml")):
             if re.fullmatch("[a-z]+", code):
                 yield "wubi", code, text, cost(int(weight) / 100 if weight.isdigit() else 1), ""
     if "jyutping" in layouts:
         freq = counts(source("essay-cantonese.txt"))
+        general = counts(source("essay.txt"))
         chars = {}
         for name in ("jyut6ping3.chars.dict.yaml", "jyut6ping3.words.dict.yaml"):
             for text, reading, weight in table(source(name)):
@@ -393,11 +449,23 @@ def records(layouts, source, scheme):
                     old = chars.get(text)
                     if old is None or penalty < old[0]:
                         chars[text] = (penalty, reading)
-                yield "jyutping", reading, text, cost(freq.get(text, 1)) + penalty, re.sub("[1-6]", "", reading)
+                n = freq.get(text, 1)
+                if len(text) > 1:
+                    n += general.get(text, 0) / 5
+                weight = cost(n)
+                if len(text) == 2 and all(c in chars for c in text):
+                    # A listed Cantonese word gets one bit of evidence over
+                    # an arbitrary concatenation of independently common Hanzi.
+                    independent = sum(cost(freq.get(c, 1)) for c in text)
+                    weight = min(weight, max(1, independent - round(1000 * math.log(2))))
+                yield "jyutping", reading, text, weight + penalty, re.sub("[1-6]", "", reading)
         for text, frequency in freq.items():
             if 2 <= len(text) <= 6 and all(c in chars for c in text):
                 reading = " ".join(chars[c][1] for c in text)
-                yield "jyutping", reading, text, cost(frequency), re.sub("[1-6]", "", reading)
+                # The regional corpus dominates; written Chinese supplies
+                # a weaker prior for place names and less frequent phrases.
+                weight = cost(frequency + general.get(text, 0) / 5)
+                yield "jyutping", reading, text, weight, re.sub("[1-6]", "", reading)
 
 
 def main():

@@ -26,6 +26,26 @@ class MatrixTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     compare()
 
+    def test_mandarin_model_does_not_score_other_layouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for layout in ("jyutping", "wubi", "quick", "cangjie"):
+                entry = dict(CASE, layout=layout)
+                (root / "host-zh.txt").write_text(TRACE)
+                audit([entry], root, ["host"], ["zh"])
+                (root / "host-zh.txt").write_text(TRACE + "  score=0 us=10 rows=2 3 4\n")
+                with self.assertRaises(ValueError):
+                    audit([entry], root, ["host"], ["zh"])
+
+    def test_single_full_match_with_a_prefix_requires_no_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            single = TRACE.replace("尼 / ni  keys=2", "尼 / n  keys=1")
+            for mode in ("base", "zh"):
+                (root / f"host-{mode}.txt").write_text(single)
+            result = audit([CASE], root, ["host"], ["base", "zh"])
+            self.assertEqual(result["zh"]["host"]["scored"], 0)
+
     def test_unscored_and_late_results_are_not_successful_inference(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

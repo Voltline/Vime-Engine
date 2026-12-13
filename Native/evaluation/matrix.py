@@ -49,10 +49,17 @@ def read(cases, path, mode):
             raise ValueError(f"{key}: input/caret mismatch")
         if "accept" in case:
             top5[key] = frames[-1]["candidates"]
-            if case["layout"] not in ("korean", "english"):
+            if case["layout"] in ("fullPinyin", "nineKey", "shuangpin", "bopomofo", "romaji", "kana"):
                 expected = "ja" if case["layout"] in ("romaji", "kana") else "zh"
-                if (mode == expected) != (key in scores):
+                # Only candidates with the same consumed range as the
+                # first can be reranked. One match has no alternative.
+                last = states[key].rsplit("  syllables=", 1)[-1]
+                counts = re.findall(r"  keys=(\d+) cost=\d+$", last, re.M)
+                eligible = len(counts) >= 2 and counts[0] == counts[1]
+                if (mode == expected and eligible) != (key in scores):
                     raise ValueError(f"{key}: missing or unexpected model result")
+            elif key in scores:
+                raise ValueError(f"{key}: no model for this layout")
     return states, ranks, top5, timings, scores
 
 
@@ -91,8 +98,9 @@ if __name__ == "__main__":
     parser.add_argument("--captures", type=Path)
     parser.add_argument("--platforms", nargs="+", default=["host", "sim", "droid"])
     parser.add_argument("--dictionary-only", action="store_true")
+    parser.add_argument("--cases", type=Path, default=HERE / "cases.json")
     args = parser.parse_args()
-    cases = json.loads((HERE / "cases.json").read_text())
+    cases = json.loads(args.cases.read_text())
     if args.prepare:
         args.prepare.write_text(prepare(cases), encoding="utf-8")
     if args.captures:

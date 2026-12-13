@@ -74,9 +74,33 @@ python3 -B "$ev/matrix.py" --captures "$dir"
 
 iOS 脚本用 `simlease run` 取得设备，仅使用租约中的 `SIMLEASE_UDID`，命令退出时归还。Android 脚本创建单独的临时目录，结束时清理本次传入的文件。离线重排按每项与最高对数概率之差的 256 倍增加词典代价，单项上限 50000。30 秒截止时间用于记录慢请求，宿主需要按自身首屏预算提前冻结。
 
+### 2026-12-13 扩展语料复测
+
+下面的命令使用上述构建目录，将原始样例和长短句样例合为一轮。部分短词在两组里都出现，所以 198 是回放次数。
+
+```sh
+out="$dir/extended"
+mkdir -p "$out"
+python3 -B "$ev/quality.py" --combined > "$out/suite.json"
+python3 -B "$ev/capture_matrix.py" "$dir/host/vime-replay" "$dir/all.vdict" "$R" "$out" --cases "$out/suite.json"
+python3 -B "$ev/capture_matrix.py" "$dir/android/vime-replay" "$dir/all.vdict" "$R" "$out" --android "$ANDROID_SERIAL" --cases "$out/suite.json"
+bash "$ev/ios-matrix.sh" "$dir/sim/vime-replay.app/vime-replay" "$dir/all.vdict" "$R" "$out" "$out/suite.json"
+python3 -B "$ev/matrix.py" --captures "$out" --cases "$out/suite.json"
+```
+
+资源指纹为 `6fea00095937d03f88cfe4a1952827bc3dc95b8a57d8c7647351691e64a2efe3`。调整形码词组、粤拼词频与时间短语后，长短句组首选 140/150，前五 150/150。三端每种模式的 1,592 步状态和有序候选一致，模型分数最大差值为 0.0001。
+
+| 模式 | 评分批次 / 评分项 | 首选命中 | 前五命中 | 编辑通过 | 前五发生变化 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 词典 | 0 | 180/194 | 194/194 | 4/4 | 0 |
+| 中文重排 | 83 / 664 | 180/194 | 194/194 | 4/4 | 71 |
+| 日语重排 | 42 / 336 | 182/194 | 194/194 | 4/4 | 37 |
+
+普通话模型仅用于全拼、九宫格、双拼和注音。试验中给粤拼启用普通话模型会将「我哋一齊去食飯」从第一位降至第三位。按 Swift 的布局规则排除粤拼和形码后，该词保留首选。日语重排改善了「行きたい」的假名和罗马字两例。这批样例用于定位和修复问题，仍需独立语料评估实际命中率。
+
 ### 2026-12-13 首轮记录
 
-完整词典 SHA-256 为 `e4c8591821c192dec09ec177caa647da518e36a076045072d2047d3c99986114`。使用中文 V2、日语 V6 的 VML1 INT8 权重，空上下文，关闭学习。macOS、iOS 27.3 模拟器、Android arm64 模拟器各运行三种模式。每种模式的 48 条用例、289 步状态跨平台一致。
+这轮曾对所有中文布局评分。完整词典 SHA-256 为 `e4c8591821c192dec09ec177caa647da518e36a076045072d2047d3c99986114`。使用中文 V2、日语 V6 的 VML1 INT8 权重，空上下文，关闭学习。macOS、iOS 27.3 模拟器、Android arm64 模拟器各运行三种模式。每种模式的 48 条用例、289 步状态跨平台一致。
 
 | 模式 | 批次 / 评分项 | 首选命中 | 前五命中 | 编辑通过 | 前五发生变化 | 最大对数分差 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
