@@ -386,7 +386,7 @@ public nonisolated final class KeyboardDiagnosticLog: @unchecked Sendable {
 
     /// Footprint as the system's memory limit counts it, its peak, and what
     /// is left before that limit.
-    static func memory() -> [String: Double] {
+    public static func memory() -> [String: Double] {
         var result: [String: Double] = [:]
         #if canImport(Darwin) && !os(Android)
         var info = task_vm_info_data_t()
