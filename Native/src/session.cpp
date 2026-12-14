@@ -126,6 +126,8 @@ struct Composition {
         hangul = std::move(next);
     }
     std::vector<Path> choices;
+    // Kept with the composition so restoring a selection also restores its scope.
+    std::vector<Path> scoped_choices;
     uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
     std::string suffix(uint32_t consumed) const {
@@ -405,6 +407,22 @@ struct Composition {
         }
     }
 
+    std::vector<Path> japanese_choices(const Dictionary &dictionary, const KanaInput &input,
+                                       size_t end) const {
+        auto visible = frames[end].paths;
+        // A lone, unmatched kana in a contracted range remains unconvertible.
+        if (end == 1 && end < input.kana.size() && visible.empty() && !japanese_digit(input.kana[0]))
+            return visible;
+        for (auto &extra : supplemental_prefix(dictionary, input, input.ends[end], options, date)) {
+            if (std::any_of(visible.begin(), visible.end(), [&](const auto &item) {
+                return item.text == extra.text;
+            })) continue;
+            visible.insert(visible.begin() + std::min(extra.rank, visible.size()),
+                           Path{extra.cost, std::move(extra.text), std::move(extra.reading), extra.flags});
+        }
+        return visible;
+    }
+
     vime_status reshape(const Dictionary &dictionary, uint32_t language, std::u32string keys) {
         KanaInput next;
         next.keys = std::move(keys);
@@ -425,15 +443,8 @@ struct Composition {
         try {
             for (size_t i = common; i < next.kana.size(); ++i)
                 extend(dictionary, VIME_JA, next.kana[i], &next);
-            auto visible = frames.back().paths;
-            for (auto &extra : supplemental(dictionary, next, options, date)) {
-                if (std::any_of(visible.begin(), visible.end(), [&](const auto &item) {
-                    return item.text == extra.text;
-                })) continue;
-                visible.insert(visible.begin() + std::min(extra.rank, visible.size()),
-                               Path{extra.cost, std::move(extra.text), std::move(extra.reading), extra.flags});
-            }
-            choices = std::move(visible);
+            choices = japanese_choices(dictionary, next, size());
+            scoped_choices.clear();
         } catch (...) {
             raw.swap(normalized);
             frames.resize(common + 1);
@@ -691,7 +702,8 @@ struct vime_session {
             for (size_t i = composition.size(); i; --i) {
                 auto consumed = composition.japanese->ends[i];
                 if (!consumed || consumed > limit || (range && consumed != limit)) continue;
-                const auto &paths = i == composition.size() ? composition.choices : composition.frames[i].paths;
+                const auto &paths = i == composition.size() ? composition.choices :
+                                    range ? composition.scoped_choices : composition.frames[i].paths;
                 if (callback(paths, consumed)) return;
                 if (range) return;
             }
@@ -1430,6 +1442,7 @@ void vime_reset(vime_session *session) {
     session->composition.hangul.reset();
     session->composition.japanese.reset();
     session->composition.choices.clear();
+    session->composition.scoped_choices.clear();
     session->composition.frames.resize(1);
     session->composition.raw.clear();
     session->composition.locked.clear();
@@ -1570,11 +1583,20 @@ vime_status vime_set_range(vime_session *session, uint32_t count) {
     if (count > session->composition.input_size()) return VIME_OUT_OF_RANGE;
     if (count && session->composition.hangul && count != session->composition.size())
         return VIME_OUT_OF_RANGE;
-    if (count && session->composition.japanese) {
-        const auto &ends = session->composition.japanese->ends;
-        if (std::find(ends.begin(), ends.end(), count) == ends.end()) return VIME_OUT_OF_RANGE;
+    if (count == session->range) return VIME_OK;
+    auto &c = session->composition;
+    if (c.japanese && count && count < c.input_size()) {
+        const auto &ends = c.japanese->ends;
+        auto it = std::find(ends.begin(), ends.end(), count);
+        if (it == ends.end()) return VIME_OUT_OF_RANGE;
+        return guarded([&]() -> vime_status {
+            c.scoped_choices = c.japanese_choices(*session->dictionary, *c.japanese, size_t(it - ends.begin()));
+            session->changed(count);
+            return VIME_OK;
+        });
     }
-    if (count != session->range) session->changed(count);
+    c.scoped_choices.clear();
+    session->changed(count);
     return VIME_OK;
 }
 
@@ -1673,6 +1695,7 @@ void vime_trim(vime_session *s) {
     auto &buffer = s->composition;
     if (buffer.prefix_frames.empty()) std::vector<Frame>().swap(buffer.prefix_frames);
     if (buffer.choices.empty()) std::vector<Path>().swap(buffer.choices);
+    if (buffer.scoped_choices.empty()) std::vector<Path>().swap(buffer.scoped_choices);
     if (buffer.locks.empty()) std::vector<Composition::Lock>().swap(buffer.locks);
     if (!buffer.size() && !buffer.caret && !buffer.japanese && !buffer.english && !buffer.hangul)
         guarded([&] {

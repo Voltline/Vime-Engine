@@ -123,6 +123,7 @@ python3 Native/tools/language_pack.py .build/native/ja.vdict --layouts ja --cach
 .build/native/vime-replay .build/native/ja.vdict jaNext 日本
 ```
 
+- 日语用 `vime_set_range` 调整文节时，日期、单位和全半角转换按当前文节生成。输入 `kyouha` 后设为 `:range=4`，选中日期只替换 `kyou`，后面的“は”留在组字中。直接输入假名“きょうは”时，同一文节对应 `:range=3`。撤销选词可恢复原来的文节范围。
 - `vime_live_preedit` 返回实时转换预览。`vime_preedit` 保留原始组字显示，宿主只在确认选择后写入。
 - `VIME_PINYIN_KANJI` 允许用普通话拼音查日语汉字。工具把日语词条的新字体映射到汉语读音，再将拼音和日语读音存入独立索引。整词日语命中时优先日语。遇到 `zh`、`uang` 等特征或中间有未转换的字母时优先拼音。同时支持拼音汉字前缀与罗马字送假名/助词后缀组合（如 `tushuguanno` →「図書館の」、`xuexisuru` →「学習する」）。
 - 日语数字栏通过 `convertsNumbers` 和 `numberForms` 读取整数写法。最多 20 位，接受全角、半角和混排。`123` 依次提供「百二十三」「一二三」「壱百弐拾参」，`007` 只提供「〇〇七」。普通候选保留原文、宽度变体和逐位写法的顺序。假名和罗马字输入可转换单位，`５きろ` 提供 `５km` 与 `５kg`，保留数字宽度。Android 关闭数字转汉字时直接插入数字。

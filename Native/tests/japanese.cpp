@@ -198,6 +198,41 @@ void test_demo_session_and_prefix(const char *demo_path) {
     CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
     CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
 
+    // Exercise the public selection path, including the remaining kana and undo.
+    CHECK(vime_set_date(s, 20261214) == VIME_OK);
+    auto scoped = [&](const char *keys, uint32_t count, const char *choice, const char *suffix) {
+        type(s, keys);
+        const std::string before = vime_preedit(s);
+        auto all = candidates_of(s);
+        CHECK(vime_set_range(s, count) == VIME_OK);
+        auto items = candidates_of(s);
+        auto it = std::find(items.begin(), items.end(), choice);
+        CHECK(it != items.end());
+        const auto picked = get(s, uint32_t(it - items.begin()));
+        CHECK(picked.consumed == count);
+        CHECK(vime_set_range(s, count) == VIME_OK && get(s).revision == picked.revision);
+        const char *out = nullptr;
+        CHECK(vime_select(s, picked.revision, picked.index, &out) == VIME_OK);
+        CHECK(std::string_view(out) == choice && std::string_view(vime_preedit(s)) == suffix);
+        CHECK(vime_restore(s, picked.revision, choice) == VIME_OK);
+        CHECK(vime_preedit(s) == before && candidates_of(s) == items);
+        auto stale = get(s);
+        CHECK(vime_set_range(s, 0) == VIME_OK && candidates_of(s) == all);
+        CHECK(vime_select(s, stale.revision, 0, &out) == VIME_STALE);
+        vime_reset(s);
+    };
+    scoped("kyouha", 4, "2026/12/14", "は");
+    scoped("kyouha", 4, "ｷｮｳ", "は");
+    scoped("5kirode", 5, "5km", "で");
+    scoped("gakkoudesu", 6, "ガッコウ", "です");
+    vime_session_destroy(s);
+    CHECK(vime_session_create(d, VIME_JA, &s) == VIME_OK);
+    CHECK(vime_set_date(s, 20261214) == VIME_OK);
+    scoped("きょうは", 3, "2026年12月14日", "は");
+    vime_session_destroy(s);
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
+
     // Half-width katakana without disturbing #0.
     type(s, "gakkou");
     CHECK(std::string_view(get(s, 0).text) == "学校");
