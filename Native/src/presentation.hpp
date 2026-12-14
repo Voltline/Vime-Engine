@@ -19,6 +19,7 @@ vime_status forget_word(vime_session *session, uint64_t revision, uint32_t index
 WordHints word_hints(const vime_session *session, std::string_view word);
 // A column pick rewrites a complete pinyin reading in one transaction.
 vime_status replace_pinyin(vime_session *session, std::string_view keys, std::string_view first);
+uint64_t new_candidate_revision();
 uint64_t candidate_revision(const vime_session *session);
 uint64_t refresh_candidates(vime_session *session);
 std::string chinese_literal(const vime_session *session);

@@ -1,6 +1,7 @@
 #include <vime/host.h>
 #include <vime/vime.h>
 #include "exclusions.hpp"
+#include "korean_next.hpp"
 #include "false_friends.hpp"
 #include "katakana_english.hpp"
 #include "radical.hpp"
@@ -97,6 +98,26 @@ static void test_host_integration(const char *demo_vdict) {
         auto bytes = vime::ExclusionList::encode_table({"한글"}, {});
         std::ofstream out(tmp / "PredictionBlocklistKorean.bin", std::ios::binary);
         out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    }
+
+    {
+        // VKL1 with one continuation. A truncated table must fail closed.
+        std::string word = "감사합니다";
+        std::vector<uint8_t> bytes(64, 0);
+        auto put = [&](size_t offset, uint64_t value, size_t width = 4) {
+            for (size_t i = 0; i < width; ++i) bytes[offset+i] = uint8_t(value >> (8*i));
+        };
+        put(0, 0x314c4b56); put(4, 1); put(8, 1); put(12, 1);
+        put(16, 32); put(20, 48); put(24, 64); put(38, word.size(), 2);
+        std::string previous = "정말";
+        put(48, vime::ExclusionList::siphash24(reinterpret_cast<const uint8_t *>(previous.data()),
+            previous.size(), 0x564B4C314B4F5230ULL, 0x9E3779B97F4A7C15ULL), 8);
+        bytes.insert(bytes.end(), word.begin(), word.end());
+        vime::KoreanNext table;
+        CHECK(!table.load(std::span(bytes).first(bytes.size() - 1)));
+        CHECK(table.load(bytes));
+        std::ofstream out(tmp / "KoreanLexicon.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
     }
 
     // Prepare a personal store with a {date} template shortcut in Chinese and Japanese.
@@ -263,6 +284,34 @@ static void test_host_integration(const char *demo_vdict) {
     send("select", "", 0, 0, token, VIME_STALE);
     CHECK(!contains(rad_off, "\"text\":\"你\"") && contains(rad_off, "\"text\":\"urener\""));
     send("clearComposition");
+
+    // Korean word boundaries, next-word selection and privacy.
+    send("startInput");
+    send("setMode", "", 2);
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    send("type", "ㅈㅓㅇㅁㅏㄹ");
+    auto secret = send("space");
+    CHECK(contains(secret, "\"insert\":\"정말 \"") && contains(secret, "\"candidates\":[]"));
+    send("privateInput", "", 0);
+    auto restore_source = send("type", "ㅈㅓㅇㅁㅏㄹ");
+    send("space");
+    send("restore", "정말", 0, 0, revision(restore_source), VIME_STALE);
+    auto restored = send("restore", "정말 ", 0, 0, revision(restore_source));
+    CHECK(contains(restored, "\"delete\":3") && contains(restored, "\"preedit\":\"정말\""));
+    auto source = send("state");
+    auto suggested = send("space");
+    CHECK(contains(suggested, "\"text\":\"감사합니다\"") && contains(suggested, "\"learningRevision\""));
+    CHECK(revision(suggested) != revision(source));
+    send("select", "", 0, 0, revision(source), VIME_STALE);
+    CHECK(contains(send("select", "", 0, 0, revision(suggested)), "\"insert\":\"감사합니다 \""));
+    send("type", "ㅎㅏㄴㄱㅡㄹ");
+    CHECK(contains(send("enter"), R"("edits":[{"insert":"한글"},{"return":true}])"));
+    send("type", "ㅗㄷㅣㅣㅐ");
+    auto english = send("select", "", 1);
+    CHECK(contains(english, "\"insert\":\"hello \"") && !contains(english, "\"learningRevision\""));
+    send("configure", "", 0);
+    send("type", "ㅈㅓㅇㅁㅏㄹ");
+    CHECK(contains(send("space"), "\"candidates\":[]"));
 
     // 11. SentMessage tracks last sent chat message and clears on ownDeletion or doc change.
     vime::SentMessage sent;

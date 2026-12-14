@@ -18,6 +18,7 @@
 #include "katakana_english.hpp"
 #include "false_friends.hpp"
 #include "exclusions.hpp"
+#include "korean_next.hpp"
 #include "radical.hpp"
 #include "sent_message.hpp"
 #include <charconv>
@@ -181,8 +182,9 @@ struct vime_host {
     ExclusionList prediction_blocklist_zh;
     ExclusionList prediction_blocklist_ja;
     ExclusionList prediction_blocklist_ko;
+    KoreanNext korean_next;
     std::vector<std::string> next_suggestions;
-    uint64_t suggestion_revision = 0, suggestion_seq = 0;
+    uint64_t suggestion_revision = 0;
     struct LeadingColumn {
         std::string base_input, anchor, picked, applied_input;
         std::vector<std::string> exact, corrections;
@@ -201,6 +203,7 @@ struct vime_host {
         learning_exclusions.load_file(dir + "/LearningExclusions.bin");
         prediction_blocklist_zh.load_file(dir + "/PredictionBlocklist.bin");
         prediction_blocklist_ja.load_file(dir + "/PredictionBlocklistJapanese.bin");
+        korean_next.load_file(dir + "/KoreanLexicon.bin");
         prediction_blocklist_ko.load_file(dir + "/PredictionBlocklistKorean.bin");
     }
 
@@ -254,7 +257,10 @@ struct vime_host {
         } else if (active() == 0) {
             vime_lookup(dict.get(), VIME_ZH, key.c_str(), 1, 16, accept, &ctx);
         }
-        if (!next_suggestions.empty()) suggestion_revision = ++suggestion_seq;
+        if (active() == 2) {
+            korean_next.visit(anchor, [&](const std::string &word) { accept(&ctx, word.c_str(), "", 0); });
+        }
+        if (!next_suggestions.empty()) suggestion_revision = new_candidate_revision();
     }
 
     void sync_date(vime_session *target, uint32_t target_layout) {
@@ -474,7 +480,7 @@ struct vime_host {
     int punctuation = -1;
     uint64_t receipt = 0, grid_revision = 0;
     uint32_t grid_count = 0;
-    std::string inserted, original_selection, last_reading;
+    std::string inserted, decoder_commit, original_selection, last_reading;
     bool commit_matches = false;
     bool composing() const { return *vime_preedit(session.get()); }
     int active() const { return layout == VIME_ENGLISH ? 3 : language; }
@@ -501,6 +507,7 @@ struct vime_host {
         last_reading.clear();
         original_selection.clear();
         inserted.clear();
+        decoder_commit.clear();
     }
 
     vime_status privacy(bool enabled) {
@@ -535,7 +542,7 @@ struct vime_host {
         return vime_acknowledge(session.get(), revision, event);
     }
 
-    vime_status select(uint32_t index, uint64_t revision, Edits &edits) {
+    vime_status select(uint32_t index, uint64_t revision, Edits &edits, bool word_boundary = false) {
         auto *s = session.get();
         if (!composing() && active() != 3 && !tail.active() && !next_suggestions.empty()) {
             if (revision && suggestion_revision && revision != suggestion_revision) return VIME_STALE;
@@ -546,7 +553,7 @@ struct vime_host {
             commit_matches = false;
             last_reading.clear();
             inserted = chosen;
-            edits.insert(chosen);
+            edits.insert(active() == 2 && word_boundary ? chosen + " " : chosen);
             refresh_suggestions(chosen);
             return VIME_OK;
         }
@@ -582,12 +589,30 @@ struct vime_host {
         std::string committed = (picked.flags & (VIME_REGISTERED | VIME_SHORTCUT)) && !std::string_view(text).empty()
             ? picked.text : std::string(text);
         learning_suppressed = (preferences & VIME_PREF_REGION_CN) && learning_exclusions.matches(committed);
-        inserted = committed;
+        // Undo checks what the editor actually received, while the decoder
+        // retains its original template or word without host-added spacing.
+        decoder_commit = text;
+        inserted = active() == 2 && word_boundary ? committed + " " : committed;
         if (active() == 3) edits.direct(s);
-        else edits.insert(committed);
+        else edits.insert(inserted);
         highlighted.reset();
-        if (!composing() && !committed.empty()) refresh_suggestions(committed);
+        const bool suggest = active() != 2 || (word_boundary && !(picked.flags & VIME_MIXED_ENGLISH));
+        if (suggest && !composing() && !committed.empty()) refresh_suggestions(committed);
         else next_suggestions.clear();
+        return VIME_OK;
+    }
+
+    // Space and Return preserve what was composed even if a learned
+    // completion is ranked above the literal. Only a row tap accepts it.
+    vime_status commit_korean(Edits &edits, bool space) {
+        uint64_t version = 0;
+        auto items = build_display(60, version);
+        for (uint32_t i = 0; i < items.size(); ++i)
+            if (items[i].text == vime_preedit(session.get())) return select(i, version, edits, space);
+        std::string literal = vime_preedit(session.get());
+        reset();
+        edits.insert(space ? literal + " " : literal);
+        if (space) refresh_suggestions(literal);
         return VIME_OK;
     }
 
@@ -599,6 +624,7 @@ struct vime_host {
             return;
         }
         if (active() == 3) { reset(); return; }
+        if (active() == 2 && composing()) { commit_korean(edits, false); return; }
         if (active() == 0) vime_set_caret(s, UINT32_MAX);
         if (active() == 1 && highlighted) select(*highlighted, 0, edits);
         vime_set_range(s, 0);
@@ -929,7 +955,7 @@ struct vime_host {
         }
         if (cmd == "selectExpanded") {
             if (uint32_t(value) >= grid_count || (revision && revision != grid_revision)) return VIME_STALE;
-            return select(uint32_t(value), grid_revision, edits);
+            return select(uint32_t(value), grid_revision, edits, true);
         }
         if (cmd == "candidateActions" || cmd == "chooseCharacter" || cmd == "forgetCandidate")
             return menu(cmd, uint32_t(value), text, revision, edits);
@@ -1004,7 +1030,7 @@ struct vime_host {
         }
         if (cmd == "setMode") return change(value, extra, false, edits);
         if (cmd == "toggleEnglish") return change(language, language == 2 ? korean : language ? 0 : chinese, active() != 3, edits);
-        if (cmd == "select") return select(uint32_t(value), revision, edits);
+        if (cmd == "select") return select(uint32_t(value), revision, edits, true);
         if (cmd == "backspace" && (preferences & VIME_PREF_UNDO_CONVERSION) &&
             active() == 1 && commit_matches && receipt && !composing()) cmd = "reconvertCommit";
         if (cmd == "reconvertCommit") {
@@ -1014,7 +1040,7 @@ struct vime_host {
         }
         if (cmd == "restore" || cmd == "reconvertCommit") {
             if (!receipt || revision != receipt || inserted != text) return VIME_STALE;
-            auto status = vime_restore(s, revision, text);
+            auto status = vime_restore(s, revision, decoder_commit.c_str());
             if (status != VIME_OK) return status;
             if (active() == 3) edits.direct(s);
             else {
@@ -1024,6 +1050,7 @@ struct vime_host {
             }
             receipt = 0;
             inserted.clear();
+            decoder_commit.clear();
             last_reading.clear();
             commit_matches = false;
             next_suggestions.clear();
@@ -1037,6 +1064,7 @@ struct vime_host {
                 edits.insert(wide ? "　" : " ");
                 return VIME_OK;
             }
+            if (active() == 2) return commit_korean(edits, true);
             if (tail.active()) return select(0, 0, edits);
             uint64_t display_rev = 0;
             auto n = uint32_t(build_display(60u, display_rev).size());
@@ -1050,7 +1078,11 @@ struct vime_host {
             return VIME_OK;
         }
         if (cmd == "enter") {
-            if (!composing()) {
+            if (active() == 2 && composing()) {
+                auto status = commit_korean(edits, false);
+                if (status != VIME_OK) return status;
+                add(edits.items, "{\"return\":true}");
+            } else if (!composing()) {
                 reset();
                 add(edits.items, "{\"return\":true}");
             } else if (active() == 0) {

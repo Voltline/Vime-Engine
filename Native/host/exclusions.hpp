@@ -119,11 +119,11 @@ class ExclusionList {
     }
 
 public:
-    static uint64_t siphash24(const uint8_t *data, size_t len) {
-        uint64_t v0 = k0 ^ 0x736F6D6570736575ULL;
-        uint64_t v1 = k1 ^ 0x646F72616E646F6DULL;
-        uint64_t v2 = k0 ^ 0x6C7967656E657261ULL;
-        uint64_t v3 = k1 ^ 0x7465646279746573ULL;
+    static uint64_t siphash24(const uint8_t *data, size_t len, uint64_t key0 = k0, uint64_t key1 = k1) {
+        uint64_t v0 = key0 ^ 0x736F6D6570736575ULL;
+        uint64_t v1 = key1 ^ 0x646F72616E646F6DULL;
+        uint64_t v2 = key0 ^ 0x6C7967656E657261ULL;
+        uint64_t v3 = key1 ^ 0x7465646279746573ULL;
         auto round = [&] {
             v0 += v1; v1 = rotl(v1, 13); v1 ^= v0; v0 = rotl(v0, 32);
             v2 += v3; v3 = rotl(v3, 16); v3 ^= v2;

@@ -1,4 +1,5 @@
 #include "korean.hpp"
+#include "english.hpp"
 
 namespace vime {
 namespace {
@@ -213,8 +214,10 @@ std::vector<Suggestion> Hangul::compose(const Dictionary &dict, bool pad) {
         results.insert(pos, {std::string(text), reading, cost, flags});
         if (results.size() > 12) results.pop_back();
     };
+    bool korean_match = false;
     if (keys.size() >= 2) {
         dict.lookup(VIME_KOREAN, reading, false, true, [&](const Word &w) {
+            korean_match = true;
             add(w.text, w.cost, VIME_COMPLETION);
             return true;
         });
@@ -247,11 +250,17 @@ std::vector<Suggestion> Hangul::compose(const Dictionary &dict, bool pad) {
                 });
             }
         }
-        if (latin_keys.size() >= 2)
+        if (!pad && latin_keys.size() >= 2) {
             dict.lookup(latin, latin_keys, false, false, [&](const Word &w) {
                 add(w.text, w.cost + 500, VIME_MIXED_ENGLISH);
                 return true;
             });
+            if (!korean_match) {
+                auto words = english_word(dict, latin_keys);
+                for (size_t i = 0; i < std::min<size_t>(2, words.completions.size()); ++i)
+                    add(words.completions[i], 12000 + uint32_t(i), VIME_MIXED_ENGLISH | VIME_COMPLETION);
+            }
+        }
     }
     results.insert(results.begin(), {display, reading, 0, VIME_LITERAL});
     return results;

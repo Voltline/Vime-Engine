@@ -259,7 +259,9 @@ static void korean(vime_dictionary *d) {
     vime_reset(s);
     type(s, "한글");
     CHECK(select(s, get(s)) == "한글");
-    type(s, "ㅗㄷㅣㅣㅐ");
+    type(s, "ㅗㄷㅣ");
+    CHECK(has("hello", VIME_COMPLETION));
+    type(s, "ㅣㅐ");
     CHECK(has("hello", VIME_MIXED_ENGLISH));
     vime_reset(s);
     type(s, "ㅎㅏㄴㄷㅡㄹ");

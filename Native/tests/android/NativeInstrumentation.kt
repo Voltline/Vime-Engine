@@ -262,6 +262,16 @@ class NativeInstrumentation : Instrumentation() {
 
     private fun resources() {
         val files = targetContext.assets.list("engine").orEmpty()
+        if ("KoreanLexicon.bin" in files) {
+            keyboard.prefs.phraseSuggestions = true
+            field(2)
+            type("ㅈㅓㅇㅁㅏㄹ")
+            keyboard.space()
+            expect("정말 ")
+            choose("감사합니다")
+            expect("정말 감사합니다 ")
+            report.appendLine("Korean next word and spacing OK")
+        }
         if ("vime_radical.dict.yaml" in files) {
             field(0)
             type("urener")

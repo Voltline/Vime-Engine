@@ -1015,6 +1015,10 @@ vime_status vime::replace_pinyin(vime_session *s, std::string_view keys, std::st
     });
 }
 
+uint64_t vime::new_candidate_revision() {
+    return next_revision.fetch_add(1);
+}
+
 uint64_t vime::candidate_revision(const vime_session *s) {
     return s->revision;
 }
@@ -1719,7 +1723,8 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         std::optional<vime_session::DirectEdit> edit;
         if (old.english) edit.emplace(vime_session::DirectEdit{old.english->prefix, text});
         std::optional<PersonalKey> selection;
-        if (session->store && consumed && !text.empty() && !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT |
+        if (session->store && consumed && !text.empty() &&
+            !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) && !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT |
             VIME_REGISTERED)) && (!old.caret || old.caret->prefix.empty())) {
             selection.emplace(PersonalKey{session->user_language(), session->user_keys(consumed),
                                           path->reading, path->text, VIME_LEARNED});

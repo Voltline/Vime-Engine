@@ -22,7 +22,7 @@ def version(digests):
     return hashlib.sha256("".join(f"{k} {v}\n" for k, v in sorted(digests.items())).encode()).hexdigest()
 
 
-AUXILIARY = ("KatakanaEnglish.tsv", "PinyinFalseFriends.tsv", "LearningExclusions.bin",
+AUXILIARY = ("KoreanLexicon.bin", "KatakanaEnglish.tsv", "PinyinFalseFriends.tsv", "LearningExclusions.bin",
              "PredictionBlocklist.bin", "PredictionBlocklistJapanese.bin", "PredictionBlocklistKorean.bin")
 RADICAL = ("vime_radical.dict.yaml", "radical_pinyin.dict.yaml")
 
