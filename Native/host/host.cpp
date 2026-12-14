@@ -23,6 +23,7 @@
 #include "sent_message.hpp"
 #include <charconv>
 #include <optional>
+#include <unordered_map>
 
 namespace {
 using namespace vime;
@@ -405,6 +406,82 @@ struct vime_host {
         return {};
     }
 
+    /// Hiragana as katakana; anything else unchanged.
+    static std::string katakana_of(std::string_view text) {
+        std::u32string chars;
+        if (!decode(text, chars)) return std::string(text);
+        for (auto &c : chars) if (c >= U'ぁ' && c <= U'ゖ') c += 0x60;
+        return encode(chars);
+    }
+
+    /// The kana written as typed: hiragana, or katakana in katakana mode.
+    std::string typed_kana(std::string_view reading) const {
+        return katakana_mode ? katakana_of(reading) : std::string(reading);
+    }
+
+    /// The system's text replacements and contact names, held in memory
+    /// only: the client sends them each time the keyboard appears.
+    struct SystemLexicon {
+        std::unordered_map<std::string, std::vector<std::string>> replacements, contacts, shortcuts;
+        bool empty() const { return replacements.empty() && contacts.empty() && shortcuts.empty(); }
+    } system_lexicon;
+
+    /// Lines of `kind TAB key TAB text`: r for a Chinese replacement spelled
+    /// in letters, c for a contact name by its pinyin, j for a Japanese
+    /// replacement by its kana.
+    vime_status set_system_lexicon(std::string_view text) {
+        SystemLexicon next;
+        while (!text.empty()) {
+            auto end = text.find('\n');
+            auto line = text.substr(0, end);
+            text = end == text.npos ? std::string_view{} : text.substr(end + 1);
+            auto first = line.find('\t');
+            auto second = first == line.npos ? line.npos : line.find('\t', first + 1);
+            if (second == line.npos || first != 1) continue;
+            std::string key(line.substr(2, second - 2)), value(line.substr(second + 1));
+            if (key.empty() || value.empty()) continue;
+            auto *map = line[0] == 'r' ? &next.replacements : line[0] == 'c' ? &next.contacts :
+                        line[0] == 'j' ? &next.shortcuts : nullptr;
+            if (!map) continue;
+            if (line[0] == 'j') key = katakana_of(key);
+            auto &list = (*map)[key];
+            if (std::find(list.begin(), list.end(), value) == list.end()) list.push_back(std::move(value));
+        }
+        system_lexicon = std::move(next);
+        return VIME_OK;
+    }
+
+    /// The pinyin letters of the whole open Chinese input, which the
+    /// system lexicon is keyed by; empty when there is none.
+    std::string open_letters(const vime_session *s) const {
+        if (active() != 0 || !caret_at_end(s)) return {};
+        if (layout == VIME_ZH) {
+            std::string chosen, open, letters;
+            if (!open_chinese_pinyin(s, chosen, open) || !chosen.empty()) return {};
+            for (char c : open) {
+                if (c >= 'a' && c <= 'z') letters.push_back(c);
+                else if (c != '\'') return {};
+            }
+            return letters;
+        }
+        if (layout != VIME_SHUANGPIN) return {};
+        // 双拼 keys spell the pinyin of a candidate that reads them all.
+        std::u32string keys;
+        decode(vime_chinese_keys(s), keys);
+        const uint32_t count = vime_candidate_count(s);
+        for (uint32_t i = 0; i < std::min(count, 8u); ++i) {
+            vime_candidate c{};
+            if (vime_candidate_at(s, i, &c) != VIME_OK) break;
+            if (c.consumed != keys.size() || !c.reading) continue;
+            if (vime_candidate_flags(s, c.revision, i) & (VIME_INITIALS | VIME_SPELLING | VIME_FUZZY | VIME_COMPLETION))
+                continue;
+            std::string letters;
+            for (const char *p = c.reading; *p; ++p) if (*p >= 'a' && *p <= 'z') letters.push_back(*p);
+            return letters;
+        }
+        return {};
+    }
+
     std::vector<DisplayItem> build_display(uint32_t max_items, uint64_t &revision) const {
         std::vector<DisplayItem> items;
         if (tail.active() || !max_items) return items;
@@ -526,6 +603,51 @@ struct vime_host {
             }
         }
 
+        // The system lexicon: replacements lead, as the user's own phrases
+        // do; contact names come after the first two words.
+        if (!system_lexicon.empty() && composing()) {
+            const std::vector<std::string> *lead = nullptr, *names = nullptr;
+            std::string key;
+            if (is_ja) {
+                std::u32string kana;
+                decode(vime_preedit(s), kana);
+                if (!kana.empty() && std::none_of(kana.begin(), kana.end(), [](char32_t c) { return c < 0x80; })) {
+                    key = katakana_of(vime_preedit(s));
+                    if (auto found = system_lexicon.shortcuts.find(key); found != system_lexicon.shortcuts.end())
+                        lead = &found->second;
+                }
+            } else if (key = open_letters(s); !key.empty()) {
+                if (auto found = system_lexicon.replacements.find(key); found != system_lexicon.replacements.end())
+                    lead = &found->second;
+                if (auto found = system_lexicon.contacts.find(key); found != system_lexicon.contacts.end())
+                    names = &found->second;
+            }
+            size_t pos = 0;
+            if (lead) for (const auto &text : *lead) {
+                if (has_text(text)) continue;
+                items.insert(items.begin() + pos++, DisplayItem{true, 0, text, "", 0, VIME_SHORTCUT, ""});
+            }
+            if (names) {
+                pos = std::min(items.size(), pos + 2);
+                for (const auto &name : *names) {
+                    if (has_text(name)) continue;
+                    items.insert(items.begin() + pos++, DisplayItem{true, 0, name, "", 0, VIME_REGISTERED, ""});
+                }
+            }
+        }
+
+        // Katakana mode leads with the whole input in katakana.
+        if (is_ja && katakana_mode && !items.empty()) {
+            uint32_t whole = 0;
+            for (const auto &item : items) whole = std::max(whole, item.consumed);
+            auto found = std::find_if(items.begin(), items.end(), [&](const DisplayItem &item) {
+                return !item.overlay && item.consumed == whole && !item.reading.empty() &&
+                       item.text == katakana_of(item.reading) &&
+                       std::none_of(item.text.begin(), item.text.end(), [](unsigned char c) { return c < 0x80; });
+            });
+            if (found != items.end()) std::rotate(items.begin(), found, found + 1);
+        }
+
         if (!revision && !items.empty()) revision = candidate_revision(s);
         if (items.size() > max_items) items.resize(max_items);
         return items;
@@ -544,6 +666,8 @@ struct vime_host {
     uint32_t grid_count = 0;
     std::string inserted, decoder_commit, original_selection, last_reading;
     bool commit_matches = false;
+    /// Japanese types katakana: the preedit, the first candidate and Return.
+    bool katakana_mode = false;
     bool composing() const { return *vime_preedit(session.get()); }
     int active() const { return layout == VIME_ENGLISH ? 3 : language; }
 
@@ -696,7 +820,7 @@ struct vime_host {
         // The kana itself, which the dictionary may list as a word too.
         for (uint32_t i = 0; i < items.size(); ++i) {
             const auto &item = items[i];
-            if (!item.overlay && item.consumed == whole && item.text == item.reading &&
+            if (!item.overlay && item.consumed == whole && item.text == typed_kana(item.reading) &&
                 std::none_of(item.text.begin(), item.text.end(), [](unsigned char c) { return c < 0x80; }))
                 return i;
         }
@@ -719,7 +843,7 @@ struct vime_host {
         while (composing()) {
             // Prefix selections shorten the raw input or commit it.
             if (!vime_candidate_count(s) || select(highlighted.value_or(0), 0, edits) != VIME_OK) {
-                edits.insert(vime_preedit(s));
+                edits.insert(active() == 1 ? typed_kana(vime_preedit(s)) : std::string(vime_preedit(s)));
                 break;
             }
         }
@@ -787,6 +911,36 @@ struct vime_host {
         return status;
     }
 
+    /// Types `shown` again in place of the composition. A romanized kana may
+    /// cover several input keys, so the reading is rebuilt atomically
+    /// instead of erasing one byte.
+    vime_status retype(const std::u32string &shown) {
+        auto new_text = encode(shown);
+        vime_session *tmp = nullptr;
+        auto status = vime_session_create(dict.get(), layout, &tmp);
+        if (status != VIME_OK) return status;
+        Session fresh(tmp, vime_session_destroy);
+        if (!private_input) vime_session_set_store(tmp, store.get());
+        if ((status = vime_set_options(tmp, applied_options)) != VIME_OK) return status;
+        sync_date(tmp, layout);
+        status = vime_type(tmp, new_text.c_str(), new_text.size());
+        if (status != VIME_OK) return status;
+        session.swap(fresh);
+        return VIME_OK;
+    }
+
+    /// The client's kana pad edits the last kana itself (a repeated tap,
+    /// dakuten or small kana) and sends the result.
+    vime_status replace_last_kana(std::string_view text) {
+        std::u32string next, shown;
+        if (active() != 1 || !decode(text, next) || next.size() != 1 || !is_key(VIME_JA, next[0]))
+            return VIME_INVALID_ARGUMENT;
+        decode(vime_preedit(session.get()), shown);
+        if (shown.empty()) return VIME_OUT_OF_RANGE;
+        shown.back() = next[0];
+        return retype(shown);
+    }
+
     vime_status kana(std::string_view command, int key, int flick, Edits &edits) {
         if (active() != 1 || key < 0 || key >= 10 || flick < 0 || flick > 4) return VIME_INVALID_ARGUMENT;
         auto *s = session.get();
@@ -809,20 +963,9 @@ struct vime_host {
             return VIME_OK;
         }
         if (replace) {
-            // A romanized kana may cover several input keys. Rebuild the
-            // uncommitted reading atomically instead of erasing one byte.
             shown.back() = next;
-            auto new_text = encode(shown);
-            vime_session *tmp = nullptr;
-            auto status = vime_session_create(dict.get(), layout, &tmp);
+            auto status = retype(shown);
             if (status != VIME_OK) return status;
-            Session fresh(tmp, vime_session_destroy);
-            if (!private_input) vime_session_set_store(tmp, store.get());
-            if ((status = vime_set_options(tmp, applied_options)) != VIME_OK) return status;
-            sync_date(tmp, layout);
-            status = vime_type(tmp, new_text.c_str(), new_text.size());
-            if (status != VIME_OK) return status;
-            session.swap(fresh);
         } else {
             auto status = type(text, edits);
             if (status != VIME_OK) return status;
@@ -1023,6 +1166,27 @@ struct vime_host {
             }
             return configure(value);
         }
+        if (cmd == "systemLexicon") return set_system_lexicon(text);
+        if (cmd == "setSuggestions") {
+            // The client's model reorders the next-word list, one word a
+            // line. A list that has moved on since is not replaced.
+            if (private_input || !(preferences & VIME_PREF_SUGGESTIONS) || composing() || active() > 1)
+                return VIME_UNSUPPORTED;
+            if (revision && revision != suggestion_revision) return VIME_STALE;
+            std::vector<std::string> words;
+            const auto tail_ctx = context_tail(active() == 0 ? chinese_tail : context_tail(left_context));
+            for (std::string_view rest = text; !rest.empty() && words.size() < 12;) {
+                auto end = rest.find('\n');
+                std::string word(rest.substr(0, end));
+                rest = end == rest.npos ? std::string_view{} : rest.substr(end + 1);
+                if (word.empty() || suggestion_blocked(word, tail_ctx) ||
+                    std::find(words.begin(), words.end(), word) != words.end()) continue;
+                words.push_back(std::move(word));
+            }
+            next_suggestions = std::move(words);
+            suggestion_revision = next_suggestions.empty() ? 0 : new_candidate_revision();
+            return VIME_OK;
+        }
         if (cmd == "dismissSuggestions") {
             next_suggestions.clear();
             suggestion_revision = 0;
@@ -1221,13 +1385,15 @@ struct vime_host {
             return VIME_OK;
         }
         highlighted.reset();
-        if (cmd == "type" || cmd == "backspace" || cmd == "kana" || cmd == "kanaModifier") {
+        if (cmd == "type" || cmd == "backspace" || cmd == "kana" || cmd == "kanaModifier" ||
+            cmd == "replaceLastKana") {
             next_suggestions.clear();
             original_selection.clear();
             last_reading.clear();
             commit_matches = false;
         }
         if (cmd == "type") return type(text, edits);
+        if (cmd == "replaceLastKana") return replace_last_kana(text);
         if (cmd == "backspace") {
             if (tail.active()) {
                 tail.keys.pop_back();
@@ -1321,6 +1487,11 @@ struct vime_host {
         }
         if (cmd == "togglePrimaryVariant" && active() == 0)
             return configure(preferences ^ script_bit(chinese));
+        if (cmd == "togglePrimaryVariant" && active() == 1) {
+            katakana_mode = !katakana_mode;
+            highlighted.reset();
+            return VIME_OK;
+        }
         if (cmd == "kana" || cmd == "kanaModifier" || cmd == "kanaUndo")
             return kana(cmd, value, extra, edits);
         if (cmd == "kanaAdvance") return VIME_OK;
@@ -1347,7 +1518,8 @@ struct vime_host {
         const uint32_t max_items = grid_limit ? grid_limit : 60u;
         uint32_t n = 0;
         std::string choices, syllables, corrected_syllables;
-        std::string display = live ? vime_live_preedit(s) : vime_preedit(s);
+        std::string display = live ? vime_live_preedit(s) :
+            active() == 1 && katakana_mode ? katakana_of(vime_preedit(s)) : std::string(vime_preedit(s));
         uint64_t revision = 0;
         if (!tail.active() && (composing() || active() == 3)) {
             auto items = build_display(max_items, revision);
@@ -1361,7 +1533,8 @@ struct vime_host {
                 if (!entry.note.empty()) item += ",\"note\":" + quote(entry.note);
                 if (!entry.ruby.empty()) item += ",\"ruby\":" + quote(entry.ruby);
                 if (highlighted == idx) {
-                    display = entry.text + (entry.overlay ? "" : kana_suffix(s, entry.consumed));
+                    display = entry.text + (entry.overlay ? "" : active() == 1 ? typed_kana(kana_suffix(s, entry.consumed))
+                                                                                   : kana_suffix(s, entry.consumed));
                     item += ",\"selected\":true";
                 }
                 add(choices, item + '}');
@@ -1447,7 +1620,8 @@ struct vime_host {
         if (active() == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
         if (active() == 1) {
             const bool converts = !(preferences & VIME_PREF_NO_JA_NUMBERS);
-            response += ",\"mode\":\"あ\",\"prolonged\":\"ー\"";
+            response += katakana_mode ? ",\"mode\":\"ア\",\"katakana\":true,\"prolonged\":\"ー\""
+                                      : ",\"mode\":\"あ\",\"prolonged\":\"ー\"";
             if (converts) {
                 response += ",\"convertsNumbers\":true";
                 std::u32string digits;

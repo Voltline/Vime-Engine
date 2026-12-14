@@ -50,6 +50,69 @@ final class NativeInputSessionTests: XCTestCase {
         XCTAssertNil(session.markedText)
     }
 
+    func testJapaneseKatakanaModeAndKanaEdits() throws {
+        let session = NativeInputSession(language: .japanese, engine: try engine())
+        session.reset(preservingContext: false)
+        XCTAssertTrue(session.inputTraits.supportsPrimaryVariant)
+        _ = session.togglePrimaryVariant()
+        XCTAssertEqual(session.inputTraits.modeLabel, "ア")
+        _ = session.type("kyou")
+        XCTAssertEqual(session.markedText?.text, "キョウ")
+        XCTAssertEqual(session.stripPresentations.first?.text, "キョウ")
+        XCTAssertEqual(session.enter(), [.insert("キョウ")])
+        _ = session.togglePrimaryVariant()
+        XCTAssertEqual(session.inputTraits.modeLabel, "あ")
+        _ = session.type("か")
+        XCTAssertEqual(session.markedText?.text, "か")
+        XCTAssertEqual(session.replaceLastKana { $0 == "か" ? "が" : nil }, [])
+        XCTAssertEqual(session.markedText?.text, "が")
+        XCTAssertNil(session.replaceLastKana { _ in nil })
+    }
+
+    func testSystemReplacementsAndContactsAreOffered() throws {
+        ChineseSystemLexicon.update(replacements: [("yx", "me@example.com"), ("おつ", "x")], contacts: ["倪浩"])
+        JapaneseSystemShortcuts.update([("おつ", "お疲れ様です")])
+        defer {
+            ChineseSystemLexicon.update(replacements: [], contacts: [])
+            JapaneseSystemShortcuts.update([])
+        }
+        let engine = try engine()
+        let chinese = NativeInputSession(language: .chinese, engine: engine)
+        chinese.reset(preservingContext: false)
+        _ = chinese.type("yx")
+        XCTAssertEqual(chinese.stripPresentations.first?.text, "me@example.com")
+        XCTAssertEqual(chinese.chooseCandidate(try token("me@example.com", in: chinese)), [.insert("me@example.com")])
+        _ = chinese.type("nihao")
+        XCTAssertTrue(chinese.stripPresentations.prefix(4).contains { $0.text == "倪浩" })
+        chinese.reset(preservingContext: false)
+        let japanese = NativeInputSession(language: .japanese, engine: engine)
+        japanese.reset(preservingContext: false)
+        _ = japanese.type("otsu")
+        XCTAssertEqual(japanese.stripPresentations.first?.text, "お疲れ様です")
+        japanese.reset(preservingContext: false)
+        ChineseSystemLexicon.update(replacements: [], contacts: [])
+        _ = chinese.type("yx")
+        XCTAssertFalse(chinese.stripPresentations.contains { $0.text == "me@example.com" })
+    }
+
+    func testSelectionReconvertsInEveryLayout() throws {
+        let session = NativeInputSession(language: .chinese, engine: try engine())
+        session.selectedTextProvider = { "你好" }
+        for layout in [ChineseKeyboardLayout.fullPinyin, .nineKey, .shuangpin] {
+            session.setChineseLayout(layout, shuangpin: .flypy)
+            session.reset(preservingContext: false)
+            _ = session.reconvert(["ni", "hao"], chineseLayout: layout, shuangpin: .flypy)
+            XCTAssertTrue(session.isComposing, "\(layout)")
+            XCTAssertEqual(session.stripPresentations.first?.text, "你好", "\(layout)")
+            XCTAssertEqual(session.space(), [.insert("你好")], "\(layout)")
+        }
+        // Without the selection, full pinyin types the reading.
+        session.selectedTextProvider = nil
+        session.setChineseLayout(.fullPinyin, shuangpin: .flypy)
+        _ = session.reconvert(["ni", "hao"], chineseLayout: .fullPinyin, shuangpin: .flypy)
+        XCTAssertEqual(session.stripPresentations.first?.text, "你好")
+    }
+
     func testAnOldListCannotBeChosen() throws {
         let session = NativeInputSession(language: .chinese, engine: try engine())
         session.reset(preservingContext: false)
