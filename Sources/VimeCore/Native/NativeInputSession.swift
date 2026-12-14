@@ -447,21 +447,24 @@ public final class NativeInputSession: KeyboardInputSession {
     /// The actions a long press offers: characters to type one by one, and
     /// whether the word was learned and can be forgotten.
     private func actions(for token: CandidateSelectionToken) -> NativeFrame? {
-        guard token.sessionID == sessionID else { return nil }
-        let source: (frame: NativeFrame, panel: String)?
-        if let expanded, token.generation == expanded.generation { source = (expanded.frame, "expanded") }
-        else if token.generation == generation, let frame { source = (frame, "") }
-        else { source = nil }
-        guard let source else { return nil }
+        guard let source = source(of: token) else { return nil }
         return try? host.send("candidateActions", value: Int32(token.index), text: source.panel,
                               revision: source.frame.revision)
     }
 
+    /// The list a token was taken from, while it is still the one shown; a
+    /// token from an older list acts on nothing, as in the old session.
+    private func source(of token: CandidateSelectionToken) -> (frame: NativeFrame, panel: String)? {
+        guard token.sessionID == sessionID else { return nil }
+        if let expanded, token.generation == expanded.generation { return (expanded.frame, "expanded") }
+        if token.generation == generation, let frame { return (frame, "") }
+        return nil
+    }
+
     public func forgettableCandidate(_ token: CandidateSelectionToken) -> String? { actions(for: token)?.forget }
     public func forgetCandidate(_ token: CandidateSelectionToken) {
-        let panel = expanded.map { token.generation == $0.generation ? "expanded" : "" } ?? ""
-        let revision = panel.isEmpty ? frame?.revision ?? 0 : expanded?.frame.revision ?? 0
-        run("forgetCandidate", value: Int32(token.index), text: panel, revision: revision)
+        guard let source = source(of: token) else { return }
+        run("forgetCandidate", value: Int32(token.index), text: source.panel, revision: source.frame.revision)
     }
 
     public func candidateCharacters(_ token: CandidateSelectionToken) -> [String]? {
@@ -470,10 +473,9 @@ public final class NativeInputSession: KeyboardInputSession {
     }
 
     public func chooseCharacter(_ token: CandidateSelectionToken, at offset: Int) -> [KeyboardEdit] {
-        let isExpanded = expanded.map { token.generation == $0.generation } ?? false
-        let revision = isExpanded ? expanded?.frame.revision ?? 0 : frame?.revision ?? 0
-        return run("chooseCharacter", value: Int32(token.index), text: (isExpanded ? "expanded:" : "") + String(offset),
-                   revision: revision)
+        guard let source = source(of: token) else { return [] }
+        return run("chooseCharacter", value: Int32(token.index),
+                   text: (source.panel.isEmpty ? "" : "expanded:") + String(offset), revision: source.frame.revision)
     }
 
     // MARK: Japanese conversion

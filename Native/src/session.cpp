@@ -445,6 +445,18 @@ struct Composition {
             if (prefixes.empty()) continue;
             const std::string_view query(begin, size_t(std::end(keys) - begin));
             const bool free = i - 1 >= unlocked();
+            if (std::any_of(query.begin(), query.end(), [](char c) { return c >= 'A' && c <= 'Z'; })) {
+                // As in the old session: a word that starts with a capital
+                // (Vime, GPT) stays as typed inside the sentence; no reading
+                // takes a capital.
+                if (query.front() >= 'A' && query.front() <= 'Z' && free && !required && letters <= 12) {
+                    const uint32_t cost = 1000 + 3000 * uint32_t(letters);
+                    frames.back().offer(prefixes.front(), {language, query, query, query, cost, 0}, VIME_MIXED_ENGLISH);
+                    for (size_t p = 1; p < prefixes.size(); ++p)
+                        frames.back().offer(prefixes[p], {language, query, query, query, cost, 0}, VIME_MIXED_ENGLISH);
+                }
+                continue;
+            }
             if ((options & VIME_INITIALS) && free && letters >= 2 && letters <= 24) {
                 auto abbreviation = [&](const Word &word) {
                     auto &paths = frames.back().paths;
@@ -490,7 +502,8 @@ struct Composition {
             });
         }
         const auto typed = std::string_view(raw).substr(0, frames.back().byte_end);
-        if ((options & VIME_SPELLING) && size() <= 14 && locked.empty() && typed.size() >= 4) {
+        const bool capitals = std::any_of(typed.begin(), typed.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+        if ((options & VIME_SPELLING) && size() <= 14 && locked.empty() && typed.size() >= 4 && !capitals) {
             // As in the old session: input read poorly (no reading of all of
             // it, or one through abbreviations, or none as syllables) gets
             // corrections, and a correction never takes the first place.
@@ -670,7 +683,9 @@ struct Composition {
         bool boundary = !size() || frames.back().separator;
         for (char32_t c : keys) {
             const bool mark = separator(language, c);
-            if (mark ? (boundary && !editing) : !is_key(language, c)) return VIME_INVALID_INPUT;
+            // A capital composes in full pinyin too, kept as typed.
+            const bool capital = language == VIME_ZH && (options & VIME_MIXED_ENGLISH) && c >= 'A' && c <= 'Z';
+            if (mark ? (boundary && !editing) : !is_key(language, c) && !capital) return VIME_INVALID_INPUT;
             boundary = mark;
         }
         const size_t old = frames.size();
@@ -1371,6 +1386,18 @@ std::string vime::chinese_literal(const vime_session *s) {
     return c.caret ? c.caret->prefix + c.raw : c.raw;
 }
 
+std::string vime::chinese_chosen(const vime_session *s) {
+    const auto &c = s->composition;
+    return c.caret ? c.caret->prefix : std::string{};
+}
+
+size_t vime::chinese_open_keys(const vime_session *s) {
+    const auto &c = s->composition;
+    std::u32string keys;
+    decode(c.caret && !c.caret->prefix.empty() ? c.raw : c.caret ? c.caret->original : c.raw, keys);
+    return keys.size();
+}
+
 vime_status vime::adjust_range(vime_session *s, int delta) {
     if (s->language != VIME_JA && s->language != VIME_ROMAJI) return VIME_UNSUPPORTED;
     const auto &c = s->composition;
@@ -1704,6 +1731,22 @@ vime_status vime_reconvert(vime_session *s, const char *surface) {
             }
         }
         if (keys.empty()) return VIME_INVALID_INPUT;
+        if (s->language == VIME_ZH) {
+            // Keep the syllables the word was read with where the letters
+            // alone read otherwise: 西安 returns xi'an, not xian (先).
+            std::string reading = retype(*s->dictionary, VIME_ZH, surface, true);
+            std::string separated;
+            bool start = true;
+            for (char c : reading) {
+                if (c == ' ') { start = true; continue; }
+                if (start && !separated.empty() && (c == 'a' || c == 'e' || c == 'o')) separated += '\'';
+                separated += c;
+                start = false;
+            }
+            std::string letters = separated;
+            std::erase(letters, '\'');
+            if (letters == keys) keys = std::move(separated);
+        }
         return vime_type(s, keys.data(), keys.size());
     });
 }

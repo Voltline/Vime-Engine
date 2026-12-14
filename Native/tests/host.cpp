@@ -253,7 +253,8 @@ int main(int argc, char **argv) {
     send("restoreSelection", "你好", 0, 0, 0, 5);
     send("selectionReading", "你好", 1);
     send("backspace");
-    send("restoreSelection", "你好", 0, 0, 0, 5);
+    // Editing the reading keeps 原文 until the input ends.
+    CHECK(contains(send("restoreSelection", "你好"), "\"insert\":\"你好\""));
     send("startInput");
     send("type", "nihao");
     auto page = send("expandedCandidates", "", 1);
@@ -280,7 +281,10 @@ int main(int argc, char **argv) {
     send("setCaret", "", 6); // ni hao|, counting the gap after ni
     CHECK(contains(send("candidateActions"), "\"characters\":[]"));
     send("select");
-    CHECK(contains(send("candidateActions"), "\"characters\":[]"));
+    // The rest after chosen words is a whole word again, as the old session.
+    auto rest = send("candidateActions");
+    if (!contains(rest, "\"characters\":[\"")) std::cerr << rest.substr(0, 400) << '\n';
+    CHECK(contains(rest, "\"characters\":[\""));
     CHECK(contains(send("enter"), "\"insert\":\"你好shijie\""));
     send("type", "nihao");
     send("expandedCandidates", "", 300);
@@ -309,6 +313,15 @@ int main(int argc, char **argv) {
     CHECK(contains(send("kana", "", 1), "\"preedit\":\"か\""));
     CHECK(contains(send("kanaModifier"), "\"preedit\":\"が\""));
     send("clearComposition");
+    // The pad as the old one: ↶ keeps the toggle open, → ends it, and with
+    // nothing open and nothing typed → moves the caret.
+    send("kana", "", 0); send("kana", "", 0);
+    send("kanaUndo");
+    CHECK(contains(send("kana", "", 0), "\"preedit\":\"い\""));
+    send("kanaAdvance");
+    CHECK(contains(send("kana", "", 0), "\"preedit\":\"いあ\""));
+    send("clearComposition");
+    CHECK(contains(send("kanaAdvance"), "\"edits\":[{\"move\":1}]"));
     CHECK(contains(send("type", "kanahenkann"), "\"range\":\"かなへんかん｜\""));
     CHECK(contains(send("adjustRange", "", -1), "\"range\":\"かな｜へんかん\""));
     CHECK(contains(send("space"), "\"preedit\":\"仮名へんかん\""));
@@ -320,7 +333,11 @@ int main(int argc, char **argv) {
     send("type", "kanahenkan");
     send("adjustRange", "", -1);
     CHECK(contains(send("space"), "\"preedit\":\"仮名へんかn\""));
-    CHECK(contains(send("enter"), "\"edits\":[{\"insert\":\"仮名\"},{\"insert\":\"変換\"}]"));
+    // Return in a narrowed range commits that part only, as the old session.
+    auto narrowed = send("enter");
+    if (!contains(narrowed, "\"edits\":[{\"insert\":\"仮名\"}]")) std::cerr << narrowed.substr(0, 300) << '\n';
+    CHECK(contains(narrowed, "\"edits\":[{\"insert\":\"仮名\"}]") && contains(narrowed, "\"composing\":true"));
+    send("clearComposition");
     send("setDate", "", 20261214);
     auto entire = send("type", "kyouha");
     auto scope = send("setRange", "", 4);

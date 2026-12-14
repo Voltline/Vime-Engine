@@ -82,6 +82,18 @@ final class NativeInputSessionTests: XCTestCase {
         chinese.reset(preservingContext: false)
         for key in "nih" { _ = chinese.type(String(key)) }
         XCTAssertNotEqual(chinese.stripPresentations.first?.source, .typoCorrection)
+        // A capital composes and stays as typed.
+        chinese.reset(preservingContext: false)
+        for key in "woyongGPT" { _ = chinese.type(String(key)) }
+        XCTAssertEqual(chinese.stripPresentations.first?.text, "我用GPT")
+        chinese.reset(preservingContext: false)
+        _ = chinese.type("N"); _ = chinese.type("i")
+        XCTAssertEqual(chinese.enter(), [.insert("Ni")])
+        // 九宫格 Return commits the pinyin shown.
+        chinese.setChineseLayout(.nineKey, shuangpin: .flypy)
+        chinese.reset(preservingContext: false)
+        _ = chinese.type("64426")
+        XCTAssertEqual(chinese.enter(), [.insert("nihao")])
     }
 
     func testDiagnosticLogKeepsTimingsButNothingTyped() throws {
