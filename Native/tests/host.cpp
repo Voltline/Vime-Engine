@@ -1058,11 +1058,11 @@ static void test_matrix_closure(const char *dict_path) {
     // 3. Delete-steps & moveCaret (syllable/code boundary snap) across Bopomofo, Cangjie, Quick, Wubi, Jyutping.
     struct EditCase { int layout; const char *keys; int snap_in; int caret; const char *retype_key; const char *del_pre; const char *rest_pre; };
     const EditCase edit_cases[] = {
-        {3, "ㄋㄧˇㄏㄠˇ", 1, 3, "ˇ", "ㄋㄧˇㄏㄠ", "ㄋㄧˇㄏㄠˇ"},
+        {3, "ㄋㄧˇㄏㄠˇ", 2, 3, "ˇ", "ㄋㄧˇㄏㄠ", "ㄋㄧˇㄏㄠˇ"},
         {4, "onf", 2, 3, "f", "人弓", "人弓火"},
         {5, "of", 1, 0, "f", "人", "人火"},
         {6, "wqi", 2, 3, "i", "wq", "wqi"},
-        {7, "neihou", 2, 3, "i", "neiho", "neihou"}
+        {7, "neihou", 2, 3, "i", "nei ho", "nei hou"}
     };
     for (const auto &e : edit_cases) {
         send("setMode", "", 0, e.layout);
