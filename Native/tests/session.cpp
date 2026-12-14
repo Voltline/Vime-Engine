@@ -890,6 +890,75 @@ static void carets(vime_dictionary *d) {
     vime_session_destroy(s);
 }
 
+static void chinese_stage3(vime_dictionary *d) {
+    vime_session *s = nullptr;
+    auto has_text = [&](std::string_view target, uint32_t limit = 8) {
+        const uint32_t n = std::min(vime_candidate_count(s), limit);
+        for (uint32_t i = 0; i < n; ++i)
+            if (get(s, i).text == target) return true;
+        return false;
+    };
+
+    // 1. Two-edit fuzzy (retroflex + nasal): "sanhai" -> "上海", and "'" separator ("ri'fa" -> "理发").
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_FUZZY_RETROFLEX | VIME_FUZZY_NASAL | VIME_FUZZY_INITIALS) == VIME_OK);
+    type(s, "sanhai");
+    CHECK(has_text("上海"));
+    vime_reset(s);
+    type(s, "ri'fa");
+    CHECK(has_text("理发"));
+    vime_session_destroy(s);
+
+    // 2. 2D vertical QWERTY neighbors ("whijie" -> "世界", "njhao" -> "你好") + last char never dropped.
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_SPELLING | VIME_INITIALS | VIME_MIXED_ENGLISH) == VIME_OK);
+    type(s, "whijie");
+    CHECK(has_text("世界"));
+    vime_reset(s);
+    type(s, "njhao");
+    CHECK(has_text("你好"));
+    vime_reset(s);
+    // Regression guard: "nihaoo", "niaho", "niho", "nihap" still rank "你好" first as VIME_SPELLING.
+    for (const auto &typo : {"nihaoo"sv, "niaho"sv, "niho"sv, "nihap"sv}) {
+        type(s, typo);
+        auto top = get(s);
+        CHECK((vime_candidate_flags(s, top.revision, 0) & VIME_SPELLING) && top.text == "你好"sv);
+        vime_reset(s);
+    }
+
+    // 3. CamelCase & OOV lowercase mixed-English ("nihaoiPhone", "nihaovimeshijie").
+    type(s, "nihaoiPhone");
+    CHECK(get(s).text == "你好iPhone"sv);
+    vime_reset(s);
+    type(s, "nihaovimeshijie");
+    CHECK(get(s).text == "你好vime世界"sv);
+    vime_session_destroy(s);
+
+    // 4. Held-prefix unhold on vime_backspace + homophones with syllable lock.
+    CHECK(vime_session_create(d, VIME_ZH, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_HOLD_PREFIX) == VIME_OK);
+    type(s, "nihao");
+    CHECK(vime_set_range(s, 2) == VIME_OK);
+    CHECK(select(s, get(s)).empty());
+    CHECK(vime_preedit(s) == "你hao"sv && vime_caret(s) == 4);
+    for (int i = 0; i < 3; ++i) CHECK(vime_backspace(s) == VIME_OK);
+    CHECK(vime_preedit(s) == "你"sv && vime_caret(s) == 1);
+    CHECK(vime_backspace(s) == VIME_OK); // unholds held prefix back into "ni"
+    CHECK(vime_preedit(s) == "ni"sv && vime_caret(s) == 2 && has_text("你"));
+    vime_reset(s);
+    type(s, "nihao");
+    CHECK(vime_set_range(s, 2) == VIME_OK && select(s, get(s)).empty());
+    CHECK(vime_set_caret(s, 1) == VIME_OK && vime_caret(s) == 1); // cursor at 0 inside rest after "你"
+    CHECK(vime_backspace(s) == VIME_OUT_OF_RANGE); // keeps held prefix while suffix "hao" remains
+    CHECK(vime_preedit(s) == "你hao"sv && vime_caret(s) == 1);
+    vime_reset(s);
+    // Locking first syllable keeps same-reading homophones/variants available without crashing.
+    type(s, "ni");
+    CHECK(vime_lock_syllable(s, "ni") == VIME_OK);
+    CHECK(has_text("你") && has_text("尼"));
+    vime_session_destroy(s);
+}
+
 static void invalid_index(std::vector<uint8_t> bytes, size_t offset) {
     // Check structural validation even with a valid checksum.
     bytes[offset] ^= 1;
@@ -942,6 +1011,7 @@ int main(int argc, char **argv) {
     korean(mapped);
     english(mapped);
     carets(mapped);
+    chinese_stage3(mapped);
     vime_dictionary_close(mapped);
     vime_session *zh, *ja;
     CHECK(vime_session_create(d, 0, &zh) == VIME_INVALID_ARGUMENT && !zh);

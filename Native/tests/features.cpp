@@ -87,7 +87,7 @@ static void test_host_integration(const char *demo_vdict) {
     }
     {
         std::ofstream out(tmp / "vime_radical.dict.yaml", std::ios::binary);
-        out << "---\nname: vime_radical\n...\n你\tren er\n好\tnv zi\n";
+        out << "---\nname: vime_radical\n...\n你\tren er\n好\tnv zi\n\xE2\xBA\x81\txi he\n䶮\txi he\n你\txi he\n";
     }
     {
         auto bytes = vime::ExclusionList::encode_table({"尼"}, {});
@@ -305,6 +305,17 @@ static void test_host_integration(const char *demo_vdict) {
     send("select", "", 0, 0, token, VIME_STALE);
     CHECK(!contains(rad_off, "\"text\":\"你\"") && contains(rad_off, "\"text\":\"urener\""));
     send("clearComposition");
+    send("configure", "", 0);
+    auto rad_xi = send("type", "uxihe");
+    CHECK(contains(rad_xi, "\"candidates\":[{\"text\":\"你\"") &&
+          !contains(rad_xi, "\xE2\xBA\x81") &&
+          rad_xi.find("\"text\":\"你\"") < rad_xi.find("\"text\":\"uxihe\"") &&
+          rad_xi.find("\"text\":\"uxihe\"") < rad_xi.find("\"text\":\"䶮\""));
+    send("clearComposition");
+    send("configure", "", VIME_PREF_TRADITIONAL | VIME_PREF_SUGGESTIONS);
+    send("type", "zhong");
+    CHECK(contains(send("select"), "\"text\":\"國\""));
+    send("configure", "", 0);
 
     // Inline emoji share the same displayed indices on the strip and in the grid.
     auto single = send("type", "xian");

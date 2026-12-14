@@ -1,5 +1,7 @@
 #include "chinese.hpp"
 #include "mandarin.hpp"
+#include <array>
+#include <cmath>
 
 namespace vime {
 bool chinese_layout(uint32_t language) {
@@ -211,35 +213,110 @@ std::string retype(const Dictionary &dict, uint32_t language, std::string_view t
 }
 
 std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input, uint32_t options) {
-    // One ambiguous initial or final per word. Verify the actual syllable
-    // boundary on the dictionary side, e.g. don't treat the n in an as l.
+    // Support up to two ambiguous initials or finals per word while verifying
+    // syllable boundaries so internal letters (like the n in an) are not shifted.
     struct Pair { std::string_view a, b; uint32_t group; };
     static constexpr Pair pairs[] = {
         {"z", "zh", VIME_FUZZY_RETROFLEX}, {"s", "sh", VIME_FUZZY_RETROFLEX}, {"c", "ch", VIME_FUZZY_RETROFLEX},
         {"l", "n", VIME_FUZZY_INITIALS}, {"r", "l", VIME_FUZZY_INITIALS}, {"f", "h", VIME_FUZZY_INITIALS},
         {"an", "ang", VIME_FUZZY_NASAL}, {"en", "eng", VIME_FUZZY_NASAL}, {"in", "ing", VIME_FUZZY_NASAL}
     };
-    std::vector<Correction> result;
+    struct Edit { size_t pos, to_size, boundary; };
+    struct CandidateKey {
+        std::string key;
+        size_t next_start;
+        Edit first;
+    };
+    std::vector<CandidateKey> first_edits;
+    std::vector<std::string> seen;
+    seen.emplace_back(input);
     for (const auto &pair : pairs) {
         if (!(options & (VIME_FUZZY | pair.group))) continue;
         for (auto from : {pair.a, pair.b}) {
             const auto to = from == pair.a ? pair.b : pair.a;
             for (size_t pos = 0; (pos = input.find(from, pos)) != input.npos; ++pos) {
                 auto key = std::string(input).replace(pos, from.size(), to);
+                if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+                seen.push_back(key);
                 const auto boundary = pair.group != VIME_FUZZY_NASAL ? pos : pos + to.size();
-                int count = 0;
-                dict.lookup(VIME_ZH, key, false, false, [&](const Word &word) {
-                    if (boundary && boundary < key.size() &&
-                        !(word.breaks & (uint64_t{1} << (key.size() - boundary)))) return true;
-                    for (size_t j = pos + 1; j < pos + to.size(); ++j)
-                        if (word.breaks & (uint64_t{1} << (key.size() - j))) return true;
-                    result.push_back({word, 1800});
-                    return ++count < 8;
-                });
+                first_edits.push_back({std::move(key), pos + to.size(), {pos, to.size(), boundary}});
+                if (first_edits.size() >= 32) break;
+            }
+            if (first_edits.size() >= 32) break;
+        }
+        if (first_edits.size() >= 32) break;
+    }
+    auto accept_edits = [](const Word &word, std::initializer_list<Edit> edits) {
+        for (const auto &e : edits) {
+            if (e.boundary && e.boundary < word.key.size() &&
+                !(word.breaks & (uint64_t{1} << (word.key.size() - e.boundary)))) return false;
+            for (size_t j = e.pos + 1; j < e.pos + e.to_size; ++j)
+                if (word.breaks & (uint64_t{1} << (word.key.size() - j))) return false;
+        }
+        return true;
+    };
+    std::vector<Correction> result;
+    for (const auto &e1 : first_edits) {
+        int count = 0;
+        dict.lookup(VIME_ZH, e1.key, false, false, [&](const Word &word) {
+            if (!accept_edits(word, {e1.first})) return true;
+            result.push_back({word, 1800});
+            return ++count < 8;
+        });
+        if (e1.key.size() < 4 || e1.next_start >= e1.key.size()) continue;
+        for (const auto &pair : pairs) {
+            if (!(options & (VIME_FUZZY | pair.group))) continue;
+            for (auto from : {pair.a, pair.b}) {
+                const auto to = from == pair.a ? pair.b : pair.a;
+                for (size_t pos2 = e1.next_start; (pos2 = e1.key.find(from, pos2)) != e1.key.npos; ++pos2) {
+                    auto key2 = e1.key;
+                    key2.replace(pos2, from.size(), to);
+                    if (std::find(seen.begin(), seen.end(), key2) != seen.end()) continue;
+                    seen.push_back(key2);
+                    const auto boundary2 = pair.group != VIME_FUZZY_NASAL ? pos2 : pos2 + to.size();
+                    int c2 = 0;
+                    dict.lookup(VIME_ZH, key2, false, false, [&](const Word &word) {
+                        if (!accept_edits(word, {e1.first, {pos2, to.size(), boundary2}})) return true;
+                        result.push_back({word, 2400});
+                        return ++c2 < 4;
+                    });
+                }
             }
         }
     }
     return result;
+}
+
+std::string_view qwerty_neighbors(char key) {
+    static const std::array<std::string, 26> table = [] {
+        struct Pos { char ch; double x, y; };
+        std::vector<Pos> coords;
+        constexpr std::pair<std::string_view, double> rows[] = {
+            {"qwertyuiop", 0.0}, {"asdfghjkl", 0.5}, {"zxcvbnm", 1.4}
+        };
+        for (size_t r = 0; r < 3; ++r) {
+            auto [keys, inset] = rows[r];
+            for (size_t c = 0; c < keys.size(); ++c)
+                coords.push_back({keys[c], double(c) + inset, double(r)});
+        }
+        std::array<std::string, 26> out{};
+        for (const auto &origin : coords) {
+            std::vector<std::pair<double, char>> near;
+            for (const auto &cand : coords) {
+                if (cand.ch == origin.ch) continue;
+                const double dist = std::hypot(cand.x - origin.x, cand.y - origin.y);
+                if (dist > 0.0 && dist <= 1.25) near.emplace_back(dist, cand.ch);
+            }
+            std::sort(near.begin(), near.end(), [](const auto &a, const auto &b) {
+                return std::abs(a.first - b.first) < 1e-9 ? a.second < b.second : a.first < b.first;
+            });
+            auto &dest = out[size_t(origin.ch - 'a')];
+            for (auto [_, ch] : near) dest.push_back(ch);
+        }
+        return out;
+    }();
+    if (key < 'a' || key > 'z') return {};
+    return table[size_t(key - 'a')];
 }
 
 std::vector<Correction> corrections(const Dictionary &dict, std::string_view input) {
@@ -257,7 +334,6 @@ std::vector<Correction> corrections(const Dictionary &dict, std::string_view inp
             return ++count < 3;
         });
     };
-    static constexpr std::string_view rows[]{"qwertyuiop", "asdfghjkl", "zxcvbnm"};
     for (size_t i = 0; i <= input.size(); ++i) {
         if (i < input.size()) {
             probe(std::string(original).erase(i, 1), 4200);
@@ -266,15 +342,10 @@ std::vector<Correction> corrections(const Dictionary &dict, std::string_view inp
                 std::swap(key[i], key[i + 1]);
                 probe(key, 2000);
             }
-            for (auto row : rows) {
-                const auto pos = row.find(input[i]);
-                if (pos == row.npos) continue;
-                for (auto adjacent : {pos - 1, pos + 1}) {
-                    if (adjacent >= row.size()) continue;
-                    auto key = original;
-                    key[i] = row[adjacent];
-                    probe(key, 3200);
-                }
+            for (char adjacent : qwerty_neighbors(input[i])) {
+                auto key = original;
+                key[i] = adjacent;
+                probe(key, 3200);
             }
         }
         for (char c = 'a'; c <= 'z'; ++c) probe(std::string(original).insert(i, 1, c), 3800);

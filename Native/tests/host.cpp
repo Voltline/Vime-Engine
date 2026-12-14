@@ -879,4 +879,28 @@ int main(int argc, char **argv) {
     auto py_rl = send("type", "rifa");
     CHECK(contains(py_rl, "\"text\":\"理发\""));
     send("configure", "", 8);
+
+    // Stage 3: Negative feedback demotion threshold (1.2 undo < 1.4, +1.0 skip >= 1.4), self-healing.
+    send("startInput");
+    send("privateInput", "", 0);
+    send("setMode", "", 0, 0);
+    auto nf0 = send("type", "nihao");
+    CHECK(contains(nf0, "\"candidates\":[{\"text\":\"你好\""));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"你好\""));
+    send("backspace"); // +1.2 undoWeight (< 1.4 threshold -> still #0)
+    auto nf1 = send("type", "nihao");
+    CHECK(contains(nf1, "\"candidates\":[{\"text\":\"你好\""));
+    CHECK(contains(send("select", "", 1), "\"insert\":")); // +1.0 skipWeight on "你好" -> 2.2 >= 1.4
+    auto nf2 = send("type", "nihao");
+    CHECK(!contains(nf2, "\"candidates\":[{\"text\":\"你好\"") && contains(nf2, "\"text\":\"你好\""));
+    // Explicit re-pick at its demoted index clears the penalty.
+    const auto hello_pos = nf2.find("\"text\":\"你好\"");
+    CHECK(hello_pos != nf2.npos);
+    uint32_t hello_idx = 0;
+    for (size_t p = 0; (p = nf2.find("\"text\":\"", p)) < hello_pos; p += 8) ++hello_idx;
+    CHECK(hello_idx >= 1);
+    CHECK(contains(send("select", "", int(hello_idx)), "\"insert\":\"你好\""));
+    auto nf4 = send("type", "nihao");
+    CHECK(contains(nf4, "\"candidates\":[{\"text\":\"你好\""));
+    send("configure", "", 8);
 }

@@ -144,7 +144,9 @@ bool Dictionary::scheme_valid_pairs(std::string_view keys) const {
 
 void Dictionary::lookup_mandarin(std::string_view keys, const Visitor &visit) const {
     lookup(VIME_ZH, keys, false, false, visit);
-    if (keys.find('v') == keys.npos && keys.find("ue") == keys.npos) return;
+    const bool has_v_ue = keys.find('v') != keys.npos || keys.find("ue") != keys.npos;
+    const bool has_iou = keys.find("iou") != keys.npos;
+    if (!has_v_ue && !has_iou) return;
     std::string normalized(keys);
     for (size_t i = 0; i + 1 < normalized.size(); ++i) {
         const char a = normalized[i], b = normalized[i + 1];
@@ -153,8 +155,40 @@ void Dictionary::lookup_mandarin(std::string_view keys, const Visitor &visit) co
         else if (i + 2 < normalized.size() && (a == 'n' || a == 'l') && b == 'u' && normalized[i + 2] == 'e')
             normalized[i + 1] = 'v';
     }
+    std::vector<size_t> deleted_at;
+    auto is_consonant = [](char c) {
+        return c >= 'a' && c <= 'z' && c != 'a' && c != 'e' && c != 'i' && c != 'o' && c != 'u' && c != 'v';
+    };
+    auto erase_e_or_o = [&](size_t pos) {
+        deleted_at.push_back(pos + deleted_at.size());
+        normalized.erase(pos, 1);
+    };
+    for (size_t i = 1; i + 2 < normalized.size(); ++i) {
+        const char prev = normalized[i - 1];
+        if (!is_consonant(prev)) continue;
+        if (normalized[i] == 'u' && normalized[i + 1] == 'e' && normalized[i + 2] == 'i') {
+            erase_e_or_o(i + 1); // uei -> ui
+        } else if (prev != 'y' && normalized[i] == 'i' && normalized[i + 1] == 'o' && normalized[i + 2] == 'u') {
+            erase_e_or_o(i + 1); // iou -> iu
+        } else if (prev != 'j' && prev != 'q' && prev != 'x' && prev != 'y' &&
+                   normalized[i] == 'u' && normalized[i + 1] == 'e' && normalized[i + 2] == 'n') {
+            erase_e_or_o(i + 1); // uen -> un
+        }
+    }
     if (normalized == keys) return;
     lookup(VIME_ZH, normalized, false, false, [&](Word word) {
+        if (!deleted_at.empty() && word.breaks) {
+            uint64_t mapped = 0;
+            const size_t nlen = normalized.size();
+            const size_t klen = keys.size();
+            for (size_t pos = 1; pos < nlen; ++pos) {
+                if (!((word.breaks >> (nlen - pos)) & 1)) continue;
+                size_t shift = 0;
+                for (size_t d : deleted_at) if (d < pos + shift) ++shift;
+                if (pos + shift < klen) mapped |= uint64_t{1} << (klen - (pos + shift));
+            }
+            word.breaks = mapped;
+        }
         word.key = keys;
         return visit(word);
     });
