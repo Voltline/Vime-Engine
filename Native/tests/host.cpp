@@ -1055,19 +1055,21 @@ static void test_matrix_closure(const char *dict_path) {
         CHECK(contains(send("chooseCharacter", c.offset), std::string("\"insert\":\"") + c.expected + "\""));
     }
 
-    // 3. Delete-steps & moveCaret across Bopomofo, Cangjie, Quick, Wubi, Jyutping.
-    struct EditCase { int layout; const char *keys; int caret; const char *retype_key; const char *del_pre; const char *rest_pre; };
+    // 3. Delete-steps & moveCaret (syllable/code boundary snap) across Bopomofo, Cangjie, Quick, Wubi, Jyutping.
+    struct EditCase { int layout; const char *keys; int snap_in; int caret; const char *retype_key; const char *del_pre; const char *rest_pre; };
     const EditCase edit_cases[] = {
-        {3, "ㄋㄧˇㄏㄠˇ", 3, "ˇ", "ㄋㄧˇㄏㄠ", "ㄋㄧˇㄏㄠˇ"},
-        {4, "onf", 2, "n", "人弓", "人弓火"},
-        {5, "of", 1, "o", "人", "人火"},
-        {6, "wqi", 2, "q", "wq", "wqi"},
-        {7, "neihou", 3, "i", "neiho", "neihou"}
+        {3, "ㄋㄧˇㄏㄠˇ", 1, 3, "ˇ", "ㄋㄧˇㄏㄠ", "ㄋㄧˇㄏㄠˇ"},
+        {4, "onf", 2, 3, "f", "人弓", "人弓火"},
+        {5, "of", 1, 0, "f", "人", "人火"},
+        {6, "wqi", 2, 3, "i", "wq", "wqi"},
+        {7, "neihou", 2, 3, "i", "neiho", "neihou"}
     };
     for (const auto &e : edit_cases) {
         send("setMode", "", 0, e.layout);
         send("type", e.keys);
-        CHECK(contains(send("moveCaret", "", e.caret), std::string("\"caret\":") + std::to_string(e.caret)));
+        CHECK(contains(send("moveCaret", "", e.snap_in), std::string("\"caret\":") + std::to_string(e.caret)));
+        const int edit_at = e.layout == 5 ? 2 : e.caret;
+        CHECK(contains(send("moveCaret", "", edit_at), std::string("\"caret\":") + std::to_string(edit_at)));
         send("backspace");
         send("type", e.retype_key);
         CHECK(contains(send("state"), std::string("\"preedit\":\"") + e.rest_pre + "\""));
