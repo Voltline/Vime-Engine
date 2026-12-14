@@ -23,7 +23,14 @@ inline bool japanese_digit(char32_t c) {
 }
 std::vector<std::string> number_forms(std::u32string_view keys);
 bool valid_date(uint32_t date);
+std::string to_halfwidth_katakana(std::u32string_view kana);
+std::string to_fullwidth_ascii(std::u32string_view keys);
+std::vector<std::u32string> n_reading_alternatives(const KanaInput &input);
+bool slice_kana_input(const KanaInput &input, uint32_t consumed_keys, KanaInput &out);
 std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
                                          uint32_t options, uint32_t date);
+std::vector<JapaneseChoice> supplemental_prefix(const Dictionary &dict, const KanaInput &input,
+                                                uint32_t consumed_keys, uint32_t options,
+                                                uint32_t date);
 bool transcribe(KanaInput &input, bool romaji);
 } // namespace vime
