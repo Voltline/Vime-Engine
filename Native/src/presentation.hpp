@@ -32,5 +32,9 @@ std::string kana_range(const vime_session *session);
 std::string kana_suffix(const vime_session *session, uint32_t consumed);
 std::string japanese_raw_keys(const vime_session *session);
 std::string japanese_all_raw_keys(const vime_session *session);
+std::string japanese_finalized_kana(const vime_session *session);
+uint32_t japanese_input_keys(const vime_session *session);
+bool japanese_pending_n(const vime_session *session);
+std::string japanese_settled_live_prefix(const vime_session *session);
 std::vector<std::string> exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit);
 }

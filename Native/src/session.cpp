@@ -370,6 +370,13 @@ struct Composition {
                     return true;
                 });
             }
+            if (frames.back().states.empty() && japanese_symbol(key)) {
+                const auto &prev = frames[size() - 1];
+                const auto &prefixes = size() == 1 ? prev.paths : prev.states;
+                auto sym = std::string_view(raw).substr(prev.byte_end, frames.back().byte_end - prev.byte_end);
+                for (const auto &prefix : prefixes)
+                    frames.back().connect(dictionary, prefix, {VIME_JA, sym, sym, sym, 500u, 0});
+            }
             if (input && input->ends[size()]) {
                 auto end = input->ends[size()];
                 auto start = end;
@@ -1449,6 +1456,35 @@ std::string vime::japanese_all_raw_keys(const vime_session *s) {
     return encode(s->composition.japanese->keys);
 }
 
+std::string vime::japanese_finalized_kana(const vime_session *s) {
+    if (!s || !s->composition.japanese) return {};
+    return encode(s->composition.japanese->kana);
+}
+
+uint32_t vime::japanese_input_keys(const vime_session *s) {
+    if (!s || !s->composition.japanese) return 0;
+    return uint32_t(s->composition.japanese->keys.size());
+}
+
+bool vime::japanese_pending_n(const vime_session *s) {
+    if (!s || !s->composition.japanese) return false;
+    return s->composition.japanese->display != encode(s->composition.japanese->kana);
+}
+
+std::string vime::japanese_settled_live_prefix(const vime_session *s) {
+    if (!s || !s->composition.japanese) return {};
+    const auto &kana = s->composition.japanese->kana;
+    size_t tail = 0;
+    while (tail < kana.size() && tail < 2 && kana[kana.size() - 1 - tail] >= U'a' &&
+           kana[kana.size() - 1 - tail] <= U'z')
+        ++tail;
+    if (!tail || tail == kana.size()) return {};
+    const size_t settled = kana.size() - tail;
+    if (settled >= s->composition.frames.size() || s->composition.frames[settled].paths.empty()) return {};
+    return s->composition.frames[settled].paths.front().text +
+           encode(std::u32string_view(kana).substr(settled));
+}
+
 std::vector<std::string> vime::exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit) {
     std::vector<std::string> out;
     if (!dictionary || key.empty() || !limit) return out;
@@ -1986,8 +2022,9 @@ vime_status vime_set_range(vime_session *session, uint32_t count) {
     if (count > session->composition.input_size()) return VIME_OUT_OF_RANGE;
     if (count && session->composition.hangul && count != session->composition.size())
         return VIME_OUT_OF_RANGE;
-    if (count == session->range) return VIME_OK;
     auto &c = session->composition;
+    if (c.japanese && count == c.input_size()) count = 0;
+    if (count == session->range) return VIME_OK;
     if (c.japanese && count && count < c.input_size()) {
         const auto &ends = c.japanese->ends;
         auto it = std::find(ends.begin(), ends.end(), count);

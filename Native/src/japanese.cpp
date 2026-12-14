@@ -129,7 +129,7 @@ bool transcribe(KanaInput &input, bool romaji) {
             emit({&c, 1}, ++i);
             continue;
         }
-        if (japanese_digit(c) || (c >= U'A' && c <= U'Z')) {
+        if (japanese_digit(c) || (c >= U'A' && c <= U'Z') || japanese_symbol(c)) {
             emit({&c, 1}, ++i);
             continue;
         }
@@ -732,7 +732,7 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                 size_t added = 0;
                 for (auto &e : pool) {
                     if (added >= 4u) break;
-                    if (push_unique(std::move(e.text), std::move(e.rdg), 0, e.cost, added))
+                    if (push_unique(std::move(e.text), std::move(e.rdg), VIME_COMPLETION, e.cost, added))
                         ++added;
                 }
             }

@@ -76,9 +76,16 @@ void test_romaji_and_kana_transcribe() {
     CHECK(vime::decode("lüxing", umlaut_kana.keys));
     CHECK(!vime::transcribe(umlaut_kana, false));
 
-    // Invalid apostrophe outside n' remains rejected.
+    // Non-n apostrophe and Japanese punctuation stay literal in romaji/kana.
+    for (auto [raw, expected] : std::vector<std::pair<std::string_view, std::string_view>>{
+             {"ka'", "か'"}, {"niho'n", "にほ'n"}, {"hai，", "はい，"}, {"sou、", "そう、"}}) {
+        auto punct = parse_romaji(raw);
+        CHECK(punct.display == expected);
+    }
+
+    // Invalid ASCII symbols outside allowed set remain rejected.
     vime::KanaInput bad;
-    CHECK(vime::decode("niho'n", bad.keys));
+    CHECK(vime::decode("niho!n", bad.keys));
     CHECK(!vime::transcribe(bad, true));
 }
 
@@ -318,12 +325,18 @@ void test_full_dictionary(const char *dict_path, const char *cache_dir) {
 
     // 3. Romaji conflict guard: pure Japanese must never get pinyin intrusion at the top.
     for (auto [raw, expected_top] : std::vector<std::pair<std::string_view, std::string_view>>{
-             {"sushi", "寿司"}, {"yama", "山"}, {"deshou", "でしょう"}, {"hana", "花"}}) {
+             {"yama", "山"}, {"deshou", "でしょう"}, {"hana", "花"}}) {
         vime_reset(s);
         type(s, raw);
         CHECK(std::string_view(get(s, 0).text) == expected_top);
         CHECK((vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_PINYIN_KANJI) == 0);
     }
+    // OrthographyPreferences weights favor kana "すし" above "寿司" while keeping "寿司" near the top.
+    vime_reset(s);
+    type(s, "sushi");
+    CHECK(std::string_view(get(s, 0).text) == "すし");
+    CHECK(has_candidate(s, "寿司", 5));
+    CHECK((vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_PINYIN_KANJI) == 0);
     vime_reset(s);
     type(s, "hashi");
     CHECK(has_candidate(s, "橋", 3));
@@ -347,7 +360,12 @@ void test_full_dictionary(const char *dict_path, const char *cache_dir) {
         type(s, raw);
         CHECK(std::string_view(vime_preedit(s)) == preedit);
         CHECK(has_candidate(s, expected, 4));
+        CHECK((vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_COMPLETION) != 0);
     }
+    vime_reset(s);
+    type(s, "toukyout");
+    CHECK(std::string_view(vime_preedit(s)) == "とうきょうt");
+    CHECK((vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_COMPLETION) != 0);
 
     // 5. Inflection & particles.
     for (auto [raw, expected] : std::vector<std::pair<std::string_view, std::string_view>>{

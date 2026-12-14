@@ -21,6 +21,17 @@ struct JapaneseChoice {
 inline bool japanese_digit(char32_t c) {
     return (c >= U'0' && c <= U'9') || (c >= U'０' && c <= U'９');
 }
+inline bool japanese_symbol(char32_t c) {
+    switch (c) {
+    case U'、': case U'，': case U'。': case U'．': case U'・':
+    case U'「': case U'」': case U'〜': case U'ー': case U'！':
+    case U'？': case U'…': case U'@': case U'+': case U'.':
+    case U'\'': case U',':
+        return true;
+    default:
+        return false;
+    }
+}
 std::vector<std::string> number_forms(std::u32string_view keys);
 bool valid_date(uint32_t date);
 std::string to_halfwidth_katakana(std::u32string_view kana);

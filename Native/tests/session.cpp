@@ -109,7 +109,8 @@ static void romaji(vime_dictionary *d) {
     CHECK(vime_session_create(d, VIME_ROMAJI, &fresh) == VIME_OK);
     for (auto [keys, kana, text] : std::vector<std::tuple<std::string, std::string, std::string>>{
              {"kanji", "かんじ", "漢字"}, {"konnichiha", "こんにちは", "こんにちは"},
-             {"gakkou", "がっこう", "学校"}, {"niho'n", "", ""},
+             {"gakkou", "がっこう", "学校"}, {"niho'n", "にほ'n", ""}, {"niho!n", "", ""},
+             {"hai，", "はい，", ""}, {"sou、", "そう、", ""},
              {"n'hon", "んほn", ""}, {"kanahenkann", "かなへんかん", "仮名変換"},
              {"kanahenkan", "かなへんかn", "仮名変換"}, {"kyou", "きょう", "今日"},
              {"カナ", "かな", "仮名"}, {"matcha", "まっちゃ", ""},

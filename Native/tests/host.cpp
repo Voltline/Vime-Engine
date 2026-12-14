@@ -724,4 +724,122 @@ int main(int argc, char **argv) {
     send("type", "neixx");
     send("type", "hou2");
     CHECK(contains(send("enter"), "\"insert\":\"nei5hou2\""));
+
+    // DIFF-009: Japanese punctuation & apostrophe stay composable in preedit.
+    send("startInput");
+    send("privateInput", "", 0);
+    send("setMode", "", 1);
+    send("setLiveConversion", "", 0);
+    send("type", "hai");
+    CHECK(contains(send("type", "，"), "\"preedit\":\"はい，\""));
+    CHECK(contains(send("enter"), "\"edits\":[{\"insert\":\"はい，\"}]"));
+    send("type", "sou");
+    CHECK(contains(send("type", "、"), "\"preedit\":\"そう、\""));
+    CHECK(contains(send("enter"), "\"edits\":[{\"insert\":\"そう、\"}]"));
+    CHECK(contains(send("type", "ka'"), "\"preedit\":\"か'\""));
+    CHECK(contains(send("enter"), "\"edits\":[{\"insert\":\"か'\"}]"));
+    CHECK(contains(send("type", "kan'"), "\"preedit\":\"かん\""));
+    CHECK(contains(send("backspace"), "\"preedit\":\"か\""));
+    send("clearComposition");
+    auto ja_punc = send("type", "kyouha、");
+    CHECK(contains(ja_punc, "\"preedit\":\"きょうは、\"") && contains(ja_punc, "\"text\":\"今日は、\""));
+    CHECK(contains(send("enter"), "\"edits\":[{\"insert\":\"きょうは、\"}]"));
+
+    // DIFF-010 & DIFF-029: Live conversion sync parity & non-live Enter semantics.
+    auto kyou_off = send("type", "kyou");
+    CHECK(contains(kyou_off, "\"preedit\":\"きょう\"") && contains(kyou_off, "\"space\":\"変換\""));
+    auto kyou_off_ent = send("enter");
+    CHECK(contains(kyou_off_ent, "\"insert\":\"きょう\"") && !contains(kyou_off_ent, "\"reconvert\"") &&
+          !contains(kyou_off_ent, "\"learningRevision\""));
+    send("type", "kan");
+    send("adjustRange", "", 0);
+    auto kan_ent = send("enter");
+    CHECK(contains(kan_ent, "\"insert\":\"かん\"") && contains(kan_ent, "\"composing\":false"));
+    send("type", "gakk");
+    auto gakk_ent = send("enter");
+    CHECK(contains(gakk_ent, "\"insert\":\"がっk\"") && !contains(gakk_ent, "\"learningRevision\""));
+
+    // Segmented conversion without pressing Space first keeps the remainder composing.
+    send("type", "kanahenkann");
+    CHECK(contains(send("adjustRange", "", -1), "\"range\":\"かな｜へんかん\""));
+    auto seg_ent = send("enter");
+    CHECK(contains(seg_ent, "\"edits\":[{\"insert\":\"仮名\"}]") && contains(seg_ent, "\"preedit\":\"へんかん\"") &&
+          contains(seg_ent, "\"composing\":true"));
+    send("clearComposition");
+
+    send("setLiveConversion", "", 1);
+    auto kyou_live = send("type", "kyou");
+    CHECK(contains(kyou_live, "\"preedit\":\"今日\"") && contains(kyou_live, "\"space\":\"次候補\"") &&
+          contains(kyou_live, "\"candidates\":[{\"text\":\"今日\""));
+    auto live_ent = send("enter");
+    CHECK(contains(live_ent, "\"insert\":\"今日\"") && contains(live_ent, "\"reconvert\":\"きょう\""));
+    send("setLeftContext", "今日");
+    CHECK(contains(send("reconvertCommit"), "\"preedit\":\"今日\""));
+    CHECK(contains(send("enter"), "\"insert\":\"今日\""));
+
+    send("type", "kyou");
+    auto sp1 = send("space");
+    CHECK(contains(sp1, "\"preedit\":\"京\"") && contains(sp1, "\"space\":\"次候補\""));
+    CHECK(contains(send("backspace"), "\"preedit\":\"今日\""));
+    send("space");
+    auto typed_after_sp = send("type", "ha");
+    CHECK(contains(typed_after_sp, "\"edits\":[{\"insert\":\"京\"}]") && contains(typed_after_sp, "\"preedit\":\"は\""));
+    send("clearComposition");
+
+    CHECK(contains(send("type", "nihon"), "\"preedit\":\"日本\""));
+    CHECK(contains(send("enter"), "\"insert\":\"日本\""));
+    send("type", "nihon");
+    auto live_k = send("type", "k");
+    CHECK(contains(live_k, "\"preedit\":\"日本k\"") && contains(live_k, "\"space\":\"変換\""));
+    auto live_k_ent = send("enter");
+    CHECK(contains(live_k_ent, "\"insert\":\"日本k\"") && !contains(live_k_ent, "\"reconvert\""));
+    auto gakk_live = send("type", "gakk");
+    CHECK(contains(gakk_live, "\"preedit\":\"がっk\"") && contains(gakk_live, "\"space\":\"変換\"") &&
+          contains(gakk_live, "\"text\":\"学校\"") && contains(gakk_live, "\"suggestion\":true"));
+    auto gakk_sp = send("space");
+    CHECK(contains(gakk_sp, "\"preedit\":\"学校\"") && contains(gakk_sp, "\"selected\":true") &&
+          contains(gakk_sp, "\"text\":\"学校\",\"reading\":\"がっこう\",\"consumed\":4,\"flags\":" +
+                   std::to_string(VIME_COMPLETION) + ",\"suggestion\":true,\"selected\":true"));
+    send("backspace");
+    CHECK(contains(send("enter"), "\"insert\":\"がっk\""));
+
+    send("togglePrimaryVariant");
+    auto kata_live = send("type", "kyou");
+    CHECK(contains(kata_live, "\"preedit\":\"キョウ\"") && contains(kata_live, "\"space\":\"変換\""));
+    CHECK(contains(send("enter"), "\"insert\":\"キョウ\""));
+    send("togglePrimaryVariant");
+
+    send("type", "kyou");
+    CHECK(contains(send("setLiveConversion", "", 0), "\"preedit\":\"きょう\""));
+    send("clearComposition");
+
+    // DIFF-036: Cheonjiin dangling ㆍ strokes strip on Space / Enter / insertLiteral.
+    send("startInput");
+    send("setMode", "", 2, 1);
+    send("cheonjiin", "ㆍ");
+    auto dot_sp = send("space");
+    CHECK(contains(dot_sp, "\"edits\":[{\"insert\":\" \"}]") && contains(dot_sp, "\"composing\":false"));
+    send("cheonjiin", "ㆍ");
+    auto dot_lit = send("insertLiteral", ".");
+    CHECK(contains(dot_lit, "\"edits\":[{\"insert\":\".\"}]") && !contains(dot_lit, "\"insert\":\"ㆍ\""));
+    send("cheonjiin", "ㆍ");
+    CHECK(contains(send("enter"), "\"edits\":[{\"return\":true}]"));
+    send("cheonjiin", "ㅅ");
+    send("cheonjiin", "ㅅ");
+    send("cheonjiin", "ㅣ");
+    send("cheonjiin", "ㆍ");
+    send("cheonjiin", "ㄴ");
+    send("cheonjiin", "ㄱ");
+    send("cheonjiin", "ㆍ");
+    CHECK(contains(send("backspace"), "\"preedit\":\"한ㄱ\""));
+    CHECK(contains(send("backspace"), "\"preedit\":\"한\""));
+    CHECK(contains(send("space"), "\"edits\":[{\"insert\":\"한 \"}]"));
+    send("cheonjiin", "ㅅ");
+    send("cheonjiin", "ㅅ");
+    send("cheonjiin", "ㅣ");
+    send("cheonjiin", "ㆍ");
+    send("cheonjiin", "ㄴ");
+    send("cheonjiin", "ㄱ");
+    send("cheonjiin", "ㆍ");
+    CHECK(contains(send("insertLiteral", "."), "\"edits\":[{\"insert\":\"한ㄱ\"},{\"insert\":\".\"}]"));
 }
