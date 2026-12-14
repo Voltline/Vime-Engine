@@ -22,6 +22,54 @@ static vime_candidate at(vime_session *s, uint32_t index = 0) {
 static void type(vime_session *s, std::string_view text) {
     CHECK(vime_type(s, text.data(), text.size()) == VIME_OK);
 }
+static void segmented(vime_dictionary *dictionary, const fs::path &path) {
+    vime_store *store;
+    vime_session *s;
+    CHECK(vime_store_open(path.c_str(), &store) == VIME_OK);
+    CHECK(vime_session_create(dictionary, VIME_ZH, &s) == VIME_OK);
+    CHECK(vime_session_set_store(s, store) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_HOLD_PREFIX) == VIME_OK);
+    const char *commit;
+    auto start = [&] {
+        type(s, "nihao");
+        CHECK(vime_set_caret(s, 2) == VIME_OK);
+        auto prefix = at(s, 1);
+        CHECK(prefix.text == "尼"sv);
+        CHECK(vime_select(s, prefix.revision, 1, &commit) == VIME_OK && !*commit);
+        CHECK(vime_acknowledge(s, prefix.revision, 11) == VIME_UNSUPPORTED);
+        CHECK(vime_preedit(s) == "尼hao"sv);
+    };
+    auto finish = [&] {
+        auto last = at(s);
+        CHECK(last.text == "好"sv);
+        CHECK(vime_select(s, last.revision, 0, &commit) == VIME_OK && commit == "尼好"sv);
+        return last.revision;
+    };
+    start();
+    CHECK(!fs::exists(path));
+    CHECK(vime_backspace(s) == VIME_OK);
+    type(s, "o");
+    auto revision = finish();
+    CHECK(!fs::exists(path));
+    CHECK(vime_acknowledge(s, revision, 12) == VIME_OK);
+    CHECK(vime_acknowledge(s, revision, 13) == VIME_STALE);
+    CHECK(bytes(path).find("尼好") != std::string::npos);
+    CHECK(vime_restore(s, revision, "尼好") == VIME_OK);
+    CHECK(bytes(path).find("尼好") == std::string::npos);
+    CHECK(vime_preedit(s) == "尼hao"sv);
+    revision = finish();
+    CHECK(vime_acknowledge(s, revision, 14) == VIME_OK);
+    type(s, "nihao");
+    CHECK(at(s).text == "尼好"sv && at(s).reading == "ni hao"sv);
+    vime_reset(s);
+    start();
+    CHECK(vime_session_set_store(s, nullptr) == VIME_OK);
+    CHECK(vime_session_set_store(s, store) == VIME_OK);
+    CHECK(vime_acknowledge(s, finish(), 15) == VIME_UNSUPPORTED);
+    vime_session_destroy(s);
+    vime_store_close(store);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
     char dir[] = "personal.XXXXXX";
@@ -29,6 +77,12 @@ int main(int argc, char **argv) {
     auto path = fs::path(dir) / "user.vime";
     vime_dictionary *dictionary;
     CHECK(vime_dictionary_map(argv[1], &dictionary) == VIME_OK);
+    {
+        auto segmented_dir = fs::path(dir) / "segmented";
+        fs::create_directory(segmented_dir);
+        segmented(dictionary, segmented_dir / "words.vusr");
+        fs::remove_all(segmented_dir);
+    }
     vime_session *s;
     CHECK(vime_session_create(dictionary, VIME_ZH, &s) == VIME_OK);
     vime_store *store;

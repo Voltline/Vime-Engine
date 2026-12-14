@@ -199,6 +199,22 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
             try s.didApply(selection, accepted: true, eventID: 2)
             throw Failure(reason: "Duplicate confirmation accepted")
         } catch NativeSession.Failure.stale {}
+        try field(0)
+        try apply(s.startInput(allowLearning: true))
+        try type("nihao")
+        let front = try apply(s.moveCaret(toPreeditOffset: 2))
+        try choose("你", front)
+        try expect("你hao")
+        let rest = try s.send("state")
+        guard rest.learningRevision == nil,
+              let last = rest.candidates.firstIndex(where: { $0.text == "好" }) else {
+            throw Failure(reason: "Unexpected feedback on an uncommitted prefix")
+        }
+        let whole = try apply(s.select(last, in: rest))
+        try expect("你好")
+        guard whole.learningRevision != nil else { throw Failure(reason: "Missing full phrase receipt") }
+        try s.didApply(whole, accepted: true, eventID: 3)
+        print("Segmented Chinese learning OK")
         print("Editor delivery before learning OK")
         print("Korean, English and repeated fields OK")
     }

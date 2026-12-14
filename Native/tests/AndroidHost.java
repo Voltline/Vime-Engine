@@ -409,6 +409,15 @@ public final class AndroidHost {
         state(NativeEngine.call("acknowledge", 0, ack));
         check(store.isFile());
         check(new JSONObject(NativeEngine.call("acknowledge", 0, ack)).getInt("status") == 5);
+        state(NativeEngine.type("nihao"));
+        String beforeHao = NativeEngine.call("setCaret", 2, "");
+        var held = state(NativeEngine.select(index(beforeHao, "你")));
+        check(held.getString("preedit").equals("你hao") && held.getJSONArray("edits").length() == 0);
+        check(!held.has("learningRevision"));
+        var combined = state(NativeEngine.select(index(held.toString(), "好")));
+        check(combined.getJSONArray("edits").getJSONObject(0).getString("insert").equals("你好"));
+        check(combined.has("learningRevision"));
+        state(NativeEngine.call("rejectLearning", 0, combined.getString("learningRevision")));
         var prior = java.nio.file.Files.readAllBytes(store.toPath());
         state(NativeEngine.startInput());
         state(NativeEngine.type("nihao"));

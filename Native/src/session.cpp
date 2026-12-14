@@ -101,6 +101,10 @@ struct Composition {
     uint32_t options = 0;
     std::optional<Caret> caret;
     std::string fixed_keys;
+    // A held Chinese prefix is still marked text. Carry only its canonical
+    // reading and surface until the editor accepts the entire composition.
+    struct HeldWord { std::string reading, text; };
+    std::optional<HeldWord> held_word;
     std::vector<Frame> prefix_frames;
     std::optional<KanaInput> japanese;
     std::optional<Hangul> hangul;
@@ -580,6 +584,7 @@ struct vime_session {
         Composition next;
         next.options = composition.options;
         next.fixed_keys = composition.fixed_keys;
+        next.held_word = composition.held_word;
         for (size_t i = 0; i < keep; ++i) next.constrain(composition.locks[i]);
         if (!reading.empty()) {
             const size_t start = keep ? composition.unlocked() : 0;
@@ -636,6 +641,7 @@ struct vime_session {
             if (status != VIME_OK) return status;
         }
         next.fixed_keys = old.fixed_keys;
+        next.held_word = old.held_word;
         next.map_caret(*dictionary, language, start + keys.size(), old.caret ? old.caret->prefix : std::string{});
         if (original.empty() && !next.caret->prefix.empty())
             next.choices.push_back({0, next.caret->prefix, next.caret->prefix, VIME_LITERAL});
@@ -1270,6 +1276,7 @@ vime_status vime_store_clear_learning(vime_store *store, uint64_t event_id) {
 
 vime_status vime_session_set_store(vime_session *s, const vime_store *store) {
     if (!s) return VIME_INVALID_ARGUMENT;
+    if (!store || s->store != store->data) s->composition.held_word.reset();
     s->store = store ? store->data : nullptr;
     s->changed(s->range);
     return VIME_OK;
@@ -1394,6 +1401,7 @@ void vime_reset(vime_session *session) {
     session->composition.caret.reset();
     session->composition.prefix_frames.clear();
     session->composition.fixed_keys.clear();
+    session->composition.held_word.reset();
     session->composition.english.reset();
     session->composition.hangul.reset();
     session->composition.japanese.reset();
@@ -1723,11 +1731,22 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         std::optional<vime_session::DirectEdit> edit;
         if (old.english) edit.emplace(vime_session::DirectEdit{old.english->prefix, text});
         std::optional<PersonalKey> selection;
-        if (session->store && consumed && !text.empty() &&
-            !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) && !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT |
-            VIME_REGISTERED)) && (!old.caret || old.caret->prefix.empty())) {
-            selection.emplace(PersonalKey{session->user_language(), session->user_keys(consumed),
-                                          path->reading, path->text, VIME_LEARNED});
+        const bool has_prefix = old.caret && !old.caret->prefix.empty();
+        if (session->store && consumed && !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) &&
+            !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT | VIME_REGISTERED)) &&
+            (!has_prefix || old.held_word)) {
+            auto reading = has_prefix ? old.held_word->reading + " " + path->reading : path->reading;
+            auto word = has_prefix ? old.held_word->text + path->text : path->text;
+            if (!text.empty()) {
+                auto keys = old.fixed_keys + session->user_keys(consumed);
+                std::u32string scalars;
+                if (!has_prefix || (decode(keys, scalars) && scalars.size() <= max_input &&
+                                    reading.size() <= 1024 && word.size() <= 1024))
+                    selection.emplace(PersonalKey{session->user_language(), std::move(keys),
+                                                  std::move(reading), std::move(word), VIME_LEARNED});
+            } else if (!next.fixed_keys.empty() && !reading.empty() && !word.empty()) {
+                next.held_word.emplace(Composition::HeldWord{std::move(reading), std::move(word)});
+            }
         }
         session->commit = std::move(text);
         vime_session::Receipt receipt{std::move(session->composition), revision, session->range,

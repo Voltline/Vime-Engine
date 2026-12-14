@@ -86,7 +86,9 @@ vime_status vime_store_apply(vime_store *store, const vime_user_event *events,
 vime_status vime_store_clear_learning(vime_store *store, uint64_t event_id);
 vime_status vime_session_set_store(vime_session *session, const vime_store *store);
 /* Acknowledge only a successful insertion in the same field and revision.
-   Registration and learning are separate. Restore retracts this increment. */
+   A held Chinese prefix has no event. Only the final combined insertion
+   can learn the whole phrase, provided its segments share a store and
+   contain no registration or shortcut. Restore retracts this increment. */
 vime_status vime_acknowledge(vime_session *session, uint64_t selected_revision, uint64_t event_id);
 /* English is direct input. Consume the edit once after each successful type,
    backspace, select or restore and before the next command. Replace only the exact
