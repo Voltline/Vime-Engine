@@ -11,6 +11,9 @@ struct RetypeResult {
 };
 RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::string_view text, bool reading = false);
 std::string retype(const Dictionary &dict, uint32_t language, std::string_view text, bool reading = false);
+// Match e.g. ni+h or n+hao against the existing initials index.
+void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64_t required,
+                           const Dictionary::Visitor &visit);
 struct Correction {
     Word word;
     uint32_t penalty;

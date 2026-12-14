@@ -353,17 +353,22 @@ struct Composition {
             if (prefixes.empty()) continue;
             const std::string_view query(begin, size_t(std::end(keys) - begin));
             const bool free = i - 1 >= unlocked();
-            if ((options & VIME_INITIALS) && free && letters >= 2 && letters <= 8) {
-                dictionary.lookup(initials, query, false, false, [&](Word word) {
-                    word.cost += 4000;
+            if ((options & VIME_INITIALS) && free && letters >= 2 && letters <= 24) {
+                auto abbreviation = [&](const Word &word) {
                     auto &paths = frames.back().paths;
                     if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
                         return false;
-                    if ((required & word.breaks) == required)
-                        for (const auto &prefix : prefixes)
-                            frames.back().offer(prefix, word, VIME_INITIALS);
+                    for (const auto &prefix : prefixes)
+                        frames.back().offer(prefix, word, VIME_INITIALS);
                     return true;
-                });
+                };
+                if (letters <= 8) {
+                    dictionary.lookup(initials, query, false, false, [&](Word word) {
+                        word.cost += 4000;
+                        return (required & word.breaks) != required || abbreviation(word);
+                    });
+                }
+                if (letters >= 3) lookup_mixed_initials(dictionary, query, required, abbreviation);
             }
             if ((options & fuzzy_mask) && free && !required && letters <= 14) {
                 for (auto alternative : fuzzy(dictionary, query, options)) {
@@ -694,6 +699,7 @@ struct vime_session {
         }
         const auto &frames = composition.prefix_frames.empty() ? composition.frames : composition.prefix_frames;
         const size_t end = limit;
+        bool have_group = false;
         for (size_t i = composition.before_separator(end); i; --i) {
             // A partial choice must never strand a tone on the right.
             if (language == VIME_JYUTPING && i < composition.size() && tone_key(composition.raw[i])) {
@@ -702,7 +708,25 @@ struct vime_session {
             }
             const auto &paths = frames[i].paths;
             const bool separator = i < (composition.caret ? limit : cursor) && composition.frames[i + 1].separator;
-            if (!paths.empty() && callback(paths, uint32_t(i + separator))) return;
+            // Once the user spells out an initial, the earlier abbreviated
+            // option would leave a stray final behind (nih + ao → 你好 + ao).
+            if (have_group && language == VIME_ZH && (composition.options & VIME_INITIALS) &&
+                std::string_view("aeiouv").find(composition.raw[i]) != std::string_view::npos) {
+                for (const auto &path : paths) {
+                    if (path.flags & VIME_INITIALS) {
+                        std::string_view reading(path.reading);
+                        auto last = reading.substr(reading.rfind(' ') + 1);
+                        if (last.size() > 1 && last.front() == composition.raw[i - 1] &&
+                            !std::string_view(composition.raw).substr(0, i).ends_with(last)) continue;
+                    }
+                    if (callback(std::span<const Path>(&path, 1), uint32_t(i))) return;
+                }
+                continue;
+            }
+            if (!paths.empty()) {
+                have_group = true;
+                if (callback(paths, uint32_t(i + separator))) return;
+            }
             if (range) return;
         }
     }
@@ -1611,7 +1635,7 @@ vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *
         uint32_t consumed = 0;
         s->visit([&](const auto &paths, uint32_t n) {
             if (paths.empty()) return false;
-            ordered = paths;
+            ordered.assign(paths.begin(), paths.end());
             consumed = n;
             return true;
         });

@@ -1,8 +1,54 @@
 #include "chinese.hpp"
+#include "mandarin.hpp"
 
 namespace vime {
 bool chinese_layout(uint32_t language) {
     return language == VIME_ZH || (language >= VIME_NINE_KEY && language <= VIME_JYUTPING);
+}
+
+void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64_t required,
+                           const Dictionary::Visitor &visit) {
+    // Prefer a whole syllable to a shorter split. An explicit apostrophe is
+    // a hard boundary, recorded from the right in the input key mask.
+    constexpr size_t limit = 6;
+    std::string_view parts[limit];
+    char initials_key[limit];
+    size_t count = 0;
+    size_t full = 0, abbreviated = 0;
+    const auto &valid = pinyin::mandarin_syllables();
+    while (!keys.empty()) {
+        if (count == limit) return;
+        size_t width = 1;
+        while (width < keys.size() && width < 6 && !(required & (uint64_t{1} << (keys.size() - width))))
+            ++width;
+        while (width > 1 && !valid.contains(keys.substr(0, width))) --width;
+        if (width > 1) ++full;
+        else if (!valid.contains(keys.substr(0, 1))) ++abbreviated;
+        parts[count] = keys.substr(0, width);
+        initials_key[count++] = keys.front();
+        keys.remove_prefix(width);
+    }
+    if (!full || !abbreviated) return;
+    // Bound work for common two-letter codes. Verify every full syllable:
+    // the initials alone would also match unrelated readings.
+    unsigned scanned = 0;
+    dict.lookup(initials, {initials_key, count}, false, false, [&](const Word &word) {
+        if (++scanned > 128) return false;
+        auto reading = word.reading;
+        for (size_t i = 0; i < count; ++i) {
+            const auto end = reading.find(' ');
+            if ((end == reading.npos) != (i + 1 == count)) return true;
+            const auto part = parts[i];
+            if (!reading.starts_with(part)) return true;
+            if ((part.size() > 1 || valid.contains(part)) && reading.substr(0, end) != part) return true;
+            if (end != reading.npos) reading.remove_prefix(end + 1);
+        }
+        // Two or more fully typed syllables identify a phrase more reliably
+        // than a new split into a short word and a two-letter abbreviation.
+        auto match = word;
+        match.cost += full >= 2 && abbreviated == 1 ? 1000 : 4000;
+        return visit(match);
+    });
 }
 
 // Positions are byte offsets of complete Unicode scalars in validated text.

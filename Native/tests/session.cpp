@@ -489,6 +489,45 @@ static void chinese_edits(vime_dictionary *d) {
     type(s, "nh");
     CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_INITIALS);
     CHECK(select(s, get(s)) == "你好");
+    CHECK(vime_set_options(s, 0) == VIME_OK);
+    type(s, "nih");
+    CHECK(get(s).consumed == 2);
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_INITIALS) == VIME_OK);
+    for (auto keys : {"nih"sv, "nhao"sv, "ni'h"sv, "n'hao"sv}) {
+        type(s, keys);
+        const auto first = get(s);
+        CHECK(first.consumed == keys.size() && first.reading == "ni hao"sv);
+        CHECK(vime_candidate_flags(s, first.revision, 0) == VIME_INITIALS);
+        for (uint32_t j = 1; j < vime_candidate_count(s); ++j) CHECK(get(s, j).text != "你好"sv);
+        CHECK(select(s, first) == "你好");
+        CHECK(vime_restore(s, first.revision, "你好") == VIME_OK && vime_preedit(s) == keys);
+        vime_reset(s);
+    }
+    type(s, "nihao");
+    CHECK(get(s).text == "你好"sv && vime_candidate_flags(s, get(s).revision, 0) == 0);
+    for (uint32_t j = 1; j < vime_candidate_count(s); ++j) CHECK(get(s, j).text != "你好"sv);
+    CHECK(vime_set_range(s, 3) == VIME_OK && get(s).consumed == 3);
+    CHECK(vime_set_range(s, 0) == VIME_OK);
+    CHECK(vime_backspace(s) == VIME_OK && vime_backspace(s) == VIME_OK);
+    CHECK(get(s).consumed == 3 && get(s).text == "你好"sv);
+    type(s, "shijie");
+    CHECK(vime_set_caret(s, 3) == VIME_OK && get(s).consumed == 3);
+    CHECK(select(s, get(s)).empty() && vime_preedit(s) == "你好shijie"sv && vime_caret(s) == 8);
+    CHECK(select(s, get(s)) == "你好世界");
+    type(s, "nihaom");
+    CHECK(get(s).reading == "ni hao ma"sv && get(s).consumed == 6);
+    CHECK(select(s, get(s)) == "你好吗");
+    type(s, "nihm");
+    CHECK(get(s).text == "你会吗"sv && get(s, 1).text == "你好吗"sv);
+    vime_reset(s);
+    for (auto keys : {"n'ih"sv, "neih"sv, "nhe"sv}) {
+        type(s, keys);
+        for (uint32_t j = 0; j < vime_candidate_count(s); ++j)
+            CHECK(get(s, j).consumed < keys.size() || get(s, j).text != "你好"sv);
+        vime_reset(s);
+    }
+    CHECK(vime_set_options(s, VIME_FUZZY | VIME_INITIALS) == VIME_OK);
     type(s, "zongguo");
     CHECK(vime_candidate_flags(s, get(s).revision, 0) == VIME_FUZZY);
     CHECK(select(s, get(s)) == "中国");

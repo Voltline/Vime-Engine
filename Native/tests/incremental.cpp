@@ -144,6 +144,8 @@ int main(int argc, char **argv) {
     CHECK(corpus.eof() && samples);
     exercise(pack, VIME_ZH, "xi'anren");
     exercise(pack, VIME_ZH, "nihaoshijie", VIME_FUZZY | VIME_SPELLING | VIME_INITIALS);
+    for (auto mixed : {"nhao", "ni'h", "nihaom", "mingtianzaoshangj", "kafeid"})
+        exercise(pack, VIME_ZH, mixed, VIME_INITIALS | VIME_MIXED_ENGLISH);
     std::string numbers;
     while (numbers.size() < 125) numbers += "64426";
     exercise(pack, VIME_NINE_KEY, numbers + "644");
