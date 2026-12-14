@@ -291,6 +291,14 @@ bash Native/tests/android-host.sh "$dir/android" "$dir/all.vdict" "$ANDROID_NATI
 
 iOS 测试通过 `simlease run` 租用设备并自动归还。Android 测试只在指定设备的临时目录运行，结束后清除本次测试文件。
 
+### 中文候选栏与联想
+
+中文候选栏保留前三项文字。首选完整匹配多字词时，最多一个对应表情排到第四位，例如输入 `nihao` 时的 👋。单字、简拼、纠错、模糊音和其他同音词的表情排在八个文字候选之后。文字不足八项时接在已有候选后。光标在组字中间时不插入表情。
+
+开启 `VIME_PREF_SUGGESTIONS` 后，中文上屏会用最近八个字符内的连续汉字查词。先查刚选的词，再连同前文从长到短查找词典中的短语。两次查询都命中的第一个续词会排到首位。例如先选“我”，再选“想”，“要”就会排在“到”之前。如果没有共同续词，长词最多补一个空位。选择联想只插入新增文字。
+
+宿主用 `setLeftContext` 或 Android 的 `observeDocument` 更新光标左侧文字。连续选词时，引擎会记住刚上屏的部分，无需等待宿主回传文本。遇到标点或换行时停止向前匹配。切换输入框、外部移动光标并调用 `hostChanged`、关闭联想和进入私密输入都会清理这段记录。
+
 ### 输入偏好
 
 Swift 可调用 `try session.configure([.traditionalLayouts, .fuzzyRetroflex, .pinyinLookup, .katakanaEnglish])`。C 宿主将 `host.h` 的 `VIME_PREF_*` 组合后传给 `configure` 的 `value`。Android 继续传 `setPreferences`，读取 `engineJSON()` 中的 `bool`。每次传完整配置。

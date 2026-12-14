@@ -95,6 +95,11 @@ static void test_host_integration(const char *demo_vdict) {
         out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
     }
     {
+        auto bytes = vime::ExclusionList::encode_table({"去北京交通广播"}, {});
+        std::ofstream out(tmp / "PredictionBlocklist.bin", std::ios::binary);
+        out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
+    }
+    {
         auto bytes = vime::ExclusionList::encode_table({"한글"}, {});
         std::ofstream out(tmp / "PredictionBlocklistKorean.bin", std::ios::binary);
         out.write(reinterpret_cast<const char *>(bytes.data()), std::streamsize(bytes.size()));
@@ -284,6 +289,63 @@ static void test_host_integration(const char *demo_vdict) {
     send("select", "", 0, 0, token, VIME_STALE);
     CHECK(!contains(rad_off, "\"text\":\"你\"") && contains(rad_off, "\"text\":\"urener\""));
     send("clearComposition");
+
+    // Inline emoji share the same displayed indices on the strip and in the grid.
+    auto single = send("type", "xian");
+    CHECK(contains(single, "⏩") && !contains(send("expandedCandidates", "", 4), "⏩"));
+    send("clearComposition");
+    auto hello = send("type", "nihao");
+    CHECK(contains(hello, "🙋") && hello.find("👋") < hello.find("尼号") && hello.find("尼号") < hello.find("🙋"));
+    CHECK(!contains(send("expandedCandidates", "", 5), "🙋"));
+    CHECK(contains(send("select", "", 4, 0, revision(hello)), "\"insert\":\"尼号\""));
+    hello = send("type", "nihao");
+    CHECK(contains(send("select", "", 3, 0, revision(hello)), "\"insert\":\"👋\""));
+    send("type", "nihao");
+    CHECK(!contains(send("setCaret", "", 2), "👋"));
+    send("clearComposition");
+
+    // Context can come from the editor or from consecutive local selections.
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    auto transport = [&]() {
+        send("type", "jiaotong");
+        return send("select");
+    };
+    auto first = [](const std::string &frame, const std::string &word) {
+        return contains(frame, "\"candidates\":[{\"text\":\"" + word + "\"");
+    };
+    CHECK(first(transport(), "运输"));
+    send("type", "jiaotong");
+    send("setLeftContext", "前往上海jiaotong");
+    auto contextual = send("select");
+    CHECK(first(contextual, "大学") && contains(contextual, "\"text\":\"运输\""));
+    CHECK(contains(send("select", "", 0, 0, revision(contextual)), "\"insert\":\"大学\""));
+    send("type", "shanghai");
+    auto city = send("select");
+    CHECK(first(city, "交通"));
+    auto line = send("select", "", 0, 0, revision(city));
+    CHECK(first(line, "大学") && contains(line, "\"insert\":\"交通\""));
+    send("select", "", 0, 0, revision(city), VIME_STALE);
+    CHECK(contains(send("select", "", 0, 0, revision(line)), "\"insert\":\"大学\""));
+    send("setLeftContext", "上海");
+    send("backspace");
+    CHECK(first(transport(), "运输"));
+    send("setLeftContext", "上海。");
+    CHECK(first(transport(), "运输"));
+    send("setLeftContext", "北京");
+    auto radio = transport();
+    CHECK(first(radio, "运输") && contains(radio, "\"text\":\"广播\""));
+    send("setLeftContext", "去北京");
+    CHECK(!contains(transport(), "\"text\":\"广播\""));
+    send("setLeftContext", "上海");
+    send("hostChanged");
+    CHECK(first(transport(), "运输"));
+    send("setLeftContext", "上海");
+    send("privateInput", "", 1);
+    CHECK(contains(transport(), "\"candidates\":[]"));
+    send("privateInput", "", 0);
+    CHECK(first(transport(), "运输"));
+    send("configure", "", 0);
+    CHECK(contains(transport(), "\"candidates\":[]"));
 
     // Korean word boundaries, next-word selection and privacy.
     send("startInput");

@@ -151,7 +151,10 @@ struct vime_host {
             highlighted.reset();
         }
         preferences = bits;
-        if (!(bits & VIME_PREF_SUGGESTIONS)) next_suggestions.clear();
+        if (!(bits & VIME_PREF_SUGGESTIONS)) {
+            next_suggestions.clear();
+            chinese_tail.clear();
+        }
         explicit_script = true;
         live = bits & VIME_PREF_LIVE;
         if (tail.active() && traditional != bool(bits & script_bit(chinese))) {
@@ -174,6 +177,8 @@ struct vime_host {
     bool explicit_date = false;
     bool learning_suppressed = false;
     std::string left_context;
+    // Separate from model input: local selections can precede the editor's next snapshot.
+    std::string chinese_tail;
     KatakanaEnglishTable katakana_english;
     PinyinFalseFriendsTable false_friends;
     RadicalTable radical_table;
@@ -228,17 +233,64 @@ struct vime_host {
         return false;
     }
 
+    // Up to eight scalars, even if the editor sent a whole document.
+    static std::string context_tail(std::string_view input) {
+        size_t i = input.size();
+        for (unsigned n = 0; i && n < 8; ++n) {
+            --i;
+            while (i && (static_cast<unsigned char>(input[i]) & 0xc0) == 0x80) --i;
+        }
+        input.remove_prefix(i);
+        const auto line = input.find_last_of("\r\n\t");
+        if (line != input.npos) input.remove_prefix(line + 1);
+        return std::string(input);
+    }
+
+    void refine_chinese_suggestions(std::string_view anchor) {
+        // Match only complete anchors, within the last uninterrupted run of Han characters.
+        if (chinese_tail.size() <= anchor.size()) return;
+        std::u32string chars;
+        if (!decode(chinese_tail, chars)) return;
+        const auto start = std::find_if_not(chars.rbegin(), chars.rend(), ideograph).base();
+        std::u32string_view suffix(start, chars.end());
+        std::vector<std::string> matches;
+        auto collect = [](void *raw, const char *word, const char *, uint32_t cost) {
+            // language_pack.py uses 1000 * log(10^8) for a frequency of one or unknown.
+            if (cost < 18421) static_cast<std::vector<std::string> *>(raw)->emplace_back(word);
+        };
+        while (!suffix.empty()) {
+            const auto prefix = encode(suffix);
+            if (prefix.size() <= anchor.size()) return;
+            vime_lookup(dict.get(), VIME_ZH, prefix.c_str(), 1, 8, collect, &matches);
+            if (!matches.empty()) break;
+            suffix.remove_prefix(1);
+        }
+        // Promote just one agreement between the longest matching phrase and the
+        // last word. For 我 + 想 this favors 要 over the phrase-only continuation 我.
+        auto &out = next_suggestions;
+        for (const auto &word : matches) {
+            auto hit = std::find(out.begin(), out.end(), word);
+            if (hit == out.end()) continue;
+            std::rotate(out.begin(), hit, hit + 1);
+            return;
+        }
+        // A phrase-only continuation may fill an empty slot, never displace a word.
+        if (out.size() < 8) {
+            for (const auto &word : matches) {
+                if (suggestion_blocked(word, chinese_tail)) continue;
+                out.push_back(word);
+                break;
+            }
+        }
+    }
+
     void refresh_suggestions(std::string_view anchor) {
         next_suggestions.clear();
         suggestion_revision = 0;
         if (private_input || !(preferences & VIME_PREF_SUGGESTIONS) || composing() || anchor.empty()) return;
-        std::string combined = left_context + std::string(anchor);
-        std::u32string ctx_chars;
-        std::string tail_ctx;
-        if (decode(combined, ctx_chars)) {
-            if (ctx_chars.size() > 8) ctx_chars.erase(ctx_chars.begin(), ctx_chars.end() - 8);
-            tail_ctx = encode(ctx_chars);
-        }
+        std::string combined = active() == 0 ? chinese_tail : context_tail(left_context);
+        combined += anchor;
+        const auto tail_ctx = context_tail(combined);
         struct Collect {
             const vime_host *host;
             std::string_view tail_ctx;
@@ -256,6 +308,8 @@ struct vime_host {
             vime_japanese_next(dict.get(), key.c_str(), 16, accept, &ctx);
         } else if (active() == 0) {
             vime_lookup(dict.get(), VIME_ZH, key.c_str(), 1, 16, accept, &ctx);
+            chinese_tail = tail_ctx;
+            refine_chinese_suggestions(anchor);
         }
         if (active() == 2) {
             korean_next.visit(anchor, [&](const std::string &word) { accept(&ctx, word.c_str(), "", 0); });
@@ -437,7 +491,7 @@ struct vime_host {
             }
         }
 
-        // Chinese inline emoji suggestions at slot 3 (4th position).
+        // Keep emoji available, but reserve early positions for plausible text alternatives.
         if (active() == 0 && composing() && caret_at_end(s) && !items.empty()) {
             std::u32string keys;
             decode(vime_chinese_keys(s), keys);
@@ -452,15 +506,23 @@ struct vime_host {
                     emoji_list.push_back(std::move(sym));
                 }
             };
+            bool promote_first = false;
             for (size_t k = 0; k < std::min<size_t>(3, items.size()) && emoji_list.size() < 3; ++k) {
                 if (!items[k].overlay && key_count && items[k].consumed == key_count &&
-                    !items[k].text.empty() && static_cast<unsigned char>(items[k].text[0]) >= 0x80)
+                    !items[k].text.empty() && static_cast<unsigned char>(items[k].text[0]) >= 0x80) {
                     collect_emoji(items[k].text);
+                    constexpr auto ambiguous = VIME_INITIALS | VIME_SPELLING | VIME_FUZZY |
+                                               VIME_COMPLETION | VIME_MIXED_ENGLISH;
+                    if (k == 0 && !emoji_list.empty() && !(items[k].flags & ambiguous)) {
+                        std::u32string word;
+                        promote_first = decode(items[k].text, word) && word.size() > 1;
+                    }
+                }
             }
-            if (!emoji_list.empty()) {
-                size_t pos = std::min<size_t>(3, items.size());
-                for (auto &sym : emoji_list)
-                    items.insert(items.begin() + pos++, DisplayItem{true, 0, std::move(sym), "", 0, VIME_LITERAL, ""});
+            for (size_t i = 0; i < emoji_list.size(); ++i) {
+                // One exact lead emoji may follow three words. Keep eight words before the rest.
+                const size_t pos = std::min(items.size(), i == 0 && promote_first ? 3u : 8 + i);
+                items.insert(items.begin() + pos, DisplayItem{true, 0, std::move(emoji_list[i]), "", 0, VIME_LITERAL, ""});
             }
         }
 
@@ -503,6 +565,7 @@ struct vime_host {
         learning_suppressed = false;
         commit_matches = false;
         next_suggestions.clear();
+        chinese_tail.clear();
         suggestion_revision = 0;
         last_reading.clear();
         original_selection.clear();
@@ -513,7 +576,10 @@ struct vime_host {
     vime_status privacy(bool enabled) {
         if (private_input == enabled) return VIME_OK;
         calibration.clear();
-        if (enabled) sent_message.forget();
+        if (enabled) {
+            sent_message.forget();
+            left_context.clear();
+        }
         reset();
         if (!enabled && !store) {
             vime_store *opened = nullptr;
@@ -894,6 +960,8 @@ struct vime_host {
             original_selection.clear();
             calibration.clear();
             if (cmd == "deleteStepsBegin") {
+                chinese_tail.clear();
+                next_suggestions.clear();
                 deletion.begin(s, composing());
                 if (active() == 3) reset();
             }
@@ -990,10 +1058,19 @@ struct vime_host {
         }
         if (cmd == "hostChanged" || cmd == "setLeftContext") {
             if (cmd == "hostChanged") {
+                chinese_tail.clear();
                 next_suggestions.clear();
                 if (pending_learning(s)) learning_suppressed = true;
             }
-            if (cmd == "setLeftContext") left_context = private_input ? std::string{} : std::string(text);
+            if (cmd == "setLeftContext") {
+                left_context = private_input ? std::string{} : std::string(text);
+                if (active() == 0 && (preferences & VIME_PREF_SUGGESTIONS)) {
+                    std::string_view before(left_context);
+                    std::string_view preedit(vime_preedit(s));
+                    if (before.ends_with(preedit)) before.remove_suffix(preedit.size());
+                    chinese_tail = context_tail(before);
+                }
+            }
             commit_matches = !last_reading.empty() && receipt && !inserted.empty() && !composing() &&
                              std::string_view(text).ends_with(inserted);
             if (!commit_matches) last_reading.clear();
@@ -1069,6 +1146,7 @@ struct vime_host {
             }
             receipt = 0;
             inserted.clear();
+            chinese_tail.clear();
             decoder_commit.clear();
             last_reading.clear();
             commit_matches = false;
@@ -1143,6 +1221,7 @@ struct vime_host {
             auto status = vime_backspace(s);
             if (status == VIME_OUT_OF_RANGE && active() == 0 && composing()) return VIME_OK;
             if (status == VIME_OUT_OF_RANGE && !composing()) {
+                chinese_tail.clear();
                 edits.remove(1);
                 return VIME_OK;
             }

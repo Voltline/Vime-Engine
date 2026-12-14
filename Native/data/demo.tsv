@@ -8,6 +8,15 @@ zh	hai	还	2
 zh	shi	世	3
 zh	jie	界	3
 zh	shi jie	世界	1
+zh	shang hai	上海	1
+zh	jiao tong	交通	1
+zh	shang hai jiao tong	上海交通	2
+zh	jiao tong yun shu	交通运输	2
+zh	jiao tong da xue	交通大学	3
+zh	shang hai jiao tong tai	上海交通台	3
+zh	shang hai jiao tong da xue	上海交通大学	4
+zh	bei jing jiao tong guang bo	北京交通广播	3
+zh	bei jing jiao tong da xue	北京交通大学	18421
 zh	xi	西	2
 zh	an	安	2
 zh	xian	先	2
@@ -30,6 +39,9 @@ ja	き	木	2
 jpinyin	としょかん	図書館	3456	tushuguan
 jpinyin	にほん	日本	3000	riben
 emoji	ねこ	🐈	1
+emoji	你好	👋	1
+emoji	你好	🙋	2
+emoji	先	⏩	1
 emoji	cat	🐈	1
 emoji	catface	🐱	2
 jaNext	は	は	3	0	0
