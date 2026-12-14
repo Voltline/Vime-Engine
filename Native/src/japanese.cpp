@@ -1106,7 +1106,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
             if (wc != UINT32_MAX) {
                 if (wc <= 6500u) has_whole = true;
                 const uint32_t oc = (!has_ascii_in_kana && input.kana.size() <= 12) ? best_cost_for(original_utf8) : UINT32_MAX;
-                const uint32_t baseline = oc == UINT32_MAX ? 12000u : std::min<uint32_t>(oc, 12000u);
+                const uint32_t unknown_base = std::min<uint32_t>(12000u, uint32_t(var_kana.size() * 3600u));
+                const uint32_t baseline = oc == UINT32_MAX ? unknown_base : std::min<uint32_t>(oc, unknown_base);
                 gain = std::max(gain, double(int64_t(baseline) - int64_t(wc)) / 500.0);
             }
         }
@@ -1125,7 +1126,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                     if (olen <= 12)
                         oc = best_cost_for(encode(std::u32string_view(input.kana).substr(start, olen)));
                 }
-                const uint32_t baseline = oc == UINT32_MAX ? 12000u : std::min<uint32_t>(oc, 12000u);
+                const uint32_t unknown_base = std::min<uint32_t>(12000u, uint32_t((end - start) * 3200u));
+                const uint32_t baseline = oc == UINT32_MAX ? unknown_base : std::min<uint32_t>(oc, unknown_base);
                 gain = std::max(gain, double(int64_t(baseline) - int64_t(sc)) / 500.0);
             }
         }
@@ -1315,10 +1317,11 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
     };
     std::vector<Admitted> admitted;
     std::unordered_set<std::string> admitted_readings;
-    size_t remaining_after_admission = 6;
+    size_t remaining_after_admission = 3;
     const double orig_norm = double(std::max<size_t>(3, input.kana.size()));
 
     for (size_t q = 0; q < variants.size() && q < 24; ++q) {
+        if (admitted_readings.size() >= 2) break;
         if (!admitted_readings.empty()) {
             if (remaining_after_admission == 0) break;
             --remaining_after_admission;

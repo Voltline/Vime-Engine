@@ -765,11 +765,11 @@ struct Composition {
                 if (std::any_of(visible.begin(), visible.end(), [&](const Path &p) {
                         return p.text == corr.text;
                     })) continue;
-                const size_t pos = corr.leads ? lead_pos++ : std::min(tail_pos++, visible.size());
-                if (!corr.leads && pos <= lead_pos) continue;
+                const size_t pos = corr.leads ? lead_pos++ : std::min(std::max(tail_pos, lead_pos), visible.size());
+                if (corr.leads) tail_pos = std::max(tail_pos + 1, lead_pos);
+                else tail_pos = pos + 1;
                 visible.insert(visible.begin() + std::min(pos, visible.size()),
                                Path{corr.cost, std::move(corr.text), std::move(corr.reading), VIME_SPELLING});
-                if (corr.leads) ++tail_pos;
             }
         }
         return visible;

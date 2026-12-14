@@ -413,13 +413,13 @@ int main(int argc, char **argv) {
         } else if (op < 92) {
             if (op == 87) {
                 const char *r = vime_host_send(host.get(), "toggleEnglish", 0, 0, "", 0);
-                auto [st, _] = check_resp(step, "toggleEnglish", r);
-                if (st == VIME_OK) in_english_toggle = !in_english_toggle;
+                check_resp(step, "toggleEnglish", r);
             } else if (op == 88) {
+                const bool was_en = in_english_toggle;
                 check_resp(step, "togglePrimaryVariant", vime_host_send(host.get(), "togglePrimaryVariant", 0, 0, "", 0));
+                if (was_en && !in_english_toggle && cur.lang == 1) cur.layout = 0;
             } else {
                 cur = modes[rng() % std::size(modes)];
-                in_english_toggle = false;
                 check_resp(step, "setMode", vime_host_send(host.get(), "setMode", cur.lang, cur.layout, "", 0));
                 if (cur.lang == 0 && cur.layout == 2) {
                     check_resp(step, "shuangpinScheme", vime_host_send(host.get(), "shuangpinScheme", 0, 0, schemes[rng() % 6], 0));
