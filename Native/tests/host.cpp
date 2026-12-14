@@ -903,4 +903,44 @@ int main(int argc, char **argv) {
     auto nf4 = send("type", "nihao");
     CHECK(contains(nf4, "\"candidates\":[{\"text\":\"你好\""));
     send("configure", "", 8);
+
+    // Stage 4: Japanese number form order & VIME_PREF_NO_JA_NUMBERS.
+    send("startInput");
+    send("setMode", "", 1, 0);
+    send("configure", "", 0);
+    auto ja_num = send("type", "123");
+    auto pos_kanji = ja_num.find("\"百二十三\"");
+    auto pos_reading = ja_num.find("\"一二三\"");
+    CHECK(pos_kanji != std::string::npos && pos_reading != std::string::npos && pos_kanji < pos_reading);
+    send("clearComposition");
+    send("configure", "", VIME_PREF_NO_JA_NUMBERS);
+    auto ja_no_num = send("type", "123");
+    CHECK(!contains(ja_no_num, "\"百二十三\"") && !contains(ja_no_num, "\"一二三\""));
+
+    // Stage 4: VIME_MIXED_ENGLISH decoupled from VIME_PREF_KATAKANA; replaceLastKana preserves prefix.
+    send("startInput");
+    send("setMode", "", 1, 0);
+    send("configure", "", 0);
+    CHECK(contains(send("type", "GitHubha"), "\"text\":\"GitHubは\""));
+    send("clearComposition");
+    send("type", "be-toka");
+    CHECK(contains(send("replaceLastKana", "が"), "\"preedit\":\"べーとが\""));
+    send("clearComposition");
+    send("type", "ATka");
+    CHECK(contains(send("replaceLastKana", "が"), "\"preedit\":\"ATが\""));
+
+    // Stage 4: PinyinKanjiLookup keeps raw Latin preedit, 1-letter backspace, Enter raw commit, clears on empty.
+    send("startInput");
+    send("setMode", "", 1, 0);
+    send("configure", "", VIME_PREF_PINYIN_KANJI | VIME_PREF_LIVE);
+    auto pk = send("type", "tushuguan");
+    CHECK(contains(pk, "\"preedit\":\"tushuguan\"") && contains(pk, "\"text\":\"図書館\""));
+    auto pk_bs = send("backspace");
+    CHECK(contains(pk_bs, "\"preedit\":\"tushugua\""));
+    for (int i = 0; i < 8; ++i) send("backspace");
+    CHECK(contains(send("type", "ka"), "\"preedit\":\"か\""));
+    send("clearComposition");
+    send("type", "tushuguan");
+    CHECK(contains(send("enter"), "\"insert\":\"tushuguan\""));
+    send("configure", "", 0);
 }

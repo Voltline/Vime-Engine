@@ -53,7 +53,14 @@ Map spellings() {
     group(U"tw", U'と', U"ぁぃぅぇぉ"); group(U"dw", U'ど', U"ぁぃぅぇぉ");
     group(U"kw", U'く', U"ぁぃぅぇぉ"); group(U"gw", U'ぐ', U"ぁぃぅぇぉ");
     result[U"wi"] = U"うぃ"; result[U"we"] = U"うぇ"; result[U"ye"] = U"いぇ";
+    result[U"yi"] = U"い";
     result[U"wyi"] = U"ゐ"; result[U"wye"] = U"ゑ"; result[U"wu"] = U"う";
+    group(U"q", U'く', U"ぁぃ ぇぉ"); group(U"qy", U'く'); group(U"qw", U'く', U"ぁぃぅぇぉ");
+    group(U"fw", U'ふ', U"ぁぃぅぇぉ"); group(U"sw", U'す', U"ぁぃぅぇぉ"); group(U"zw", U'ず', U"ぁぃぅぇぉ");
+    for (std::u32string prefix : {U"x", U"l"}) {
+        group(prefix + U"w", U'ぅ', U" ぃ ぇぉ");
+        result[prefix + U"wa"] = U"ゎ";
+    }
     result[U"-"] = U"ー"; result[U"xn"] = U"ん";
     return result;
 }
@@ -96,6 +103,23 @@ bool has_pinyin_medial(std::string_view text) {
     for (auto pair : {"ia", "ie", "io", "ua", "ue", "uo"})
         if (text.find(pair) != text.npos) return true;
     return false;
+}
+
+bool romaji_cannot_spell(std::u32string_view kana) {
+    size_t end = kana.size();
+    while (end > 0 && is_ascii_letter(kana[end - 1])) --end;
+    for (size_t i = 0; i < end; ++i)
+        if (is_ascii_letter(kana[i])) return true;
+    const size_t tail_len = kana.size() - end;
+    if (tail_len <= 1) return false;
+    if (tail_len == 2) {
+        const auto a = kana[end], b = kana[end + 1];
+        if (b == U'y' || b == U'h' || b == U'w' || b == U'Y' || b == U'H' || b == U'W') return false;
+        const bool is_ts = (a == U't' || a == U'T') && (b == U's' || b == U'S');
+        const bool is_xt_lt = (a == U'x' || a == U'X' || a == U'l' || a == U'L') && (b == U't' || b == U'T');
+        return !is_ts && !is_xt_lt;
+    }
+    return true;
 }
 
 // Expand geminated on'yomi ending in っ (e.g. 察: さっ -> さつ) to recover
@@ -141,9 +165,15 @@ bool transcribe(KanaInput &input, bool romaji) {
         char32_t next = i + 1 < keys.size() ? keys[i + 1] : 0;
         if (c == U'n' && vowels.find(next) == vowels.npos) {
             pending_n = !next;
-            // "nn" can become "n + na" on the next key. Reparse that suffix.
-            if (next == U'\'' || (next == U'n' && (i + 2 == keys.size() ||
-                vowels.find(keys[i + 2]) == vowels.npos))) ++i;
+            // "n'" and "nn'" end ん before a vowel (kan'i, kann'i).
+            // "nn" becomes "ん + n-row" unless followed by another non-vowel or end.
+            if (next == U'\'') {
+                ++i;
+            } else if (next == U'n' && i + 2 < keys.size() && keys[i + 2] == U'\'') {
+                i += 2;
+            } else if (next == U'n' && (i + 2 == keys.size() || vowels.find(keys[i + 2]) == vowels.npos)) {
+                ++i;
+            }
             emit(U"ん", ++i);
             continue;
         }
@@ -318,21 +348,35 @@ bool valid_date(uint32_t date) {
            day >= 1 && int(day) <= month_length(date / 10000, month);
 }
 
-static std::string date_text(uint32_t date, int delta, bool slash = false) {
+static int weekday_index(int y, int m, int d) {
+    static constexpr int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 3) --y;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+static std::vector<std::string> date_texts(uint32_t date, int delta) {
     int year = int(date / 10000), month = int(date / 100 % 100), day = int(date % 100) + delta;
-    if (day > month_length(year, month)) {
-        day = 1;
+    while (day > month_length(year, month)) {
+        day -= month_length(year, month);
         if (++month > 12) { ++year; month = 1; }
-    } else if (!day) {
+    }
+    while (day < 1) {
         if (!--month) { --year; month = 12; }
-        day = month_length(year, month);
+        day += month_length(year, month);
     }
-    if (slash) {
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%04d/%02d/%02d", year, month, day);
-        return buf;
+    static constexpr std::string_view jp_wdays[] = {"日", "月", "火", "水", "木", "金", "土"};
+    char slash[24];
+    std::snprintf(slash, sizeof(slash), "%04d/%02d/%02d", year, month, day);
+    const std::string jp = std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
+    const std::string mdw = std::to_string(month) + "月" + std::to_string(day) + "日(" +
+                            std::string(jp_wdays[size_t(weekday_index(year, month, day) % 7)]) + ")";
+    std::vector<std::string> out{jp, slash, mdw};
+    const int ymd = year * 10000 + month * 100 + day;
+    if (ymd >= 20190501) {
+        const std::string reiwa = year == 2019 ? "元年" : std::to_string(year - 2018) + "年";
+        out.push_back("令和" + reiwa + std::to_string(month) + "月" + std::to_string(day) + "日");
     }
-    return std::to_string(year) + "年" + std::to_string(month) + "月" + std::to_string(day) + "日";
+    return out;
 }
 
 // Group by powers of ten thousand without parsing into a fixed-size integer.
@@ -388,7 +432,10 @@ static std::vector<std::string> unit_forms(std::u32string_view kana) {
     size_t first = 0;
     while (first < kana.size() && japanese_digit(kana[first])) ++first;
     if (first == kana.size() || kana.size() - first > 10) return {};
-    auto found = units.find(encode(kana.substr(first)));
+    std::u32string normalized_unit(kana.substr(first));
+    for (char32_t &c : normalized_unit)
+        if (c == U'-' || c == U'－' || c == U'‐') c = U'ー';
+    auto found = units.find(encode(normalized_unit));
     if (found == units.end()) return {};
     auto prefix = encode(kana.substr(0, first));
     std::vector<std::string> results;
@@ -396,8 +443,8 @@ static std::vector<std::string> unit_forms(std::u32string_view kana) {
     return results;
 }
 
-std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
-                                         uint32_t options, uint32_t date) {
+std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const KanaInput &input,
+                                              uint32_t options, uint32_t date, bool pinyin_context) {
     std::vector<JapaneseChoice> result;
     if (input.keys.empty()) return result;
     const auto reading = encode(input.kana);
@@ -443,7 +490,7 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
         if (valid_pinyin && !normalized.empty() && normalized.size() <= max_reading) {
             check_primary();
             const bool whole = primary_whole;
-            const bool strong = has_umlaut || has_strong_pinyin_clue(normalized) ||
+            const bool strong = pinyin_context || has_umlaut || has_strong_pinyin_clue(normalized) ||
                                 leaves_letters_in_kana(input.kana);
             const bool pinyin_final = !whole && normalized.find("ian") != normalized.npos;
             const bool pinyin_medial = !whole && has_pinyin_medial(normalized);
@@ -613,40 +660,49 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                 }
             }
 
-            // Stage E: two-word pinyin compound (e.g. jingjiwenti -> 経済問題).
-            if (pinyin_added() == 0 && strong && normalized.size() >= 6 && normalized.size() <= 24) {
-                struct WordCopy { uint32_t cost; std::string text; std::string rdg; };
-                std::vector<WordCopy> combined;
-                for (size_t split = normalized.size() - 2; split >= 2; --split) {
-                    auto left = std::string_view(normalized).substr(0, split);
-                    auto right = std::string_view(normalized).substr(split);
-                    std::vector<WordCopy> left_words, right_words;
-                    dict.lookup(jpinyin, left, false, false, [&](const Word &w) {
-                        if (w.text.size() >= 6)
-                            left_words.push_back({w.cost, std::string(w.text), std::string(w.reading)});
-                        return left_words.size() < 4;
-                    });
-                    if (left_words.empty()) continue;
-                    dict.lookup(jpinyin, right, false, false, [&](const Word &w) {
-                        if (w.text.size() >= 6)
-                            right_words.push_back({w.cost, std::string(w.text), std::string(w.reading)});
-                        return right_words.size() < 4;
-                    });
-                    if (right_words.empty()) continue;
-                    for (const auto &lw : left_words) {
-                        for (const auto &rw : right_words) {
-                            combined.push_back({lw.cost + rw.cost, lw.text + rw.text, lw.rdg + rw.rdg});
+            // Stage E: 2..4-word pinyin compound (e.g. jingjiwenti -> 経済問題).
+            if (pinyin_added() == 0 && high_tier && normalized.size() >= 6 && normalized.size() <= 36) {
+                struct WordPath { uint32_t cost; uint8_t words; std::string text; std::string rdg; };
+                std::vector<std::vector<WordPath>> dp(normalized.size() + 1);
+                dp[0].push_back({0, 0, {}, {}});
+                for (size_t i = 0; i < normalized.size(); ++i) {
+                    if (dp[i].empty()) continue;
+                    for (size_t end = i + 2; end <= normalized.size() && end - i <= max_reading; ++end) {
+                        auto span = std::string_view(normalized).substr(i, end - i);
+                        std::vector<WordPath> hits;
+                        dict.lookup(jpinyin, span, false, false, [&](const Word &w) {
+                            if (w.text.size() >= 6)
+                                hits.push_back({w.cost, 1, std::string(w.text), std::string(w.reading)});
+                            return hits.size() < 4;
+                        });
+                        if (hits.empty()) continue;
+                        for (const auto &prev : dp[i]) {
+                            if (prev.words >= 4) continue;
+                            for (const auto &h : hits) {
+                                WordPath next{prev.cost + h.cost, uint8_t(prev.words + 1),
+                                              prev.text + h.text, prev.rdg + h.rdg};
+                                auto &slot = dp[end];
+                                slot.push_back(std::move(next));
+                            }
+                        }
+                        if (dp[end].size() > 6) {
+                            std::partial_sort(dp[end].begin(), dp[end].begin() + 6, dp[end].end(),
+                                              [](const WordPath &a, const WordPath &b) {
+                                return std::tie(a.cost, a.words, a.text) < std::tie(b.cost, b.words, b.text);
+                            });
+                            dp[end].resize(6);
                         }
                     }
                 }
-                if (!combined.empty()) {
-                    std::sort(combined.begin(), combined.end(), [](const WordCopy &a, const WordCopy &b) {
-                        return std::tie(a.cost, a.text) < std::tie(b.cost, b.text);
+                if (!dp.back().empty()) {
+                    std::sort(dp.back().begin(), dp.back().end(), [](const WordPath &a, const WordPath &b) {
+                        return std::tie(a.cost, a.words, a.text) < std::tie(b.cost, b.words, b.text);
                     });
-                    for (auto &c : combined) {
+                    for (auto &c : dp.back()) {
                         if (pinyin_added() >= 5u) break;
-                        push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
-                                    c.cost, pinyin_added());
+                        if (c.words >= 2)
+                            push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
+                                        c.cost, pinyin_added());
                     }
                     if (pinyin_added() > 0) has_high_pinyin = true;
                 }
@@ -688,21 +744,22 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
         }
     }
 
-    // Predictive completion for an unfinished trailing romaji consonant
-    // (e.g. nanim -> 何も, gakk -> 学校, arigat -> ありがとう, konnichih -> こんにちは).
-    if (!has_high_pinyin && input.kana.size() >= 3) {
+    // Predictive completion for short kana or an unfinished trailing romaji consonant.
+    if (!has_high_pinyin && input.kana.size() >= 2) {
         size_t tail = 0;
         while (tail < input.kana.size() && tail < 2 &&
                is_ascii_lower(input.kana[input.kana.size() - 1 - tail])) {
             ++tail;
         }
         const size_t settled_len = input.kana.size() - tail;
-        if (tail > 0 && settled_len >= 2 &&
+        if (tail > 0 && settled_len >= 1 &&
             std::all_of(input.kana.begin(), input.kana.begin() + std::ptrdiff_t(settled_len), is_pure_hiragana)) {
             const auto settled = encode(std::u32string_view(input.kana).substr(0, settled_len));
             const auto pending = std::u32string(std::u32string_view(input.kana).substr(settled_len));
             const auto &table = romaji_table();
             std::vector<std::string> prefixes;
+            const bool allow_geminate = input.kana[settled_len - 1] != U'っ' && pending.size() == 1 &&
+                                        std::u32string_view(U"aiueon").find(pending[0]) == std::u32string_view::npos;
             auto add_stem = [&](const std::u32string &stem) {
                 for (char32_t v : std::u32string_view(U"aiueo")) {
                     auto it = table.find(stem + v);
@@ -710,6 +767,11 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                     std::string p = settled + encode(it->second);
                     if (std::find(prefixes.begin(), prefixes.end(), p) == prefixes.end())
                         prefixes.push_back(std::move(p));
+                    if (allow_geminate) {
+                        std::string gp = settled + "っ" + encode(it->second);
+                        if (std::find(prefixes.begin(), prefixes.end(), gp) == prefixes.end())
+                            prefixes.push_back(std::move(gp));
+                    }
                 }
             };
             add_stem(pending);
@@ -736,13 +798,43 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                         ++added;
                 }
             }
+        } else if (tail == 0 && input.kana.size() <= 6 &&
+                   std::all_of(input.kana.begin(), input.kana.end(), is_pure_hiragana)) {
+            struct Entry { uint32_t cost; std::string text; std::string rdg; };
+            std::vector<Entry> pool;
+            size_t scanned = 0;
+            dict.lookup(VIME_JA, reading, false, true, [&](const Word &w) {
+                ++scanned;
+                if (w.reading.size() > reading.size() && w.cost <= 5200)
+                    pool.push_back({w.cost, std::string(w.text), std::string(w.reading)});
+                return scanned < 32;
+            });
+            std::sort(pool.begin(), pool.end(), [](const Entry &a, const Entry &b) {
+                return std::tie(a.cost, a.text) < std::tie(b.cost, b.text);
+            });
+            size_t added = 0;
+            for (auto &e : pool) {
+                if (added >= 3u) break;
+                if (push_unique(std::move(e.text), std::move(e.rdg), VIME_COMPLETION, e.cost, 6 + added))
+                    ++added;
+            }
         }
     }
 
-    if (date && (reading == "きょう" || reading == "あした" || reading == "きのう")) {
-        const int delta = reading == "きのう" ? -1 : reading == "あした" ? 1 : 0;
-        result.push_back({date_text(date, delta), reading, VIME_CALENDAR, 5000, 2});
-        result.push_back({date_text(date, delta, true), reading, VIME_CALENDAR, 5001, 3});
+    if (date) {
+        static constexpr std::pair<std::string_view, int> rel_days[] = {
+            {"きょう", 0}, {"ほんじつ", 0}, {"あした", 1}, {"あす", 1}, {"みょうにち", 1},
+            {"あさって", 2}, {"きのう", -1}, {"さくじつ", -1}, {"おととい", -2}
+        };
+        for (auto [rdg, delta] : rel_days) {
+            if (reading != rdg) continue;
+            size_t dr = 2;
+            for (auto &dt : date_texts(date, delta)) {
+                push_unique(std::move(dt), reading, VIME_CALENDAR, 5000 + uint32_t(dr), dr);
+                ++dr;
+            }
+            break;
+        }
     }
     if (std::all_of(input.keys.begin(), input.keys.end(), japanese_digit)) {
         std::u32string wide, narrow, numerals;
@@ -776,21 +868,79 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
         }
         if (auto half = to_halfwidth_katakana(input.kana); !half.empty())
             result.push_back({std::move(half), reading, VIME_LITERAL, 16000, 8});
-        if (options & VIME_MIXED_ENGLISH)
+        const bool unspellable = !has_high_pinyin && input.keys.size() >= 2 &&
+                                 std::all_of(input.keys.begin(), input.keys.end(),
+                                             [](char32_t c) { return is_ascii_lower(c) || japanese_digit(c); }) &&
+                                 romaji_cannot_spell(input.kana);
+        if (unspellable) {
+            check_primary();
+            const size_t base_rank = primary_whole ? 1u : 0u;
+            push_unique(original, original, VIME_LITERAL, 12000, base_rank);
+            if (!original.empty() && original[0] >= 'a' && original[0] <= 'z') {
+                std::string cap(original);
+                cap[0] -= 'a' - 'A';
+                push_unique(std::move(cap), original, VIME_LITERAL, 12100, base_rank + 1);
+            }
+        } else if (options & VIME_MIXED_ENGLISH) {
             result.push_back({original, original, VIME_LITERAL, 18000, 9});
+        }
         if (auto wide = to_fullwidth_ascii(input.keys); !wide.empty())
             result.push_back({std::move(wide), original, VIME_LITERAL, 19000, 10});
     }
     return result;
 }
 
+std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput &input,
+                                         uint32_t options, uint32_t date) {
+    return supplemental_impl(dict, input, options, date, false);
+}
+
 std::vector<JapaneseChoice> supplemental_prefix(const Dictionary &dict, const KanaInput &input,
                                                 uint32_t consumed_keys, uint32_t options,
-                                                uint32_t date) {
+                                                uint32_t date, bool pinyin_context) {
     if (!consumed_keys || consumed_keys == input.keys.size())
-        return supplemental(dict, input, options, date);
+        return supplemental_impl(dict, input, options, date, pinyin_context);
     KanaInput prefix;
     if (!slice_kana_input(input, consumed_keys, prefix)) return {};
-    return supplemental(dict, prefix, options, date);
+    return supplemental_impl(dict, prefix, options, date, pinyin_context);
+}
+
+std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dictionary &dict,
+                                                                       const KanaInput &input,
+                                                                       uint32_t options,
+                                                                       bool pinyin_context) {
+    std::vector<std::pair<JapaneseChoice, uint32_t>> out;
+    if (!(options & VIME_PINYIN_KANJI) || input.keys.size() < 4) return out;
+    std::string normalized;
+    normalized.reserve(input.keys.size());
+    bool has_umlaut = false;
+    for (char32_t c : input.keys) {
+        if (c >= U'a' && c <= U'z') normalized += char(c);
+        else if (c == U'ü' || c == U'Ü') { normalized += 'v'; has_umlaut = true; }
+        else return out;
+    }
+    const bool not_romaji = pinyin_context || has_umlaut || has_strong_pinyin_clue(normalized) ||
+                            romaji_cannot_spell(input.kana);
+    if (!not_romaji) return out;
+    for (size_t len = std::min(normalized.size() - 1, max_reading); len >= 2; --len) {
+        auto prefix = std::string_view(normalized).substr(0, len);
+        std::vector<JapaneseChoice> matches;
+        dict.lookup(jpinyin, prefix, false, false, [&](const Word &word) {
+            if (!pinyin_context && word.text.size() < 6) return true;
+            if (std::any_of(matches.begin(), matches.end(), [&](const auto &m) { return m.text == word.text; }))
+                return true;
+            matches.push_back({std::string(word.text), std::string(word.reading), VIME_PINYIN_KANJI,
+                               word.cost, matches.size()});
+            return matches.size() < 4;
+        });
+        if (!matches.empty()) {
+            std::sort(matches.begin(), matches.end(), [](const JapaneseChoice &a, const JapaneseChoice &b) {
+                return std::tie(a.cost, a.text) < std::tie(b.cost, b.text);
+            });
+            for (auto &m : matches) out.emplace_back(std::move(m), uint32_t(len));
+            break;
+        }
+    }
+    return out;
 }
 } // namespace vime

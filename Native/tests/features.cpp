@@ -36,6 +36,8 @@ static void test_templates() {
     CHECK(vime::phrase_template::expand("{date:yyyy年M月d日(E)}", tm, true) == "2026年12月13日(日)");
     CHECK(vime::phrase_template::expand("{date:yyyy年M月d日(EEEE)} {time:a h:mm}", tm, false) ==
           "2026年12月13日(星期日) 上午 9:05");
+    CHECK(vime::phrase_template::expand("{date:L月d日(E)} {time:K時m分} {date:G}", tm, true) ==
+          "12月13日(日) 9時5分 令和");
     CHECK(vime::phrase_template::expand("{unknown} {date:}", tm, false) == "{unknown} {date:}");
 }
 
@@ -415,10 +417,81 @@ static void test_host_integration(const char *demo_vdict) {
     CHECK(sent.generation_context(t0 + std::chrono::seconds(6)).empty());
 }
 
+static void test_stage4_features(const char *dict_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_stage4_feat_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    const fs::path local_dict = dir / "demo.vdict";
+    fs::copy_file(dict_path, local_dict, fs::copy_options::overwrite_existing);
+    {
+        std::ofstream ff(dir / "PinyinFalseFriends.tsv");
+        ff << "図書館\t图书馆\t本屋\tほんや\n";
+    }
+    const fs::path store_path = dir / "personal.vusr";
+    {
+        vime_store *raw = nullptr;
+        CHECK(vime_store_open(store_path.c_str(), &raw) == VIME_OK);
+        vime_user_event ev[] = {
+            {1, VIME_JA, VIME_REGISTERED, "ほしねこ", "ほしねこ", "星猫", 1}
+        };
+        uint32_t applied = 0;
+        CHECK(vime_store_apply(raw, ev, 1, &applied) == VIME_OK && applied == 1);
+        vime_store_close(raw);
+    }
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open_with_store(local_dict.c_str(), dir.c_str(), store_path.c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, 0);
+        CHECK(raw);
+        std::string json = raw;
+        CHECK(json.starts_with("{\"status\":0,"));
+        return json;
+    };
+    send("startInput");
+    send("privateInput", "", 0);
+    send("setMode", "", 1, 0);
+    send("configure", "", VIME_PREF_PINYIN_KANJI);
+    send("setDate", "", 20260331);
+
+    // DIFF-030: ima includes both HH:MM and H時M分; asu includes Reiwa date.
+    auto ima = send("type", "ima");
+    CHECK(contains(ima, ":") && contains(ima, "時") && contains(ima, "分"));
+    send("clearComposition");
+    auto asu = send("type", "asu");
+    CHECK(contains(asu, "2026年4月1日") && contains(asu, "令和8年4月1日"));
+    send("clearComposition");
+
+    // DIFF-028: VIME_REGISTERED user word participates in multi-word Japanese sentence DP.
+    auto reg_dp = send("type", "kyouhahoshineko");
+    CHECK(contains(reg_dp, "\"text\":\"今日は星猫\"") || contains(reg_dp, "今日は星猫"));
+    send("clearComposition");
+
+    // DIFF-031: false-friend overlay commits with remaining keys when segmented.
+    auto seg_ff = send("type", "tushuguanxyz");
+    CHECK(contains(seg_ff, "\"text\":\"本屋\""));
+    size_t idx = 0;
+    size_t scan = seg_ff.find("\"candidates\":[");
+    bool selected = false;
+    while ((scan = seg_ff.find("{\"text\":", scan)) != std::string::npos) {
+        if (seg_ff.compare(scan + 8, 8, "\"本屋\"") == 0) {
+            auto res = send("select", "", int(idx));
+            CHECK(contains(res, "\"insert\":\"本屋\"") && contains(res, "\"preedit\":\"xyz\""));
+            selected = true;
+            break;
+        }
+        ++idx;
+        scan += 8;
+    }
+    CHECK(selected);
+    fs::remove_all(dir);
+}
+
 int main(int argc, char **argv) {
     CHECK(argc == 2);
     test_templates();
     test_katakana_english();
     test_exclusions_unit();
     test_host_integration(argv[1]);
+    test_stage4_features(argv[1]);
 }

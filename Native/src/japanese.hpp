@@ -42,7 +42,11 @@ std::vector<JapaneseChoice> supplemental(const Dictionary &dict, const KanaInput
                                          uint32_t options, uint32_t date);
 std::vector<JapaneseChoice> supplemental_prefix(const Dictionary &dict, const KanaInput &input,
                                                 uint32_t consumed_keys, uint32_t options,
-                                                uint32_t date);
+                                                uint32_t date, bool pinyin_context = false);
+std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dictionary &dict,
+                                                                       const KanaInput &input,
+                                                                       uint32_t options,
+                                                                       bool pinyin_context = false);
 bool transcribe(KanaInput &input, bool romaji);
 // The keys left after deleting the last kana shown. Romaji still being
 // typed loses one letter; a finished kana goes whole, the rest of its

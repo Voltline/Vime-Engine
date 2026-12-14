@@ -63,8 +63,11 @@ struct Frame {
         states.insert(std::lower_bound(states.begin(), states.end(), path), std::move(path));
         if (states.size() > width) states.pop_back();
     }
-    void finish_japanese() {
-        for (const auto &state : states) {
+    void finish_japanese(const Dictionary &dictionary) {
+        std::vector<Path> finished = states;
+        for (auto &state : finished) state.cost += dictionary.transition(state.right, 0);
+        std::stable_sort(finished.begin(), finished.end());
+        for (const auto &state : finished) {
             if (std::none_of(paths.begin(), paths.end(), [&](const auto &p) { return p.text == state.text; }))
                 paths.push_back(state);
             if (paths.size() == beam) break;
@@ -201,6 +204,8 @@ struct Composition {
     std::vector<Path> choices;
     // Kept with the composition so restoring a selection also restores its scope.
     std::vector<Path> scoped_choices;
+    std::vector<std::pair<Path, uint32_t>> jpinyin_prefixes;
+    bool pinyin_context = false;
     uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
     std::string suffix(uint32_t consumed) const {
@@ -386,7 +391,8 @@ struct Composition {
         return n && frames[n].separator ? n - 1 : n;
     }
 
-    void extend(const Dictionary &dictionary, uint32_t language, char32_t key, const KanaInput *input = nullptr) {
+    void extend(const Dictionary &dictionary, uint32_t language, char32_t key, const KanaInput *input = nullptr,
+                const Personal *store = nullptr) {
         const size_t width = key < 128 ? 1 : key < 0x800 ? 2 : key < 0x10000 ? 3 : 4;
         frames.push_back({separator(language, key), frames.back().byte_end + width, {}});
         if (frames.back().separator) return;
@@ -401,6 +407,14 @@ struct Composition {
                         frames.back().connect(dictionary, prefix, word);
                     return true;
                 });
+                if (store) {
+                    for (const auto &word : store->query(VIME_JA, std::string(query))) {
+                        if (!(word.flags & VIME_REGISTERED)) continue;
+                        for (const auto &prefix : paths)
+                            frames.back().connect(dictionary, prefix,
+                                                  {VIME_JA, query, query, word.text, 2500u, 0}, VIME_REGISTERED);
+                    }
+                }
             }
             if (frames.back().states.empty() && japanese_symbol(key)) {
                 const auto &prev = frames[size() - 1];
@@ -415,8 +429,8 @@ struct Composition {
                 while (start && end - start < 32) {
                     const auto c = input->keys[start - 1];
                     if (japanese_digit(c)) { --start; continue; }
-                    if (!(options & VIME_MIXED_ENGLISH) || !((c >= U'a' && c <= U'z') ||
-                                                          (c >= U'A' && c <= U'Z'))) break;
+                    if (!((options & VIME_MIXED_ENGLISH) || (c >= U'a' && c <= U'z')) ||
+                        !((c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z'))) break;
                     --start;
                 }
                 for (size_t i = size(); i > 0 && start < end; --i) {
@@ -446,17 +460,29 @@ struct Composition {
                     if (!span_digits && !has_upper && !has_digit && (span_len < 2 || span_len > 20)) continue;
                     uint32_t cost = span_digits ? 1000u : 18000u;
                     bool found_latin = false;
-                    if (!span_digits && !has_digit) {
+                    if (!span_digits && !has_digit && (options & VIME_MIXED_ENGLISH)) {
                         dictionary.lookup(latin, {lower_buf, span_len}, false, false, [&](const Word &word) {
                             cost = has_upper ? 4000u : 3000u + word.cost;
                             found_latin = true;
                             return false;
                         });
                     }
-                    // Do not let an unknown all-lowercase romaji substring outscore multi-word Japanese.
                     if (!span_digits && !found_latin) {
-                        if (!has_upper && !has_digit) continue;
-                        cost = 12000u + uint32_t(span_len * 500u);
+                        const bool has_unconverted_ascii = i - 1 < input->kana.size() &&
+                            std::any_of(input->kana.begin() + std::ptrdiff_t(i - 1), input->kana.end(),
+                                        [](char32_t ch) {
+                                            return (ch >= U'a' && ch <= U'z') || (ch >= U'A' && ch <= U'Z');
+                                        });
+                        if (!has_upper && !has_unconverted_ascii) continue;
+                        if (!has_upper && !has_digit) {
+                            const bool unconverted_ascii = i - 1 < input->kana.size() && span_len >= 2 &&
+                                std::all_of(input->kana.begin() + std::ptrdiff_t(i - 1), input->kana.end(),
+                                            [](char32_t ch) { return ch >= U'a' && ch <= U'z'; });
+                            if (!unconverted_ascii) continue;
+                            cost = 18000u + uint32_t(span_len * 1500u);
+                        } else {
+                            cost = 12000u + uint32_t(span_len * 500u);
+                        }
                     }
                     auto literal = encode(std::u32string_view(input->keys).substr(begin, span_len));
                     for (const auto &prefix : prefixes)
@@ -464,7 +490,7 @@ struct Composition {
                                               span_digits ? VIME_LITERAL : VIME_MIXED_ENGLISH);
                 }
             }
-            frames.back().finish_japanese();
+            frames.back().finish_japanese(dictionary);
             return;
         }
         uint64_t required = 0;
@@ -701,19 +727,30 @@ struct Composition {
         // A lone, unmatched kana in a contracted range remains unconvertible.
         if (end == 1 && end < input.kana.size() && visible.empty() && !japanese_digit(input.kana[0]))
             return visible;
-        for (auto &extra : supplemental_prefix(dictionary, input, input.ends[end], options, date)) {
+        for (auto &extra : supplemental_prefix(dictionary, input, input.ends[end], options, date,
+                                               end == input.kana.size() ? pinyin_context : false)) {
             if (std::any_of(visible.begin(), visible.end(), [&](const auto &item) {
                 return item.text == extra.text;
             })) continue;
-            visible.insert(visible.begin() + std::min(extra.rank, visible.size()),
+            size_t rank = extra.rank;
+            if (extra.flags == VIME_LITERAL && extra.cost >= 12000 && rank == 0 &&
+                !visible.empty() && visible[0].cost < 12000) {
+                rank = 1;
+            }
+            visible.insert(visible.begin() + std::min(rank, visible.size()),
                            Path{extra.cost, std::move(extra.text), std::move(extra.reading), extra.flags});
         }
         return visible;
     }
 
-    vime_status reshape(const Dictionary &dictionary, uint32_t language, std::u32string keys) {
+    vime_status reshape(const Dictionary &dictionary, uint32_t language, std::u32string keys,
+                        const Personal *store = nullptr) {
         KanaInput next;
         next.keys = std::move(keys);
+        if (language == VIME_ROMAJI && !(options & VIME_MIXED_ENGLISH)) {
+            for (char32_t &c : next.keys)
+                if (c >= U'A' && c <= U'Z') c += U'a' - U'A';
+        }
         if (!transcribe(next, language == VIME_ROMAJI)) return VIME_INVALID_INPUT;
         size_t common = 0;
         while (japanese && common < next.kana.size() && common < japanese->kana.size() &&
@@ -730,9 +767,19 @@ struct Composition {
         raw.swap(normalized);
         try {
             for (size_t i = common; i < next.kana.size(); ++i)
-                extend(dictionary, VIME_JA, next.kana[i], &next);
+                extend(dictionary, VIME_JA, next.kana[i], &next, store);
             choices = japanese_choices(dictionary, next, size());
             scoped_choices.clear();
+            jpinyin_prefixes.clear();
+            const bool has_full_pinyin = std::any_of(choices.begin(), choices.end(), [](const Path &p) {
+                return (p.flags & VIME_PINYIN_KANJI) != 0;
+            });
+            if (!has_full_pinyin) {
+                for (auto &[item, len] : pinyin_prefix_choices(dictionary, next, options, pinyin_context)) {
+                    jpinyin_prefixes.emplace_back(
+                        Path{item.cost, std::move(item.text), std::move(item.reading), item.flags}, len);
+                }
+            }
         } catch (...) {
             raw.swap(normalized);
             frames.resize(common + 1);
@@ -744,7 +791,7 @@ struct Composition {
     }
 
     vime_status append(const Dictionary &dictionary, uint32_t language, std::string_view text, uint32_t elapsed = 100,
-                       bool editing = false) {
+                       bool editing = false, const Personal *store = nullptr) {
         if (text.empty() || text.size() > 4 * max_input) return VIME_INVALID_INPUT;
         std::u32string keys;
         if (!decode(text, keys) || input_size() + keys.size() > max_input) return VIME_INVALID_INPUT;
@@ -757,7 +804,7 @@ struct Composition {
         }
         if (language == VIME_JA || language == VIME_ROMAJI) {
             if (japanese) keys.insert(0, japanese->keys);
-            return reshape(dictionary, language, std::move(keys));
+            return reshape(dictionary, language, std::move(keys), store);
         }
         bool boundary = !size() || frames.back().separator;
         for (char32_t c : keys) {
@@ -995,6 +1042,11 @@ struct vime_session {
                 const auto &paths = i == composition.size() ? composition.choices :
                                     range ? composition.scoped_choices : composition.frames[i].paths;
                 if (callback(paths, consumed)) return;
+                if (i == composition.size() && !range) {
+                    for (const auto &[path, pconsumed] : composition.jpinyin_prefixes) {
+                        if (pconsumed <= limit && callback(std::span<const Path>(&path, 1), pconsumed)) return;
+                    }
+                }
                 if (range) return;
             }
             return;
@@ -1411,13 +1463,74 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
         jamo += korean_plain[qwerty.find(char(key))];
         return matches(VIME_KOREAN, encode(jamo));
     }
-    if (s->language == VIME_ROMAJI && c.japanese && !c.japanese->keys.empty()) {
-        KanaInput next;
-        next.keys = c.japanese->keys;
-        next.keys.append(held.begin(), held.end());
-        next.keys += key;
-        if (!transcribe(next, true)) return true;
-        return next.kana.empty() || next.kana.back() <= 127 || matches(VIME_JA, encode(next.kana));
+    if (s->language == VIME_ROMAJI) {
+        static const auto romaji_syllables = [] {
+            std::unordered_set<std::string> set;
+            for (std::string_view base : {"a","i","u","e","o","nn","n'","ya","yu","yo","ye","yi",
+                                          "wa","wi","wu","we","wo","wyi","wye","wha","whi","whu","whe","who"})
+                set.emplace(base);
+            for (char ch : std::string_view("kgsztdnhbpmrfvjqclx")) {
+                for (char v : std::string_view("aiueo")) {
+                    set.emplace(std::string{ch, v});
+                    set.emplace(std::string{ch, 'y', v});
+                }
+            }
+            for (std::string_view head : {"sh","ch","ts","th","dh","wh","kw","gw","tw","dw","fw","qw","sw","zw","lw","xw","cy"}) {
+                for (char v : std::string_view("aiueo")) set.emplace(std::string(head) + v);
+            }
+            for (std::string_view small : {"tu","tsu","ka","ke","ya","yu","yo","wa","n"}) {
+                set.emplace(std::string("l") + std::string(small));
+                set.emplace(std::string("x") + std::string(small));
+            }
+            return set;
+        }();
+        static const auto romaji_prefixes = [] {
+            std::unordered_set<std::string> pfx;
+            for (const auto &w : romaji_syllables)
+                for (size_t k = 1; k <= w.size(); ++k) pfx.emplace(w.substr(0, k));
+            return pfx;
+        }();
+        std::string full;
+        if (c.japanese) {
+            for (char32_t ch : c.japanese->keys) {
+                if ((ch >= U'a' && ch <= U'z') || ch == U'-' || ch == U'\'' || ch == U'ー')
+                    full.push_back(ch == U'ー' ? '-' : char(ch));
+                else return true;
+            }
+        }
+        full.append(held);
+        std::vector<bool> reachable(full.size() + 1, false);
+        reachable[0] = true;
+        auto is_letter = [](char ch) { return ch >= 'a' && ch <= 'z'; };
+        constexpr std::string_view vowels = "aiueo", not_doubled = "aiueon", not_after_n = "aiueoyn'";
+        for (size_t idx = 0; idx < full.size(); ++idx) {
+            if (!reachable[idx]) continue;
+            const char ch = full[idx];
+            if (!is_letter(ch)) { reachable[idx + 1] = true; continue; }
+            for (size_t len = 1; len <= 4 && idx + len <= full.size(); ++len)
+                if (romaji_syllables.contains(full.substr(idx, len))) reachable[idx + len] = true;
+            if (idx + 1 < full.size()) {
+                const char next = full[idx + 1];
+                if (next == ch && not_doubled.find(ch) == not_doubled.npos) reachable[idx + 1] = true;
+                if (ch == 'n' && not_after_n.find(next) == not_after_n.npos) reachable[idx + 1] = true;
+            }
+        }
+        std::vector<std::string> tails;
+        for (size_t start = 0; start <= full.size(); ++start) {
+            if (!reachable[start]) continue;
+            auto tail = full.substr(start);
+            if (tail.empty() || romaji_prefixes.contains(tail)) tails.push_back(std::move(tail));
+        }
+        if (tails.empty()) return true;
+        const char next_key = char(key);
+        for (const auto &tail : tails) {
+            if (romaji_prefixes.contains(tail + next_key)) return true;
+            if (tail.size() == 1 && tail[0] == next_key && not_doubled.find(next_key) == not_doubled.npos)
+                return true;
+            if (tail == "n" && std::string_view("aiueoy").find(next_key) == std::string_view::npos)
+                return true;
+        }
+        return false;
     }
     std::string prefix;
     if (s->language == VIME_ENGLISH && c.english) prefix = c.english->prefix;
@@ -1850,11 +1963,11 @@ vime_status vime_set_script(vime_session *s, uint32_t script) {
 vime_status vime_reconvert(vime_session *s, const char *surface) {
     if (!s || !surface || s->composition.size()) return VIME_INVALID_ARGUMENT;
     return guarded([&]() -> vime_status {
+        std::u32string decoded;
+        if (std::string_view(surface).size() > 4 * max_input || !decode(surface, decoded) || decoded.size() > 30)
+            return VIME_INVALID_INPUT;
         auto keys = retype(*s->dictionary, s->language == VIME_ROMAJI ? uint32_t(VIME_JA) : s->language, surface);
         if (keys.empty() && chinese_layout(s->language)) {
-            std::u32string decoded;
-            if (std::string_view(surface).size() > 4 * max_input || !decode(surface, decoded))
-                return VIME_INVALID_INPUT;
             for (auto script : {VIME_SIMPLIFIED, VIME_TRADITIONAL}) {
                 const auto normalized = convert(*s->dictionary, surface, script);
                 keys = retype(*s->dictionary, s->language, normalized);
@@ -2024,7 +2137,8 @@ vime_status vime_type(vime_session *session, const char *keys, size_t length) {
         if (session->language == VIME_ENGLISH) return session->english_input({keys, length}, false);
         if (session->composition.caret || (session->composition.options & VIME_DISPLAY_READING))
             return session->edit({keys, length}, false);
-        auto status = session->composition.append(*session->dictionary, session->language, {keys, length});
+        auto status = session->composition.append(*session->dictionary, session->language, {keys, length},
+                                                  100, false, session->store.get());
         if (status == VIME_OK) session->changed();
         return status;
     });
@@ -2112,7 +2226,7 @@ vime_status vime_backspace(vime_session *session) {
     });
     if (buffer.japanese && !buffer.caret) return guarded([&] {
         auto keys = backspace_keys(*buffer.japanese, session->language == VIME_ROMAJI);
-        auto status = buffer.reshape(*session->dictionary, session->language, std::move(keys));
+        auto status = buffer.reshape(*session->dictionary, session->language, std::move(keys), session->store.get());
         if (status == VIME_OK) session->changed();
         return status;
     });
@@ -2299,6 +2413,7 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         Composition next;
         next.options = old.options;
         next.date = old.date;
+        next.pinyin_context = old.pinyin_context || (old.japanese && (path->flags & VIME_PINYIN_KANJI));
         if (!remaining.empty()) {
             for (auto lock : old.locks) {
                 if (lock.begin < consumed) continue;
@@ -2308,7 +2423,7 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                 next.constrain(std::move(lock));
             }
             auto status = next.append(*session->dictionary, session->language, remaining, 100,
-                                      old.caret.has_value());
+                                      old.caret.has_value(), session->store.get());
             if (status != VIME_OK) return status;
         }
         auto text = session->render(*path);

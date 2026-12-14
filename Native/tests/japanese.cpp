@@ -1,5 +1,6 @@
 #include "japanese.hpp"
 #include "kana.hpp"
+#include "presentation.hpp"
 #include "vime/vime.h"
 #include <algorithm>
 #include <cstdio>
@@ -414,6 +415,135 @@ void test_full_dictionary(const char *dict_path, const char *cache_dir) {
     vime_session_destroy(s);
     vime_dictionary_close(d);
 }
+
+void test_stage4_demo(const char *dict_path) {
+    vime_dictionary *d = nullptr;
+    CHECK(vime_dictionary_map(dict_path, &d) == VIME_OK);
+    vime_session *s = nullptr;
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+
+    // DIFF-025: lowercase ASCII when VIME_MIXED_ENGLISH is off, nn' -> ん, q*/fw*/sw*/zw*/yi/xw*.
+    CHECK(vime_set_options(s, 0) == VIME_OK);
+    type(s, "Kana");
+    CHECK(std::string_view(vime_preedit(s)) == "かな");
+    vime_reset(s);
+    type(s, "kann'i");
+    CHECK(std::string_view(vime_preedit(s)) == "かんい");
+    for (auto [rom, expected] : std::vector<std::pair<std::string_view, std::string_view>>{
+             {"qa", "くぁ"}, {"qi", "くぃ"}, {"qe", "くぇ"}, {"qo", "くぉ"},
+             {"qwa", "くぁ"}, {"fwa", "ふぁ"}, {"swa", "すぁ"}, {"zwa", "ずぁ"},
+             {"yi", "い"}, {"xwa", "ゎ"}, {"pa-sento", "%"}}) {
+        vime_reset(s);
+        type(s, rom);
+        if (rom == "pa-sento") CHECK(has_candidate(s, expected, 16));
+        else CHECK(std::string_view(vime_preedit(s)) == expected);
+    }
+
+    // DIFF-026: KeyHitCorrection romajiPrior via vime::plausible_key.
+    vime_reset(s);
+    CHECK(vime::plausible_key(s, "", U'k'));
+    CHECK(vime::plausible_key(s, "k", U'a'));
+    CHECK(vime::plausible_key(s, "ky", U'o'));
+    CHECK(!vime::plausible_key(s, "ky", U'p'));
+    CHECK(!vime::plausible_key(s, "sh", U'p'));
+    CHECK(vime::plausible_key(s, "t", U't'));
+    CHECK(vime::plausible_key(s, "n", U'k'));
+    type(s, "ky");
+    CHECK(vime::plausible_key(s, "", U'o'));
+    CHECK(!vime::plausible_key(s, "", U'p'));
+
+    // DIFF-027: short kana completion & unspellable literal fallback without VIME_MIXED_ENGLISH.
+    vime_reset(s);
+    type(s, "kon");
+    CHECK(has_candidate(s, "こんにちは", 16));
+    vime_reset(s);
+    type(s, "gak");
+    CHECK(has_candidate(s, "学校", 16));
+    vime_reset(s);
+    type(s, "nih");
+    CHECK(has_candidate(s, "日本", 16));
+    vime_reset(s);
+    type(s, "xyz");
+    CHECK(has_candidate(s, "xyz", 4));
+
+    // DIFF-030: relative date rollover, Reiwa era, weekdays, and all 9 readings.
+    vime_reset(s);
+    CHECK(vime_set_date(s, 20260331) == VIME_OK);
+    for (auto [rom, expected] : std::vector<std::pair<std::string_view, std::string_view>>{
+             {"kyou", "2026年3月31日"},
+             {"honjitsu", "令和8年3月31日"},
+             {"ashita", "2026年4月1日"},
+             {"asu", "4月1日(水)"},
+             {"asatte", "2026年4月2日"},
+             {"ototoi", "2026年3月29日"},
+             {"sakujitsu", "2026/03/30"}}) {
+        vime_reset(s);
+        type(s, rom);
+        CHECK(has_candidate(s, expected, 12));
+    }
+
+    // DIFF-031: 3-word jpinyin compound and segmented prefix fallback on demo.vdict.
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
+    type(s, "ribentushuguanriben");
+    CHECK(has_candidate(s, "日本図書館日本", 8));
+    vime_reset(s);
+    type(s, "tushuguanxyz");
+    CHECK(has_candidate(s, "図書館", 8));
+    bool found_prefix = false;
+    for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+        auto c = get(s, i);
+        if (std::string_view(c.text) == "図書館") {
+            CHECK(c.consumed == 9);
+            const char *commit = nullptr;
+            CHECK(vime_select(s, c.revision, c.index, &commit) == VIME_OK);
+            CHECK(std::string_view(commit) == "図書館");
+            CHECK(std::string_view(vime_preedit(s)) == "xyz");
+            found_prefix = true;
+            break;
+        }
+    }
+    CHECK(found_prefix);
+
+    vime_session_destroy(s);
+    vime_dictionary_close(d);
+}
+
+void test_stage4_full(const char *dict_path, const char *cache_dir) {
+    vime_dictionary *d = nullptr;
+    CHECK(vime_dictionary_map_cached(dict_path, cache_dir, &d) == VIME_OK);
+    vime_session *s = nullptr;
+    CHECK(vime_session_create(d, VIME_ROMAJI, &s) == VIME_OK);
+
+    // DIFF-027: mixed English works without VIME_PINYIN_KANJI.
+    CHECK(vime_set_options(s, VIME_MIXED_ENGLISH) == VIME_OK);
+    type(s, "GitHubde");
+    CHECK(std::string_view(get(s, 0).text) == "GitHubで");
+
+    // DIFF-031: 2-word jpinyin compound and segmented prefix lookup on full dictionary.
+    vime_reset(s);
+    CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
+    type(s, "jingjiwenti");
+    CHECK(has_candidate(s, "経済問題", 8));
+    vime_reset(s);
+    type(s, "jingjiwentixyz");
+    CHECK(has_candidate(s, "経済問題", 8) || has_candidate(s, "経済", 8));
+
+    // DIFF-032: KeyboardReconversionTests (preserved ー in 生ビール, length cap <= 30).
+    vime_reset(s);
+    CHECK(vime_reconvert(s, "今日は天気がいい") == VIME_OK);
+    CHECK(std::string_view(vime_preedit(s)) == "きょうはてんきがいい");
+    vime_reset(s);
+    CHECK(vime_reconvert(s, "生ビール") == VIME_OK);
+    CHECK(std::string_view(vime_preedit(s)) == "なまびーる");
+    vime_reset(s);
+    std::string too_long;
+    for (int i = 0; i < 31; ++i) too_long += "あ";
+    CHECK(vime_reconvert(s, too_long.c_str()) == VIME_INVALID_INPUT);
+
+    vime_session_destroy(s);
+    vime_dictionary_close(d);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -426,7 +556,11 @@ int main(int argc, char **argv) {
     test_width_and_numbers();
     test_n_alternatives();
     test_demo_session_and_prefix(argv[1]);
-    if (argc >= 3) test_full_dictionary(argv[2], argc >= 4 ? argv[3] : nullptr);
+    test_stage4_demo(argv[1]);
+    if (argc >= 3) {
+        test_full_dictionary(argv[2], argc >= 4 ? argv[3] : nullptr);
+        test_stage4_full(argv[2], argc >= 4 ? argv[3] : nullptr);
+    }
     std::printf("japanese tests passed%s\n", argc >= 3 ? " (demo + full dict)" : " (demo)");
     return 0;
 }

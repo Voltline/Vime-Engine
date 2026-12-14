@@ -139,6 +139,55 @@ std::string convert(const Dictionary &dict, std::string_view text, uint32_t scri
     return result;
 }
 
+static std::string keep_written_japanese_kana(std::string_view surface, std::string_view reading) {
+    std::u32string chars, spoken;
+    if (!decode(surface, chars) || !decode(reading, spoken) || chars.empty() || spoken.empty()) return {};
+    auto is_kana = [](char32_t c) {
+        return (c >= U'ぁ' && c <= U'ゖ') || (c >= U'ァ' && c <= U'ヶ') || c == U'ー';
+    };
+    struct Run { bool kana; std::u32string text; };
+    std::vector<Run> runs;
+    for (char32_t c : chars) {
+        const bool k = is_kana(c);
+        if (!runs.empty() && runs.back().kana == k) runs.back().text.push_back(c);
+        else runs.push_back({k, {c}});
+    }
+    if (std::none_of(runs.begin(), runs.end(), [](const Run &r) { return r.kana; })) return {};
+    auto to_hira = [](char32_t c) -> char32_t {
+        return (c >= U'ァ' && c <= U'ヶ') ? char32_t(c - 0x60) : c;
+    };
+    auto matches = [](char32_t written, char32_t said) {
+        return written == said ||
+               (written == U'ー' && std::u32string_view(U"あいうえおぁぃぅぇぉ").find(said) != std::u32string_view::npos);
+    };
+    auto align = [&](auto &self, size_t run_idx, size_t pos, std::u32string &out) -> bool {
+        if (run_idx == runs.size()) return pos == spoken.size();
+        if (runs[run_idx].kana) {
+            std::u32string written;
+            written.reserve(runs[run_idx].text.size());
+            for (char32_t c : runs[run_idx].text) written.push_back(to_hira(c));
+            if (pos + written.size() > spoken.size()) return false;
+            for (size_t k = 0; k < written.size(); ++k)
+                if (!matches(written[k], spoken[pos + k])) return false;
+            const size_t saved = out.size();
+            out.append(written);
+            if (self(self, run_idx + 1, pos + written.size(), out)) return true;
+            out.resize(saved);
+            return false;
+        }
+        for (size_t end = pos + 1; end <= spoken.size(); ++end) {
+            const size_t saved = out.size();
+            out.append(spoken, pos, end - pos);
+            if (self(self, run_idx + 1, end, out)) return true;
+            out.resize(saved);
+        }
+        return false;
+    };
+    std::u32string result;
+    if (!align(align, 0, 0, result)) return {};
+    return encode(result);
+}
+
 RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::string_view text, bool reading) {
     if (language == VIME_SHUANGPIN && dict.uses_scheme()) {
         auto phonetic = retype_scored(dict, VIME_ZH, text, true);
@@ -183,6 +232,9 @@ RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::strin
                 auto it = std::find_if(best[j].begin(), best[j].end(), [&](const Match &entry) {
                     return entry.right == right;
                 });
+                std::string piece_key;
+                if (!reading && japanese && prefix.find("ー") != prefix.npos)
+                    piece_key = keep_written_japanese_kana(prefix, word.key);
                 for (const auto &prev : best[i]) {
                     auto cost = prev.cost + word.cost;
                     if (japanese) {
@@ -192,13 +244,30 @@ RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::strin
                     if (it != best[j].end() && it->cost <= cost) continue;
                     auto keys = prev.keys;
                     if (reading && language == VIME_ZH && !keys.empty()) keys += ' ';
-                    keys += reading ? word.reading : word.key;
+                    keys += !piece_key.empty() ? std::string_view(piece_key)
+                                               : (reading ? word.reading : word.key);
                     if (it == best[j].end())
                         it = best[j].emplace(it, Match{cost, right, prev.words + 1, std::move(keys)});
                     else *it = Match{cost, right, prev.words + 1, std::move(keys)};
                 }
                 return true;
             });
+            if (j == i + 1 && language == VIME_JA) {
+                std::u32string cp;
+                if (decode(prefix, cp) && cp.size() == 1 &&
+                    ((cp[0] >= U'ぁ' && cp[0] <= U'ゖ') || (cp[0] >= U'ァ' && cp[0] <= U'ヶ') || cp[0] == U'ー')) {
+                    const char32_t h = (cp[0] >= U'ァ' && cp[0] <= U'ヶ') ? char32_t(cp[0] - 0x60) : cp[0];
+                    const std::string piece = encode(std::u32string_view(&h, 1));
+                    auto it = std::find_if(best[j].begin(), best[j].end(), [](const Match &e) { return e.right == 0; });
+                    for (const auto &prev : best[i]) {
+                        const auto cost = prev.cost + 14000u + dict.transition(prev.right, 0);
+                        if (it != best[j].end() && it->cost <= cost) continue;
+                        if (it == best[j].end())
+                            it = best[j].emplace(it, Match{cost, 0, prev.words + 1, prev.keys + piece});
+                        else *it = Match{cost, 0, prev.words + 1, prev.keys + piece};
+                    }
+                }
+            }
             if (!longer) break;
         }
     }
