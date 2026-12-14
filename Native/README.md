@@ -446,8 +446,10 @@ simlease history --agent vime-native-host --limit 2
 - 每条命令返回一帧，会话保存最新一帧并据此回答预编辑、候选、键帽和标点，候选随命令同步发布。候选令牌带列表代次，展开面板另有代次，旧列表的触摸不产生编辑。
 - 选词帧带 `learningRevision` 时，键盘应用编辑后调用 `finishLearningFeedback`：输入框左侧以上屏文字结尾才确认学习，否则发送拒绝。确认编号默认存在 App Group 的 `vime.native.learningEventID`。私密输入框把 `allowsLearning` 设为 `false`，宿主既不学习也不给联想。没有个人库时只是不确认学习，联想照常。
 - 模型重排沿用键盘自带的中文、日语模型：中文由 `setChineseLanguageModel` 开关，日语跟随 `updateIntelligence` 的排序模式，形码和粤拼不重排。每次按键后在模型队列打分，300 毫秒内返回且期间没有新按键才重排。顺序按旧会话的规则定：词典顺序作先验，每下移一位扣 `placePenalty` 对数概率（中文 1.0，日语 0.05）。结果以整级代价调整交给宿主，避开词典代价与 256 倍模型分的量纲差。重排前列表上的点击按文字映射到新位置。
-- 天地人用 `typeCheonjiin`、`endCheonjiinCycle` 和 `typeCheonjiinPunctuation`。日语没有片假名模式，`supportsPrimaryVariant` 为 `false`。
-- 系统文本替换与联系人、选区再转换、模型生成的下一词联想尚未接入。
+- 天地人用 `typeCheonjiin`、`endCheonjiinCycle` 和 `typeCheonjiinPunctuation`。日语 `togglePrimaryVariant` 切换片假名模式：预编辑、首选和回车都是片假名。假名键盘的连按、浊音和小写经 `replaceLastKana` 交给宿主的 `replaceLastKana` 命令重建读音。
+- 系统文本替换与联系人沿用键盘已经填好的 `ChineseSystemLexicon` 和 `JapaneseSystemShortcuts`：它们变化后，下一条命令前由 `NativeEngine` 以 `systemLexicon` 交给宿主，只存内存。中文全拼和双拼按整段拼音匹配，替换排最前，联系人排在前两个词之后；日语按整段假名匹配。
+- 选区再转换需要设置 `selectedTextProvider`。宿主按表记反查读音，任何中文布局都不必切回全拼；未设置时日语和全拼改为键入读音。
+- 中文开启模型时，上屏后由 `ChineseModelSuggestions` 重排词典联想并补上模型自己的下一词，0.12 秒内返回且期间没有新命令才以 `setSuggestions` 替换列表。
 
 ```sh
 VIME_TEST_PACK=/path/to/all.vdict swift test --disable-automatic-resolution --filter NativeInputSessionTests
