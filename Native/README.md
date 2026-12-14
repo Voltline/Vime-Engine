@@ -439,6 +439,22 @@ simlease history --agent vime-native-host --limit 2
 
 运行脚本通过 `simlease` 租用模拟器。仅安装本次随机包名的应用，分别在首次启动和重启后验证中文中间编辑、双拼、九宫格、日语分段上屏、韩语退格、英文直输及多次切换输入框。退出时卸载应用并归还设备。输入框与引擎在同一进程，键盘扩展与其他应用之间的远程代理时序仍需单独验证。
 
+### iOS 键盘会话
+
+`VimeCore` 在 Apple 平台链接 `VimeNative`，用 [NativeInputSession](../Sources/VimeCore/Native/NativeInputSession.swift) 实现键盘的 `KeyboardInputSession`。一个键盘进程建一个 [NativeEngine](../Sources/VimeCore/Native/NativeEngine.swift)，持有词库、个人库和宿主；每种输入语言各建一个会话，轮流使用这个宿主，切到哪个会话就由它重新设定语言、布局和偏好。
+
+- 每条命令返回一帧，会话保存最新一帧并据此回答预编辑、候选、键帽和标点，候选随命令同步发布。候选令牌带列表代次，展开面板另有代次，旧列表的触摸不产生编辑。
+- 选词帧带 `learningRevision` 时，键盘应用编辑后调用 `finishLearningFeedback`：输入框左侧以上屏文字结尾才确认学习，否则发送拒绝。确认编号默认存在 App Group 的 `vime.native.learningEventID`。私密输入框把 `allowsLearning` 设为 `false`，宿主既不学习也不给联想。没有个人库时只是不确认学习，联想照常。
+- 模型重排沿用键盘自带的中文、日语模型：中文由 `setChineseLanguageModel` 开关，日语跟随 `updateIntelligence` 的排序模式，形码和粤拼不重排。每次按键后在模型队列打分，300 毫秒内返回且期间没有新按键才重排。顺序按旧会话的规则定：词典顺序作先验，每下移一位扣 `placePenalty` 对数概率（中文 1.0，日语 0.05）。结果以整级代价调整交给宿主，避开词典代价与 256 倍模型分的量纲差。重排前列表上的点击按文字映射到新位置。
+- 天地人用 `typeCheonjiin`、`endCheonjiinCycle` 和 `typeCheonjiinPunctuation`。日语没有片假名模式，`supportsPrimaryVariant` 为 `false`。
+- 系统文本替换与联系人、选区再转换、模型生成的下一词联想尚未接入。
+
+```sh
+VIME_TEST_PACK=/path/to/all.vdict swift test --disable-automatic-resolution --filter NativeInputSessionTests
+```
+
+[NativeParityTests](../Tests/VimeCoreTests/NativeParityTests.swift) 把同一串按键分别交给旧会话和原生会话，逐步比较上屏文字、预编辑与首选。另需 `VIME_RIME_DATA` 指向客户端的 `RimeData.bundle`，`VIME_AZOOKEY_BUNDLE` 指向构建出的 azooKey 词典包。设 `VIME_MODEL_BUNDLE` 为构建出的 `VimeKeyboard.appex` 时，两边同时开启模型重排再比一轮。`VIME_PARITY_REPORT` 指定报告路径前缀，`VIME_PARITY_STRICT=1` 时有差异即失败。
+
 ### Android 键盘控制器仪器测试
 
 [构建脚本](tests/android/build.sh) 从指定的 Vime-Android 提交导出应用源码到全新临时目录，使用该版本的 `KeyboardController`、`NativeEngine`、`EngineData` 和 Android `EditText`。不改客户端工作区。默认包名为 `com.voltline.vime.nativeprobe`，只能在指定的空闲 Android 模拟器测试。脚本要求 Gradle 离线缓存、arm64-v8a、`ANDROID_HOME`、`ANDROID_NDK_HOME`、`adb` 和 `aapt`。使用上一节启用 JNI 与共享 C++ 运行时的构建目录。
