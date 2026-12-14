@@ -377,6 +377,22 @@ void test_full_dictionary(const char *dict_path, const char *cache_dir) {
     CHECK(std::string_view(vime_preedit(s)) == "かぜをひいた");
     CHECK(has_candidate(s, "風邪を引いた", 8));
 
+    // 7. Long Japanese sentence with VIME_MIXED_ENGLISH enabled must not degrade to raw lowercase ASCII.
+    vime_reset(s);
+    type(s, "watashihagakkouniikimasukyouhatenkigayokattadesu");
+    {
+        auto top = std::string_view(get(s, 0).text);
+        CHECK(!top.empty());
+        CHECK(top.find("ikimasu") == top.npos && top.find("tenki") == top.npos);
+        CHECK(top.find("学校") != top.npos && top.find("天気") != top.npos);
+    }
+    vime_reset(s);
+    type(s, "Swiftnihongo");
+    CHECK(std::string_view(get(s, 0).text) == "Swift日本語");
+    vime_reset(s);
+    type(s, "GitHubde");
+    CHECK(std::string_view(get(s, 0).text) == "GitHubで");
+
     vime_session_destroy(s);
     vime_dictionary_close(d);
 }

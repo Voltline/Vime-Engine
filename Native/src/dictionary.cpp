@@ -59,10 +59,18 @@ struct Shuangpin {
     std::map<std::string_view, std::string_view> keys;
 };
 
+struct Bopomofo {
+    std::map<std::string_view, std::string_view> to_pinyin;
+    std::map<std::string_view, std::string_view> to_bopomofo;
+};
+
 bool Dictionary::select_scheme(std::string_view name) {
     if (name.empty()) {
-        scheme.reset();
-        return true;
+        if (default_scheme.empty()) {
+            scheme.reset();
+            return true;
+        }
+        name = default_scheme;
     }
     auto index = std::make_shared<Shuangpin>();
     bool valid = true;
@@ -92,6 +100,64 @@ std::string Dictionary::encode_reading(std::string_view reading) const {
         reading.remove_prefix(split + 1);
     }
     return result;
+}
+
+std::string Dictionary::encode_bopomofo(std::string_view reading) const {
+    if (!bpmf) return {};
+    std::string result;
+    while (!reading.empty()) {
+        auto split = reading.find(' ');
+        auto it = bpmf->to_bopomofo.find(reading.substr(0, split));
+        if (it == bpmf->to_bopomofo.end()) return {};
+        result += it->second;
+        if (split == reading.npos) break;
+        reading.remove_prefix(split + 1);
+    }
+    return result;
+}
+
+void Dictionary::lookup_bopomofo(std::string_view keys, const Visitor &visit) const {
+    if (!bpmf || keys.empty() || keys.size() % 3) return;
+    const size_t symbols = keys.size() / 3;
+    if (symbols > max_reading) return;
+    std::string query, reading;
+    std::vector<Word> words;
+    auto expand = [&](auto &self, size_t sym_at, uint64_t breaks) -> void {
+        const size_t max_len = std::min<size_t>(3, symbols - sym_at);
+        const size_t q_len = query.size(), r_len = reading.size();
+        for (size_t len = 1; len <= max_len; ++len) {
+            auto part = keys.substr(sym_at * 3, len * 3);
+            auto it = bpmf->to_pinyin.find(part);
+            if (it == bpmf->to_pinyin.end()) continue;
+            query += it->second;
+            if (sym_at) reading += ' ';
+            reading += it->second;
+            const size_t next_at = sym_at + len;
+            uint64_t next_breaks = breaks;
+            if (next_at < symbols) next_breaks |= uint64_t{1} << (symbols - next_at);
+            if (next_at == symbols) {
+                lookup(VIME_ZH, query, false, false, [&](Word w) {
+                    if (w.reading != reading) return true;
+                    w.language = VIME_BOPOMOFO;
+                    w.key = keys;
+                    w.breaks = next_breaks;
+                    words.push_back(w);
+                    return true;
+                });
+            } else {
+                bool found = false;
+                lookup(VIME_ZH, query, false, true, [&](const Word &) { found = true; return false; });
+                if (found) self(self, next_at, next_breaks);
+            }
+            query.resize(q_len);
+            reading.resize(r_len);
+        }
+    };
+    expand(expand, 0, 0);
+    std::sort(words.begin(), words.end(), [](const Word &a, const Word &b) {
+        return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
+    });
+    for (auto &word : words) if (!visit(word)) break;
 }
 
 void Dictionary::lookup_pairs(std::string_view keys, const Visitor &visit) const {
@@ -240,8 +306,28 @@ bool Entry::prepare(std::string_view spelling) {
     return !key.empty();
 }
 
-static uint32_t read32(const uint8_t *p) {
-    return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+Word Dictionary::at_v4(uint32_t id) const {
+    if (id >= count) return {};
+    uint32_t lo = 1, hi = language_count;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2;
+        if (lang_start[mid + 1] <= id) lo = mid + 1;
+        else hi = mid;
+    }
+    const uint32_t lang = lo;
+    const uint32_t local = id - lang_start[lang];
+    const uint32_t block = lang_block_start[lang] + local / v4_block_size;
+    const uint32_t step = local % v4_block_size;
+    size_t pos = read32(offsets + size_t(block) * 4);
+    Word word{};
+    std::string_view prev_key;
+    uint64_t prev_breaks = 0;
+    for (uint32_t j = 0; j <= step; ++j) {
+        if (!decode_v4(lang, pos, prev_key, prev_breaks, j == 0, word)) return {};
+        prev_key = word.key;
+        prev_breaks = word.breaks;
+    }
+    return word;
 }
 
 Word Dictionary::at(uint32_t i, bool surface) const {
@@ -257,19 +343,110 @@ Word Dictionary::at(uint32_t i, bool surface) const {
 }
 
 bool Dictionary::header(std::span<const uint8_t> bytes) {
-    if (bytes.size() < 16 || bytes.size() > max_bytes ||
-        std::memcmp(bytes.data(), "VDIC", 4) || read32(bytes.data() + 4) != format_version)
+    if (bytes.size() < 16 || bytes.size() > max_bytes || std::memcmp(bytes.data(), "VDIC", 4))
         return false;
+    version = read32(bytes.data() + 4);
     count = read32(bytes.data() + 8);
-    if (!count || count > max_words || bytes.size() < 16 + 8 * count) return false;
-    offsets = bytes.data() + 16;
-    reverse = offsets + count * 4;
-    records = reverse + count * 4;
-    record_bytes = bytes.size() - (16 + count * 8);
+    if (!count || count > max_words) return false;
     classes = 0;
     connections = nullptr;
+    pool = nullptr;
+    pool_bytes = 0;
+    bpmf_data = nullptr;
+    bpmf_bytes = 0;
+    bpmf.reset();
+    scheme.reset();
+    default_scheme.clear();
+    block_count = 0;
+    rev_count = 0;
     cached = false;
-    return record_bytes >= count * 16;
+
+    if (version == legacy_format_version) {
+        if (bytes.size() < 16 + size_t(count) * 8) return false;
+        offsets = bytes.data() + 16;
+        reverse = offsets + size_t(count) * 4;
+        records = reverse + size_t(count) * 4;
+        record_bytes = bytes.size() - (16 + size_t(count) * 8);
+        return record_bytes >= size_t(count) * 16;
+    }
+    if (version != format_version) return false;
+
+    constexpr size_t table_entries = language_count + 1;
+    constexpr size_t fixed_header = 52 + 3 * table_entries * 4;
+    if (bytes.size() < fixed_header) return false;
+    block_count = read32(bytes.data() + 16);
+    rev_count = read32(bytes.data() + 20);
+    pool_bytes = read32(bytes.data() + 24);
+    const uint32_t rec_sz = read32(bytes.data() + 28);
+    const char *scheme_raw = reinterpret_cast<const char *>(bytes.data() + 32);
+    size_t scheme_len = 0;
+    while (scheme_len < 16 && scheme_raw[scheme_len] != '\0') ++scheme_len;
+    if (scheme_len == 16) return false;
+    for (size_t i = scheme_len; i < 16; ++i) if (scheme_raw[i] != '\0') return false;
+    default_scheme.assign(scheme_raw, scheme_len);
+    bpmf_bytes = read32(bytes.data() + 48);
+    if (!block_count || rev_count > count || pool_bytes > v4_pool_limit || bpmf_bytes > 65536 || !rec_sz)
+        return false;
+
+    const uint8_t *t = bytes.data() + 52;
+    for (size_t i = 0; i < table_entries; ++i) lang_start[i] = read32(t + i * 4);
+    t += table_entries * 4;
+    for (size_t i = 0; i < table_entries; ++i) lang_block_start[i] = read32(t + i * 4);
+    t += table_entries * 4;
+    for (size_t i = 0; i < table_entries; ++i) rev_lang_start[i] = read32(t + i * 4);
+
+    if (lang_start[0] || lang_start[1] || lang_start[language_count] != count ||
+        lang_block_start[0] || lang_block_start[1] || lang_block_start[language_count] != block_count ||
+        rev_lang_start[0] || rev_lang_start[1] || rev_lang_start[language_count] != rev_count)
+        return false;
+    for (uint32_t l = 1; l < language_count; ++l) {
+        if (lang_start[l] > lang_start[l + 1] || rev_lang_start[l] > rev_lang_start[l + 1]) return false;
+        const uint32_t n = lang_start[l + 1] - lang_start[l];
+        const uint32_t expected_blocks = (n + v4_block_size - 1) / v4_block_size;
+        if (lang_block_start[l + 1] < lang_block_start[l] ||
+            lang_block_start[l + 1] - lang_block_start[l] != expected_blocks) return false;
+        if (rev_lang_start[l + 1] - rev_lang_start[l] > n) return false;
+    }
+
+    const size_t off_bytes = size_t(block_count) * 4;
+    const size_t rev_bytes = size_t(rev_count) * 3;
+    const size_t prefix = fixed_header + off_bytes + rev_bytes + size_t(pool_bytes) + size_t(bpmf_bytes);
+    if (bytes.size() < prefix || bytes.size() - prefix < size_t(rec_sz)) return false;
+    offsets = bytes.data() + fixed_header;
+    reverse = offsets + off_bytes;
+    pool = reverse + rev_bytes;
+    bpmf_data = pool + pool_bytes;
+    records = bpmf_data + bpmf_bytes;
+    record_bytes = bytes.size() - prefix;
+    return matrix(rec_sz);
+}
+
+bool Dictionary::init_derived() {
+    if (bpmf_bytes) {
+        auto index = std::make_shared<Bopomofo>();
+        size_t p = 0;
+        std::u32string decoded;
+        while (p < bpmf_bytes) {
+            const uint8_t bp_len = bpmf_data[p++];
+            if (!bp_len || bp_len % 3 || bpmf_bytes - p <= bp_len) return false;
+            std::string_view bp(reinterpret_cast<const char *>(bpmf_data + p), bp_len);
+            p += bp_len;
+            const uint8_t py_len = bpmf_data[p++];
+            if (!py_len || py_len > 8 || bpmf_bytes - p < py_len) return false;
+            std::string_view py(reinterpret_cast<const char *>(bpmf_data + p), py_len);
+            p += py_len;
+            if (!decode(bp, decoded) || decoded.size() > 3) return false;
+            for (auto c : decoded) if (!is_key(VIME_BOPOMOFO, c)) return false;
+            if (py.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != py.npos) return false;
+            if (!index->to_pinyin.emplace(bp, py).second ||
+                !index->to_bopomofo.emplace(py, bp).second || index->to_pinyin.size() > 1024)
+                return false;
+        }
+        if (index->to_pinyin.empty()) return false;
+        bpmf = std::move(index);
+    }
+    if (!default_scheme.empty() && !select_scheme(default_scheme)) return false;
+    return true;
 }
 
 bool Dictionary::matrix(size_t end) {
@@ -295,6 +472,62 @@ bool Dictionary::valid_record(const Word &word, std::u32string &decoded) {
 
 bool Dictionary::validate(std::span<const uint8_t> bytes) {
     if (!header(bytes) || read32(bytes.data() + 12) != checksum(bytes.subspan(16))) return false;
+    if (version == format_version) {
+        size_t p = 0;
+        while (p < pool_bytes) {
+            const uint8_t len = pool[p++];
+            if (!len || pool_bytes - p < len) return false;
+            if (!valid_label({reinterpret_cast<const char *>(pool + p), len})) return false;
+            p += len;
+        }
+        size_t next = 0;
+        uint32_t max_class = 0;
+        std::u32string decoded;
+        for (uint32_t l = 1; l < language_count; ++l) {
+            const uint32_t b_start = lang_block_start[l], b_end = lang_block_start[l + 1];
+            const uint32_t l_end = lang_start[l + 1];
+            Word previous{};
+            for (uint32_t b = b_start; b < b_end; ++b) {
+                if (read32(offsets + size_t(b) * 4) != next) return false;
+                const uint32_t first_idx = lang_start[l] + (b - b_start) * v4_block_size;
+                const uint32_t items = std::min(v4_block_size, l_end - first_idx);
+                std::string_view prev_key;
+                uint64_t prev_breaks = 0;
+                for (uint32_t j = 0; j < items; ++j) {
+                    Word word{};
+                    if (!decode_v4(l, next, prev_key, prev_breaks, j == 0, word)) return false;
+                    if (!valid_record(word, decoded)) return false;
+                    if (word.inflected()) max_class = std::max({max_class, word.left(), word.right()});
+                    if (previous.language == l &&
+                        std::tie(previous.key, previous.cost) > std::tie(word.key, word.cost))
+                        return false;
+                    previous = word;
+                    prev_key = word.key;
+                    prev_breaks = word.breaks;
+                }
+            }
+        }
+        if (next != record_bytes) return false;
+        if (max_class && max_class >= classes) return false;
+
+        std::vector<bool> seen(count);
+        for (uint32_t l = 1; l < language_count; ++l) {
+            Word previous{};
+            for (uint32_t i = rev_lang_start[l]; i < rev_lang_start[l + 1]; ++i) {
+                const uint32_t id = read24(reverse + size_t(i) * 3);
+                if (id < lang_start[l] || id >= lang_start[l + 1] || seen[id]) return false;
+                seen[id] = true;
+                const Word word = at_v4(id);
+                if (word.language != l) return false;
+                if (previous.language == l &&
+                    std::tie(previous.text, previous.cost) > std::tie(word.text, word.cost))
+                    return false;
+                previous = word;
+            }
+        }
+        return init_derived();
+    }
+
     const size_t size = record_bytes;
     size_t next = 0;
     uint32_t max_class = 0;
@@ -340,13 +573,13 @@ bool Dictionary::load(std::span<const uint8_t> data) {
 namespace {
 // A receipt only applies to the same immutable file in trusted local storage.
 // Derive all offsets and dimensions from the mapped bytes, never the receipt.
-std::string identity(const struct stat &s, uint32_t words, uint32_t hash) {
+std::string identity(const struct stat &s, uint32_t ver, uint32_t words, uint32_t hash) {
 #ifdef __APPLE__
     auto modified = s.st_mtimespec, changed = s.st_ctimespec;
 #else
     auto modified = s.st_mtim, changed = s.st_ctim;
 #endif
-    return "VimeValidation1 " + std::to_string(format_version) + " " + std::to_string(s.st_dev) +
+    return "VimeValidation1 " + std::to_string(ver) + " " + std::to_string(s.st_dev) +
         " " + std::to_string(s.st_ino) + " " + std::to_string(s.st_size) +
         " " + std::to_string(modified.tv_sec) + " " + std::to_string(modified.tv_nsec) +
         " " + std::to_string(changed.tv_sec) + " " + std::to_string(changed.tv_nsec) +
@@ -393,14 +626,16 @@ bool Dictionary::map_file(const char *file, const char *cache_directory) {
     if (!cache_directory || !*cache_directory) return validate(bytes);
     if (!header(bytes)) return false;
     std::string path = std::string(cache_directory) + "/vime-native.validation";
-    auto stamp = identity(info, count, read32(bytes.data() + 12));
+    auto stamp = identity(info, version, count, read32(bytes.data() + 12));
     if (matches(path, stamp)) {
-        const size_t last = read32(offsets + (count - 1) * 4);
-        if (last > record_bytes - 16) return false;
-        const auto *p = records + last;
-        if (!matrix(last + 16 + p[1] + p[2] + p[3])) return false;
+        if (version == legacy_format_version) {
+            const size_t last = read32(offsets + (count - 1) * 4);
+            if (last > record_bytes - 16) return false;
+            const auto *p = records + last;
+            if (!matrix(last + 16 + p[1] + p[2] + p[3])) return false;
+        }
         cached = true;
-        return true;
+        return init_derived();
     }
     if (!validate(bytes)) return false;
     persist(path, stamp, info);

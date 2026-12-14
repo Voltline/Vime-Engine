@@ -306,13 +306,11 @@ struct Composition {
             if (input && input->ends[size()]) {
                 auto end = input->ends[size()];
                 auto start = end;
-                bool digits = true;
                 while (start && end - start < 32) {
                     const auto c = input->keys[start - 1];
                     if (japanese_digit(c)) { --start; continue; }
                     if (!(options & VIME_MIXED_ENGLISH) || !((c >= U'a' && c <= U'z') ||
                                                           (c >= U'A' && c <= U'Z'))) break;
-                    digits = false;
                     --start;
                 }
                 for (size_t i = size(); i > 0 && start < end; --i) {
@@ -321,18 +319,43 @@ struct Composition {
                     if (begin < start) break;
                     const auto &prefixes = i == 1 ? frames[0].paths : frames[i - 1].states;
                     if (prefixes.empty()) continue;
-                    auto literal = encode(std::u32string_view(input->keys).substr(begin, end - begin));
-                    auto lower = literal;
-                    for (char &c : lower) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-                    uint32_t cost = digits ? 1000 : 18000;
-                    dictionary.lookup(latin, lower, false, false, [&](const Word &word) {
-                        cost = literal != lower ? 4000 : 3000 + word.cost;
-                        return false;
-                    });
-                    if (literal != lower && cost == 18000) cost = 12000 + uint32_t(literal.size() * 500);
+                    const size_t span_len = end - begin;
+                    bool span_digits = true, has_upper = false, has_digit = false;
+                    char lower_buf[32];
+                    for (size_t k = 0; k < span_len; ++k) {
+                        const char32_t c = input->keys[begin + k];
+                        if (japanese_digit(c)) {
+                            has_digit = true;
+                            lower_buf[k] = char(c >= U'０' ? '0' + (c - U'０') : c);
+                        } else {
+                            span_digits = false;
+                            if (c >= U'A' && c <= U'Z') {
+                                has_upper = true;
+                                lower_buf[k] = char(c + ('a' - 'A'));
+                            } else {
+                                lower_buf[k] = char(c);
+                            }
+                        }
+                    }
+                    if (!span_digits && !has_upper && !has_digit && (span_len < 2 || span_len > 20)) continue;
+                    uint32_t cost = span_digits ? 1000u : 18000u;
+                    bool found_latin = false;
+                    if (!span_digits && !has_digit) {
+                        dictionary.lookup(latin, {lower_buf, span_len}, false, false, [&](const Word &word) {
+                            cost = has_upper ? 4000u : 3000u + word.cost;
+                            found_latin = true;
+                            return false;
+                        });
+                    }
+                    // Do not let an unknown all-lowercase romaji substring outscore multi-word Japanese.
+                    if (!span_digits && !found_latin) {
+                        if (!has_upper && !has_digit) continue;
+                        cost = 12000u + uint32_t(span_len * 500u);
+                    }
+                    auto literal = encode(std::u32string_view(input->keys).substr(begin, span_len));
                     for (const auto &prefix : prefixes)
                         frames.back().connect(dictionary, prefix, {VIME_JA, literal, literal, literal, cost, 0},
-                                              digits ? VIME_LITERAL : VIME_MIXED_ENGLISH);
+                                              span_digits ? VIME_LITERAL : VIME_MIXED_ENGLISH);
                 }
             }
             frames.back().finish_japanese();
