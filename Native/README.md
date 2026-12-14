@@ -93,6 +93,7 @@ python3 Native/evaluation/compare.py --native .build/native/vime-replay .build/n
 - `vime_set_script` 支持原文、简体、繁体、台湾用词及香港字形。改变显示会使旧候选令牌过期。`vime_reconvert` 对选区按表记反查并寻找代价最低的按键组合。中文查不到时再尝试简繁归一。
 - 全拼空会话可以用 `vime_set_options` 组合开启纠错（1）、英文混输（2）、多音节首字母简拼（4）和模糊音（8）。纠错在最多 14 个字母内尝试一次增删、相邻交换或键盘同排邻键替换。混输在组句过程中匹配英文单词。简拼使用独立索引，例如 `zg`。模糊音允许词内一次声母或韵尾替换，例如 `zongguo`。`vime_candidate_flags` 标记实际使用的路径。
 - 全拼和九宫格可用 `:syllable=ni :next=hao` 连续限定 `ni hao`。`vime_syllables` 列出下一个音节，`vime_lock_next` 追加约束。选词后保留后缀上的约束，退格按输入顺序逆向解除。
+- 宿主的 `syllable` 是当前音节列高亮项，`lockedSyllables` 是已锁定的读音，多个音节用空格分隔。九宫格连续发送 `chooseSyllable` 会逐段锁定下一组数字，退格按相反顺序撤销。全拼可在同一列反复改选，改选后立即退格会恢复原拼写。
 - 宿主核实文档锚点和已插入文本后，可用选词时的版本和插入文本调用 `vime_restore`，撤销最近一次选择。宿主负责同步删除文档中的插入，核心还原输入、读音约束和转换范围。继续输入、切换会话或重复使用旧凭据都会使撤销失效。
 
 ### 日语语言包

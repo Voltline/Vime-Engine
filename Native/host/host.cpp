@@ -480,9 +480,13 @@ struct vime_host {
     int active() const { return layout == VIME_ENGLISH ? 3 : language; }
 
     void reset() {
+        vime_reset(session.get());
+        clear_host_state();
+    }
+
+    void clear_host_state() {
         tail = {};
         leading.clear();
-        vime_reset(session.get());
         highlighted.reset();
         grid_count = 0;
         expanded = false;
@@ -1079,7 +1083,14 @@ struct vime_host {
                 grid_count = 0;
                 return VIME_OK;
             }
+            if (layout == VIME_ZH && !leading.applied_input.empty() && caret_at_end(s) &&
+                leading.applied_input == vime_chinese_keys(s)) {
+                const auto status = replace_pinyin(s, leading.base_input, {});
+                if (status == VIME_OK) clear_host_state();
+                return status;
+            }
             auto status = vime_backspace(s);
+            if (status == VIME_OUT_OF_RANGE && active() == 0 && composing()) return VIME_OK;
             if (status == VIME_OUT_OF_RANGE && !composing()) {
                 edits.remove(1);
                 return VIME_OK;
@@ -1121,15 +1132,17 @@ struct vime_host {
                     LeadingColumn saved = leading;
                     saved.picked = std::string(chosen_syllable);
                     saved.applied_input = next_input;
-                    if (!chosen_prefix.empty()) edits.insert(chosen_prefix);
-                    reset();
-                    auto status = prepare();
+                    auto status = replace_pinyin(s, next_input, chosen_syllable);
                     if (status != VIME_OK) return status;
-                    status = vime_type(s, next_input.data(), next_input.size());
-                    if (status == VIME_OK) leading = std::move(saved);
-                    return status;
+                    if (!chosen_prefix.empty()) edits.insert(chosen_prefix);
+                    clear_host_state();
+                    leading = std::move(saved);
+                    return VIME_OK;
                 }
             }
+            // Nine-key lists readings for the first unlocked digit, not
+            // the start of the composition. Keep previously picked segments.
+            if (layout == VIME_NINE_KEY) return vime_lock_next(s, text);
             return vime_lock_syllable(s, text);
         }
         if (cmd == "lockNext") return vime_lock_next(s, text);
@@ -1195,7 +1208,8 @@ struct vime_host {
                 ++n;
             }
         }
-        const char *lock = nullptr;
+        std::string current_syllable;
+        const char *locked = vime_locked_syllable(s);
         if (tail.active()) {
             display = tail.display(s);
             revision = tail.revision;
@@ -1212,12 +1226,28 @@ struct vime_host {
                 add(syllables, quote(item));
                 add(corrected_syllables, quote(item));
             }
-            lock = !leading.picked.empty() ? leading.picked.c_str() : vime_locked_syllable(s);
+            if (!leading.picked.empty()) current_syllable = leading.picked;
+            else if (locked) current_syllable = locked;
+            else current_syllable = leading.anchor;
         } else if (layout == VIME_NINE_KEY) {
+            std::vector<std::string> options;
             vime_syllables(s, [](void *out, const char *, const char *reading, uint32_t) {
-                add(*static_cast<std::string *>(out), quote(reading));
-            }, &syllables);
-            lock = vime_locked_syllable(s);
+                static_cast<std::vector<std::string> *>(out)->emplace_back(reading);
+            }, &options);
+            if (!options.empty()) {
+                // Use the first open syllable of the preferred reading. The
+                // locked prefix itself is no longer a choice in this column.
+                vime_candidate first{};
+                if (vime_candidate_at(s, 0, &first) == VIME_OK) {
+                    std::string_view reading(first.reading);
+                    if (locked && reading.starts_with(locked)) reading.remove_prefix(std::string_view(locked).size());
+                    auto natural = pinyin::first_preedit_syllable(reading);
+                    auto found = std::find(options.begin(), options.end(), natural);
+                    if (found != options.end()) std::rotate(options.begin(), found, found + 1);
+                }
+                current_syllable = options.front();
+                for (const auto &option : options) add(syllables, quote(option));
+            }
         }
         response = "{\"status\":" + std::to_string(status) + ",\"edits\":[" + edits.items + "]"
             + ",\"language\":" + quote(names[active()]) + ",\"chineseLayout\":"
@@ -1243,7 +1273,8 @@ struct vime_host {
         if (receipt && pending_learning(s) && !learning_suppressed)
             response += ",\"learningRevision\":" + std::to_string(receipt);
         if (active() == 1 || grid_limit) response += ",\"range\":" + quote(kana_range(s));
-        if (lock) response += ",\"syllable\":" + quote(lock);
+        if (!current_syllable.empty()) response += ",\"syllable\":" + quote(current_syllable);
+        if (locked) response += ",\"lockedSyllables\":" + quote(locked);
         if (tail.accepts_dot()) response += ",\"compositionSymbols\":[\".\",\"。\"]";
         if (active() == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
         if (active() == 1) {

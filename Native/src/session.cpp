@@ -1001,6 +1001,20 @@ vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
     return english_word(*s->dictionary, word);
 }
 
+vime_status vime::replace_pinyin(vime_session *s, std::string_view keys, std::string_view first) {
+    if (s->language != VIME_ZH || keys.empty() || !keys.starts_with(first)) return VIME_INVALID_INPUT;
+    return guarded([&]() -> vime_status {
+        Composition next;
+        next.options = s->composition.options;
+        if (!first.empty()) next.constrain({std::string(first), 0, first.size(), keys.size()});
+        auto status = next.append(*s->dictionary, VIME_ZH, keys, 100);
+        if (status != VIME_OK) return status;
+        s->composition = std::move(next);
+        s->changed();
+        return VIME_OK;
+    });
+}
+
 uint64_t vime::candidate_revision(const vime_session *s) {
     return s->revision;
 }

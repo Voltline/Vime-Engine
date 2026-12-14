@@ -461,7 +461,10 @@ public final class AndroidHost {
         state(NativeEngine.startInput());
         state(NativeEngine.setMode(0, 1));
         state(NativeEngine.type("64426"));
-        state(NativeEngine.chooseSyllable("ni"));
+        var nextSyllable = state(NativeEngine.chooseSyllable("ni"));
+        check(nextSyllable.getString("lockedSyllables").equals("ni"));
+        check(nextSyllable.getJSONArray("syllables").getString(0).equals(nextSyllable.getString("syllable")));
+        check(state(NativeEngine.chooseSyllable("hao")).getString("lockedSyllables").equals("ni hao"));
         check(commit(NativeEngine.space()).equals("你好"));
         state(NativeEngine.type("64"));
         preedit(NativeEngine.startInput(), "", 0);

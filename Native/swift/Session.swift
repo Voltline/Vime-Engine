@@ -99,6 +99,7 @@ public struct NativeFrame: Decodable, Sendable {
     public let syllables: [String]
     public let correctedSyllables: [String]?
     public let syllable: String?
+    public let lockedSyllables: String?
     public let range: String?
     public let convertsNumbers: Bool?
     public let numberForms: [String]?
