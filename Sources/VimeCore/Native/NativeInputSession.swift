@@ -305,7 +305,10 @@ public final class NativeInputSession: KeyboardInputSession {
     }
 
     public var isComposing: Bool { frame?.composing == true }
-    public var composition: String { isComposing ? frame?.preedit ?? "" : "" }
+    /// The marked text without the gaps shown between pinyin syllables.
+    public var composition: String {
+        isComposing ? (frame?.preedit ?? "").replacingOccurrences(of: "\u{2006}", with: "") : ""
+    }
     public var raw: String { composition }
     public var markedText: KeyboardPreedit? {
         guard let frame, frame.composing else { return nil }
@@ -356,7 +359,12 @@ public final class NativeInputSession: KeyboardInputSession {
     }
 
     public func acceptsCompositionSymbol(_ text: String) -> Bool {
-        isComposing && inputTraits.compositionInputSymbols.contains(text)
+        guard isComposing else { return false }
+        if inputTraits.compositionInputSymbols.contains(text) { return true }
+        // Digits join Chinese input (nihao1, v123), as in the old session;
+        // nine-key has its own digits.
+        return frame?.language == "chinese" && frame?.chineseLayout != "nineKey"
+            && !text.isEmpty && text.unicodeScalars.allSatisfy { ("0"..."9").contains($0) }
     }
 
     /// Moves the caret inside the marked text, in UTF-16 units of it.

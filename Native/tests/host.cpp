@@ -24,6 +24,11 @@ int main(int argc, char **argv) {
         auto raw = vime_host_send(host.get(), action, value, extra, arg, token);
         CHECK(raw);
         std::string json = raw;
+        // Full pinyin frames space their syllables; the checks below read the
+        // letters, and one check further down reads the gaps themselves.
+        for (size_t at; (at = json.find("\xE2\x80\x86")) != json.npos;) json.erase(at, 3);
+        if (!json.starts_with("{\"status\":" + std::to_string(status) + ","))
+            std::cerr << action << " " << arg << " " << value << " -> " << json.substr(0, 300) << '\n';
         CHECK(json.starts_with("{\"status\":" + std::to_string(status) + ","));
         if (status) CHECK(json.find("\"edits\":[]") != json.npos);
         return json;
@@ -134,12 +139,20 @@ int main(int argc, char **argv) {
     auto deep = std::string(17, '(') + "1+2" + std::string(17, ')');
     CHECK(!contains(send("calculation", deep.c_str()), "\"result\":"));
     send("type", "nihaoshijie");
-    send("moveCaret", "", 5);
+    // The frame spaces the syllables (ni hao shi jie); offsets count the gaps.
+    const auto gap = std::string("\xE2\x80\x86");
+    CHECK(contains(vime_host_send(host.get(), "moveCaret", 0, 0, "", 0),
+                   "\"preedit\":\"ni" + gap + "hao" + gap + "shi" + gap + "jie\""));
+    send("moveCaret", "", 6);
     send("deleteStepsBegin");
     auto step = send("deleteStep", "", -2);
-    CHECK(contains(step, "\"preedit\":\"nihshijie\"") && contains(step, "\"deleteTaken\":\"ao\""));
-    CHECK(contains(send("deleteStep", "", 1), "\"preedit\":\"nihashijie\""));
-    CHECK(contains(send("deleteStep", "", 1), "\"caret\":5"));
+    auto plain = [&](std::string text) {
+        for (size_t at; (at = text.find(gap)) != text.npos;) text.erase(at, gap.size());
+        return text;
+    };
+    CHECK(contains(plain(step), "\"preedit\":\"nihshijie\"") && contains(step, "\"deleteTaken\":\"ao\""));
+    CHECK(contains(plain(send("deleteStep", "", 1)), "\"preedit\":\"nihashijie\""));
+    CHECK(contains(send("deleteStep", "", 1), "\"caret\":6"));
     send("startInput");
     CHECK(contains(send("deleteStep", "", 1), "\"preedit\":\"\""));
     send("type", "ni");
@@ -221,7 +234,12 @@ int main(int argc, char **argv) {
     auto pending = send("configure", "", VIME_PREF_TRADITIONAL_LAYOUTS);
     CHECK(contains(pending, "\"caret\":3") && contains(pending, "\"preedit\":\"zongguo\""));
     send("clearComposition");
-    CHECK(!contains(send("type", "zongguo"), "\"text\":\"中国\""));
+    {
+        // Without fuzzy initials 中国 comes only as a typo correction.
+        auto frame = send("type", "zongguo");
+        auto at = frame.find("\"text\":\"中国\"");
+        CHECK(at == frame.npos || frame.substr(at, frame.find('}', at) - at).find("\"correction\":true") != frame.npos);
+    }
     send("clearComposition");
     CHECK(contains(send("setMode", "", 0, 3), "\"traditional\":true"));
     CHECK(contains(send("setMode", "", 0, 0), "\"traditional\":false"));
@@ -259,7 +277,7 @@ int main(int argc, char **argv) {
     send("type", "shijie");
     send("selectExpanded", "", 0, 0, 0, 5);
     send("chooseCharacter", "expanded:0", 0, 0, 0, 5);
-    send("setCaret", "", 5);
+    send("setCaret", "", 6); // ni hao|, counting the gap after ni
     CHECK(contains(send("candidateActions"), "\"characters\":[]"));
     send("select");
     CHECK(contains(send("candidateActions"), "\"characters\":[]"));
@@ -267,9 +285,9 @@ int main(int argc, char **argv) {
     send("type", "nihao");
     send("expandedCandidates", "", 300);
     CHECK(contains(send("selectExpanded"), "\"insert\":\"你好\""));
-    CHECK(contains(send("type", "nihaoshijie"), "\"caret\":11"));
+    CHECK(contains(send("type", "nihaoshijie"), "\"caret\":14")); // three gaps
     auto initial = revision(send("state"));
-    send("moveCaret", "", 5);
+    send("moveCaret", "", 6);
     send("select", "", 0, 0, initial, 5);
     send("backspace");
     auto corrected = send("type", "i");

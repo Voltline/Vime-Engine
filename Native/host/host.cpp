@@ -124,7 +124,8 @@ struct vime_host {
                 if (preferences & VIME_PREF_RETROFLEX) flags |= VIME_FUZZY_RETROFLEX;
                 if (preferences & VIME_PREF_NASAL) flags |= VIME_FUZZY_NASAL;
                 if (preferences & VIME_PREF_INITIALS) flags |= VIME_FUZZY_INITIALS;
-                if (preferences & VIME_PREF_SPELLING) flags |= VIME_SPELLING;
+                // Typos are always corrected; the setting only shows the spelling.
+                flags |= VIME_SPELLING;
             }
         }
         return flags;
@@ -337,6 +338,30 @@ struct vime_host {
             for (char ch : pre.substr(pos)) if (ch != ' ') open_ascii += ch;
         }
         return pinyin::lower_pinyin(open_ascii);
+    }
+
+    // Full pinyin shows its syllables apart, as the old session did. The
+    // gaps exist only in the frame; vime_preedit() keeps the letters.
+    std::vector<uint32_t> pinyin_gaps() const {
+        if (active() != 0 || layout != VIME_ZH || tail.active() || !composing()) return {};
+        uint32_t found[64];
+        const auto count = std::min<uint32_t>(vime_syllable_breaks(session.get(), found, 64), 64);
+        return {found, found + count};
+    }
+
+    static std::string spaced(std::string_view text, const std::vector<uint32_t> &gaps) {
+        std::string out;
+        size_t next = 0;
+        uint32_t unit = 0;
+        for (size_t i = 0; i < text.size();) {
+            for (; next < gaps.size() && gaps[next] == unit; ++next) out += "\xE2\x80\x86"; // U+2006
+            const auto lead = static_cast<unsigned char>(text[i]);
+            const size_t width = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+            out.append(text.substr(i, width));
+            unit += width == 4 ? 2 : 1;
+            i += width;
+        }
+        return out;
     }
 
     bool caret_at_end(const vime_session *s) const {
@@ -1401,6 +1426,12 @@ struct vime_host {
             if (cmd == "insertLiteral") edits.insert(text);
             return VIME_OK;
         }
+        // Deleting during a conversion returns to the reading, as the old
+        // session did; the next delete edits the kana.
+        if (cmd == "backspace" && active() == 1 && highlighted && composing() && !tail.active()) {
+            highlighted.reset();
+            return VIME_OK;
+        }
         highlighted.reset();
         if (cmd == "type" || cmd == "backspace" || cmd == "kana" || cmd == "kanaModifier" ||
             cmd == "replaceLastKana") {
@@ -1434,7 +1465,14 @@ struct vime_host {
             if (status == VIME_OK && active() == 3) edits.direct(s);
             return status;
         }
-        if (cmd == "moveCaret" || cmd == "setCaret") return vime_set_caret(s, uint32_t(std::max(0, value)));
+        if (cmd == "moveCaret" || cmd == "setCaret") {
+            // Offsets count the gaps the frame shows between syllables.
+            auto offset = uint32_t(std::max(0, value));
+            const auto gaps = pinyin_gaps();
+            uint32_t before = 0;
+            for (size_t i = 0; i < gaps.size() && gaps[i] + i < offset; ++i) ++before;
+            return vime_set_caret(s, offset - before);
+        }
         if (cmd == "adjustRange") return adjust_range(s, value);
         if (cmd == "setRange") return vime_set_range(s, uint32_t(value));
         if (cmd == "calendarFormat") {
@@ -1547,6 +1585,8 @@ struct vime_host {
                 if (entry.flags & VIME_SPELLING) item += ",\"correction\":true";
                 if (entry.flags & VIME_COMPLETION) item += ",\"suggestion\":true";
                 if (!entry.hint.empty()) item += ",\"hint\":" + quote(entry.hint);
+                else if ((entry.flags & VIME_SPELLING) && (preferences & VIME_PREF_SPELLING) && active() == 0)
+                    item += ",\"hint\":" + quote(entry.reading);
                 if (!entry.note.empty()) item += ",\"note\":" + quote(entry.note);
                 if (!entry.ruby.empty()) item += ",\"ruby\":" + quote(entry.ruby);
                 if (highlighted == idx) {
@@ -1607,6 +1647,11 @@ struct vime_host {
                 for (const auto &option : options) add(syllables, quote(option));
             }
         }
+        uint32_t caret = active() == 0 && !tail.active() ? vime_caret(s) : utf16_length(display);
+        if (auto gaps = pinyin_gaps(); !gaps.empty() && display == vime_preedit(s)) {
+            caret += uint32_t(std::count_if(gaps.begin(), gaps.end(), [&](uint32_t g) { return g < caret; }));
+            display = spaced(display, gaps);
+        }
         response = "{\"status\":" + std::to_string(status) + ",\"edits\":[" + edits.items + "]"
             + ",\"language\":" + quote(names[active()]) + ",\"chineseLayout\":"
             + quote(chinese ? language_names[layouts[chinese]] : "fullPinyin")
@@ -1616,7 +1661,7 @@ struct vime_host {
             + ",\"composing\":" + (composing() ? "true" : "false")
             + ",\"strip\":" + (n ? "true" : "false")
             + ",\"preedit\":" + quote(display)
-            + ",\"caret\":" + std::to_string(active() == 0 && !tail.active() ? vime_caret(s) : utf16_length(display))
+            + ",\"caret\":" + std::to_string(caret)
             + ",\"revision\":" + std::to_string(revision)
             + ",\"candidates\":[" + choices + "],\"syllables\":[" + syllables + "]";
         if (!corrected_syllables.empty())
