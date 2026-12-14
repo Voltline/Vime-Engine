@@ -107,6 +107,20 @@ RetypeResult retype_scored(const Dictionary &dict, uint32_t language, std::strin
         if (!reading && !phonetic.keys.empty()) phonetic.keys = dict.encode_reading(phonetic.keys);
         return phonetic;
     }
+    if (language == VIME_BOPOMOFO && dict.uses_bopomofo()) {
+        auto phonetic = retype_scored(dict, VIME_ZH, text, true);
+        if (!reading && !phonetic.keys.empty()) phonetic.keys = dict.encode_bopomofo(phonetic.keys);
+        return phonetic;
+    }
+    if (language == VIME_NINE_KEY && !dict.has_surface(VIME_NINE_KEY)) {
+        auto phonetic = retype_scored(dict, VIME_ZH, text, reading);
+        if (!reading) {
+            static constexpr char t9[] = "22233344455566677778889999";
+            for (char &c : phonetic.keys)
+                if (c >= 'a' && c <= 'z') c = t9[c - 'a'];
+        }
+        return phonetic;
+    }
     std::u32string symbols;
     if (text.empty() || text.size() > 4 * max_input || !decode(text, symbols) ||
         symbols.size() > max_input) return {};

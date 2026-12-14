@@ -906,12 +906,13 @@ int main(int argc, char **argv) {
     };
     const uint32_t ver = u32(4);
     if (ver == 4) {
-        constexpr size_t fixed_hdr = 32 + 3 * 27 * 4;
-        const size_t blocks = u32(16), rev = u32(20), pool_sz = u32(24);
+        constexpr size_t fixed_hdr = 52 + 3 * 27 * 4;
+        const size_t blocks = u32(16), rev = u32(20), pool_sz = u32(24), bpmf_sz = u32(48);
         invalid_index(bytes, fixed_hdr);
         if (rev) invalid_index(bytes, fixed_hdr + 4 * blocks);
         if (pool_sz) invalid_index(bytes, fixed_hdr + 4 * blocks + 3 * rev);
-        invalid_index(bytes, fixed_hdr + 4 * blocks + 3 * rev + pool_sz);
+        if (bpmf_sz) invalid_index(bytes, fixed_hdr + 4 * blocks + 3 * rev + pool_sz);
+        invalid_index(bytes, fixed_hdr + 4 * blocks + 3 * rev + pool_sz + bpmf_sz);
     } else {
         invalid_index(bytes, 16);
         invalid_index(bytes, 16 + 4 * bytes[8]);

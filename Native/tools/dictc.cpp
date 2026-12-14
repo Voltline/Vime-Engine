@@ -3,12 +3,183 @@
 #include <array>
 #include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <numeric>
 #include <unordered_map>
 
 using namespace vime;
+
+namespace {
+struct ZhLookupKey {
+    std::string_view reading;
+    std::string_view text;
+    uint32_t cost;
+    bool operator==(const ZhLookupKey &) const = default;
+};
+
+struct ZhLookupHash {
+    size_t operator()(const ZhLookupKey &k) const noexcept {
+        size_t h = std::hash<std::string_view>{}(k.reading);
+        h ^= std::hash<std::string_view>{}(k.text) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= std::hash<uint32_t>{}(k.cost) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+struct SimpleRow {
+    std::string key;
+    std::string_view reading;
+    std::string_view text;
+    uint32_t cost;
+    uint64_t breaks;
+    auto operator<=>(const SimpleRow &) const = default;
+};
+
+// Try to elide static VIME_SHUANGPIN rows when a spCode scheme reproduces them identically.
+std::string try_elide_shuangpin(std::vector<Entry> &rows) {
+    std::vector<const Entry *> zh_rows, sp_rows;
+    std::map<std::string_view, std::unordered_map<std::string_view, std::string_view>> schemes;
+    for (const auto &e : rows) {
+        if (e.language == VIME_ZH) zh_rows.push_back(&e);
+        else if (e.language == VIME_SHUANGPIN) sp_rows.push_back(&e);
+        else if (e.language == sp_code && e.key.size() <= 15 && e.text.size() == 2)
+            schemes[e.key][e.reading] = e.text;
+    }
+    if (zh_rows.empty() || sp_rows.empty() || schemes.empty()) return {};
+
+    std::vector<SimpleRow> actual;
+    actual.reserve(sp_rows.size());
+    for (const auto *e : sp_rows) actual.push_back({e->key, e->reading, e->text, e->cost, e->breaks});
+    std::sort(actual.begin(), actual.end());
+
+    for (const auto &[name, tbl] : schemes) {
+        std::vector<SimpleRow> generated;
+        generated.reserve(sp_rows.size());
+        for (const auto *e : zh_rows) {
+            std::string_view rem = e->reading;
+            std::string encoded;
+            bool ok = true;
+            while (!rem.empty()) {
+                auto sp = rem.find(' ');
+                auto it = tbl.find(rem.substr(0, sp));
+                if (it == tbl.end()) { ok = false; break; }
+                encoded += it->second;
+                if (sp == rem.npos) break;
+                rem.remove_prefix(sp + 1);
+            }
+            if (!ok || encoded.size() > max_reading) continue;
+            uint64_t breaks = 0;
+            for (size_t bit = 2; bit < encoded.size(); bit += 2) breaks |= uint64_t{1} << bit;
+            generated.push_back({std::move(encoded), e->reading, e->text, e->cost, breaks});
+        }
+        if (generated.size() != actual.size()) continue;
+        std::sort(generated.begin(), generated.end());
+        if (generated == actual) {
+            std::string chosen(name);
+            std::erase_if(rows, [](const Entry &e) { return e.language == VIME_SHUANGPIN; });
+            return chosen;
+        }
+    }
+    return {};
+}
+
+// Try to elide static VIME_BOPOMOFO rows when a 1-to-1 syllable bijection over VIME_ZH matches identically.
+std::vector<uint8_t> try_elide_bopomofo(std::vector<Entry> &rows) {
+    std::vector<const Entry *> zh_rows, bp_rows;
+    for (const auto &e : rows) {
+        if (e.language == VIME_ZH) zh_rows.push_back(&e);
+        else if (e.language == VIME_BOPOMOFO) bp_rows.push_back(&e);
+    }
+    if (zh_rows.empty() || bp_rows.empty()) return {};
+
+    std::map<std::string_view, std::string_view> bp_to_py, py_to_bp;
+    for (const auto *e : bp_rows) {
+        if (e->key.size() % 3) return {};
+        const size_t syms = e->key.size() / 3;
+        std::vector<std::string_view> bp_parts;
+        size_t start = 0;
+        for (size_t i = 0; i < syms; ++i) {
+            const size_t right_len = syms - 1 - i;
+            if (right_len > 0 && right_len < 64 && ((e->breaks >> right_len) & 1u)) {
+                bp_parts.push_back(std::string_view(e->key).substr(start * 3, (i + 1 - start) * 3));
+                start = i + 1;
+            }
+        }
+        bp_parts.push_back(std::string_view(e->key).substr(start * 3));
+
+        std::vector<std::string_view> py_parts;
+        std::string_view rem = e->reading;
+        while (!rem.empty()) {
+            auto sp = rem.find(' ');
+            py_parts.push_back(rem.substr(0, sp));
+            if (sp == rem.npos) break;
+            rem.remove_prefix(sp + 1);
+        }
+        if (bp_parts.size() != py_parts.size()) return {};
+        for (size_t i = 0; i < bp_parts.size(); ++i) {
+            auto bp = bp_parts[i], py = py_parts[i];
+            if (bp.size() < 3 || bp.size() > 9 || py.empty() || py.size() > 8 ||
+                py.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != py.npos) return {};
+            auto it1 = bp_to_py.find(bp);
+            if (it1 != bp_to_py.end() && it1->second != py) return {};
+            auto it2 = py_to_bp.find(py);
+            if (it2 != py_to_bp.end() && it2->second != bp) return {};
+            bp_to_py[bp] = py;
+            py_to_bp[py] = bp;
+        }
+    }
+    if (bp_to_py.empty() || bp_to_py.size() > 1024) return {};
+
+    std::vector<SimpleRow> actual, generated;
+    actual.reserve(bp_rows.size());
+    for (const auto *e : bp_rows) actual.push_back({e->key, e->reading, e->text, e->cost, e->breaks});
+    std::sort(actual.begin(), actual.end());
+
+    generated.reserve(bp_rows.size());
+    for (const auto *e : zh_rows) {
+        std::string_view rem = e->reading;
+        std::string encoded;
+        std::vector<size_t> sym_lens;
+        bool ok = true;
+        while (!rem.empty()) {
+            auto sp = rem.find(' ');
+            auto it = py_to_bp.find(rem.substr(0, sp));
+            if (it == py_to_bp.end()) { ok = false; break; }
+            encoded += it->second;
+            sym_lens.push_back(it->second.size() / 3);
+            if (sp == rem.npos) break;
+            rem.remove_prefix(sp + 1);
+        }
+        if (!ok) continue;
+        const size_t total_syms = encoded.size() / 3;
+        if (total_syms > max_reading) continue;
+        uint64_t breaks = 0;
+        size_t pos = 0;
+        for (size_t i = 0; i + 1 < sym_lens.size(); ++i) {
+            pos += sym_lens[i];
+            breaks |= uint64_t{1} << (total_syms - pos);
+        }
+        generated.push_back({std::move(encoded), e->reading, e->text, e->cost, breaks});
+    }
+    if (generated.size() != actual.size()) return {};
+    std::sort(generated.begin(), generated.end());
+    if (generated != actual) return {};
+
+    std::vector<uint8_t> table;
+    for (const auto &[bp, py] : bp_to_py) {
+        table.push_back(uint8_t(bp.size()));
+        table.insert(table.end(), bp.begin(), bp.end());
+        table.push_back(uint8_t(py.size()));
+        table.insert(table.end(), py.begin(), py.end());
+    }
+    if (table.size() > 65536) return {};
+    std::erase_if(rows, [](const Entry &e) { return e.language == VIME_BOPOMOFO; });
+    return table;
+}
+} // namespace
 
 static bool parse(std::string_view line, Entry &entry) {
     std::array<std::string_view, 3> fields;
@@ -97,6 +268,9 @@ int main(int argc, char **argv) {
                std::tie(b.language, b.key, b.cost, b.reading, b.text, b.breaks);
     });
 
+    const std::string default_scheme = try_elide_shuangpin(rows);
+    const std::vector<uint8_t> bpmf_data = try_elide_bopomofo(rows);
+
     std::array<uint32_t, language_count + 1> lang_start{};
     std::array<uint32_t, language_count + 1> lang_block_start{};
     std::array<uint32_t, language_count + 1> rev_lang_start{};
@@ -107,10 +281,45 @@ int main(int argc, char **argv) {
         lang_block_start[l + 1] = lang_block_start[l] + (n + v4_block_size - 1) / v4_block_size;
     }
 
+    // Build VIME_ZH lookup map to compact nineKey and initials into 4-byte alias records.
+    std::unordered_map<ZhLookupKey, std::pair<uint32_t, uint64_t>, ZhLookupHash> zh_map;
+    const uint32_t zh_begin = lang_start[VIME_ZH], zh_end = lang_start[VIME_ZH + 1];
+    zh_map.reserve(zh_end - zh_begin);
+    for (uint32_t i = zh_begin; i < zh_end; ++i) {
+        const auto &e = rows[i];
+        zh_map.try_emplace({e.reading, e.text, e.cost}, i - zh_begin, e.breaks);
+    }
+
+    constexpr uint32_t no_alias = UINT32_MAX;
+    std::vector<uint32_t> alias_zh(rows.size(), no_alias);
+    std::vector<uint8_t> alias_tmode(rows.size(), 0);
+    bool nine_key_all_aliased = (lang_start[VIME_NINE_KEY + 1] > lang_start[VIME_NINE_KEY]);
+    for (uint32_t i = lang_start[VIME_NINE_KEY]; i < lang_start[VIME_NINE_KEY + 1]; ++i) {
+        const auto &e = rows[i];
+        auto it = zh_map.find({e.reading, e.text, e.cost});
+        if (it != zh_map.end() && it->second.second == e.breaks) {
+            alias_zh[i] = it->second.first;
+            alias_tmode[i] = 0u;
+        } else {
+            nine_key_all_aliased = false;
+        }
+    }
+    for (uint32_t i = lang_start[initials]; i < lang_start[initials + 1]; ++i) {
+        const auto &e = rows[i];
+        if (e.key.size() < 2 || e.key.size() > 63) continue;
+        const uint64_t expected_breaks = (uint64_t{1} << e.key.size()) - 2;
+        if (e.breaks != expected_breaks) continue;
+        auto it = zh_map.find({e.reading, e.text, e.cost});
+        if (it != zh_map.end()) {
+            alias_zh[i] = it->second.first;
+            alias_tmode[i] = 1u;
+        }
+    }
+
     std::vector<uint32_t> reverse;
     for (uint32_t l = 1; l < language_count; ++l) {
         rev_lang_start[l] = uint32_t(reverse.size());
-        if (!has_surface_index(l)) continue;
+        if (!has_surface_index(l) || (l == VIME_NINE_KEY && nine_key_all_aliased)) continue;
         const uint32_t begin = lang_start[l], end = lang_start[l + 1];
         if (begin == end) continue;
         const size_t base = reverse.size();
@@ -132,8 +341,10 @@ int main(int argc, char **argv) {
             const auto &e = rows[i];
             const bool is_head = ((i - begin) % v4_block_size) == 0;
             if (is_head || e.key != rows[i - 1].key) ++freq[e.key];
-            if (e.reading != e.key) ++freq[e.reading];
-            if (e.text != e.reading) ++freq[e.text];
+            if (alias_zh[i] == no_alias) {
+                if (e.reading != e.key) ++freq[e.reading];
+                if (e.text != e.reading) ++freq[e.text];
+            }
         }
     }
     std::vector<std::pair<int64_t, std::string_view>> pool_candidates;
@@ -163,7 +374,7 @@ int main(int argc, char **argv) {
     std::vector<uint32_t> block_offsets;
     block_offsets.reserve(lang_block_start[language_count]);
     std::vector<uint8_t> record_data;
-    record_data.reserve(rows.size() * 24);
+    record_data.reserve(rows.size() * 20);
     for (uint32_t l = 1; l < language_count; ++l) {
         const uint32_t begin = lang_start[l], end = lang_start[l + 1];
         const bool inflected = (l == VIME_JA || l == ja_next);
@@ -173,17 +384,34 @@ int main(int argc, char **argv) {
             if (is_head) block_offsets.push_back(uint32_t(record_data.size()));
 
             const bool k_same = !is_head && e.key == rows[i - 1].key;
-            const bool r_same = e.reading == e.key;
-            const bool t_same = e.text == e.reading;
-
             auto find_pool = [&](std::string_view s, uint32_t &off) {
                 auto it = pool_offset.find(s);
                 if (it == pool_offset.end()) return false;
                 off = it->second;
                 return true;
             };
-            uint32_t k_off = 0, r_off = 0, t_off = 0;
+            auto emit_str = [&](uint8_t mode, uint32_t off, std::string_view s) {
+                if (mode == 2u) return;
+                if (mode == 1u) {
+                    write24(record_data, off);
+                } else {
+                    record_data.push_back(uint8_t(s.size()));
+                    record_data.insert(record_data.end(), s.begin(), s.end());
+                }
+            };
+
+            uint32_t k_off = 0;
             const uint8_t k_mode = k_same ? 2u : (find_pool(e.key, k_off) ? 1u : 0u);
+            if (alias_zh[i] != no_alias) {
+                record_data.push_back(uint8_t(k_mode | (3u << 2) | (alias_tmode[i] << 4)));
+                write24(record_data, alias_zh[i]);
+                emit_str(k_mode, k_off, e.key);
+                continue;
+            }
+
+            const bool r_same = e.reading == e.key;
+            const bool t_same = e.text == e.reading;
+            uint32_t r_off = 0, t_off = 0;
             const uint8_t r_mode = r_same ? 2u : (find_pool(e.reading, r_off) ? 1u : 0u);
             const uint8_t t_mode = t_same ? 2u : (find_pool(e.text, t_off) ? 1u : 0u);
             uint8_t b_mode = 0u;
@@ -220,24 +448,15 @@ int main(int argc, char **argv) {
                 write32(record_data, uint32_t(e.breaks >> 32));
             }
 
-            auto emit_str = [&](uint8_t mode, uint32_t off, std::string_view s) {
-                if (mode == 2u) return;
-                if (mode == 1u) {
-                    write24(record_data, off);
-                } else {
-                    record_data.push_back(uint8_t(s.size()));
-                    record_data.insert(record_data.end(), s.begin(), s.end());
-                }
-            };
             emit_str(k_mode, k_off, e.key);
             emit_str(r_mode, r_off, e.reading);
             emit_str(t_mode, t_off, e.text);
         }
     }
 
-    constexpr size_t fixed_header = 32 + 3 * (language_count + 1) * 4;
+    constexpr size_t fixed_header = 52 + 3 * (language_count + 1) * 4;
     const size_t base_bytes = fixed_header + block_offsets.size() * 4 + reverse.size() * 3 +
-                              pool_data.size() + record_data.size();
+                              pool_data.size() + bpmf_data.size() + record_data.size();
     if (base_bytes > max_bytes) {
         std::cerr << "Dictionary too large\n";
         return 1;
@@ -253,12 +472,17 @@ int main(int argc, char **argv) {
     write32(bytes, uint32_t(reverse.size()));
     write32(bytes, uint32_t(pool_data.size()));
     write32(bytes, uint32_t(record_data.size()));
+    char scheme_field[16]{};
+    std::memcpy(scheme_field, default_scheme.data(), default_scheme.size());
+    bytes.insert(bytes.end(), scheme_field, scheme_field + 16);
+    write32(bytes, uint32_t(bpmf_data.size()));
     for (uint32_t v : lang_start) write32(bytes, v);
     for (uint32_t v : lang_block_start) write32(bytes, v);
     for (uint32_t v : rev_lang_start) write32(bytes, v);
     for (uint32_t v : block_offsets) write32(bytes, v);
     for (uint32_t id : reverse) write24(bytes, id);
     bytes.insert(bytes.end(), pool_data.begin(), pool_data.end());
+    bytes.insert(bytes.end(), bpmf_data.begin(), bpmf_data.end());
     bytes.insert(bytes.end(), record_data.begin(), record_data.end());
 
     if (argc == 4) {

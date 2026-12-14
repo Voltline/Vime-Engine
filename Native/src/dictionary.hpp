@@ -82,17 +82,22 @@ struct Entry {
 // All views point into a validated immutable image. No pointer, native-size
 // integer or compiler-dependent struct layout is stored on disk.
 struct Shuangpin;
+struct Bopomofo;
 class Dictionary {
     std::shared_ptr<const Shuangpin> scheme;
+    std::shared_ptr<const Bopomofo> bpmf;
     std::shared_ptr<const uint8_t> storage;
+    std::string default_scheme;
     uint32_t version = 0;
     uint32_t count = 0;
     uint32_t block_count = 0;
     uint32_t rev_count = 0;
     uint32_t pool_bytes = 0;
+    uint32_t bpmf_bytes = 0;
     const uint8_t *offsets = nullptr;
     const uint8_t *reverse = nullptr;
     const uint8_t *pool = nullptr;
+    const uint8_t *bpmf_data = nullptr;
     const uint8_t *records = nullptr;
     const uint8_t *connections = nullptr;
     uint32_t classes = 0;
@@ -105,6 +110,7 @@ class Dictionary {
     static bool valid_record(const Word &word, std::u32string &decoded);
     bool header(std::span<const uint8_t> bytes);
     bool matrix(size_t end);
+    bool init_derived();
     static uint32_t read16(const uint8_t *p) {
         return uint32_t(p[0]) | (uint32_t(p[1]) << 8);
     }
@@ -115,16 +121,63 @@ class Dictionary {
         return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
     }
     bool decode_v4(uint32_t language, size_t &pos, std::string_view prev_key,
-                   uint64_t prev_breaks, bool is_head, Word &out) const {
+                   uint64_t prev_breaks, bool is_head, Word &out,
+                   std::string_view min_key = {}) const {
         if (pos >= record_bytes) return false;
         const uint8_t flags = records[pos++];
         const uint8_t k_mode = flags & 3u;
         const uint8_t r_mode = (flags >> 2) & 3u;
         const uint8_t t_mode = (flags >> 4) & 3u;
         const uint8_t b_mode = (flags >> 6) & 3u;
-        if (k_mode == 3u || r_mode == 3u || t_mode == 3u) return false;
+        if (k_mode == 3u) return false;
         if (is_head && k_mode == 2u) return false;
 
+        auto read_str = [&](uint8_t mode, std::string_view fallback, std::string_view &dst) -> bool {
+            if (mode == 2u) {
+                dst = fallback;
+                return true;
+            }
+            if (mode == 1u) {
+                if (record_bytes - pos < 3) return false;
+                const uint32_t off = read24(records + pos);
+                pos += 3;
+                if (off >= pool_bytes) return false;
+                const uint8_t len = pool[off];
+                if (!len || size_t(off) + 1 + len > pool_bytes) return false;
+                dst = {reinterpret_cast<const char *>(pool + off + 1), len};
+                return true;
+            }
+            if (pos >= record_bytes) return false;
+            const uint8_t len = records[pos++];
+            if (!len || record_bytes - pos < len) return false;
+            dst = {reinterpret_cast<const char *>(records + pos), len};
+            pos += len;
+            return true;
+        };
+
+        // Compact alias record referencing a VIME_ZH entry (used by nineKey & initials).
+        if (r_mode == 3u) {
+            if (language == VIME_ZH || language == VIME_JA || language == ja_next ||
+                t_mode > 1u || b_mode != 0u || record_bytes - pos < 3) return false;
+            const uint32_t zh_local = read24(records + pos);
+            pos += 3;
+            const uint32_t zh_count = lang_start[VIME_ZH + 1] - lang_start[VIME_ZH];
+            if (zh_local >= zh_count) return false;
+            std::string_view key;
+            if (!read_str(k_mode, prev_key, key)) return false;
+            if (!min_key.empty() && key < min_key) {
+                out = {language, key, {}, {}, 0, 0};
+                return true;
+            }
+            const Word base = at_v4(lang_start[VIME_ZH] + zh_local);
+            if (base.language != VIME_ZH) return false;
+            const uint64_t breaks = t_mode == 0u ? base.breaks
+                : (key.size() >= 2 && key.size() <= 63 ? ((uint64_t{1} << key.size()) - 2) : 0);
+            out = {language, key, base.reading, base.text, base.cost, breaks};
+            return true;
+        }
+
+        if (t_mode == 3u) return false;
         if (record_bytes - pos < 2) return false;
         uint32_t cost = read16(records + pos);
         pos += 2;
@@ -168,29 +221,6 @@ class Dictionary {
             }
         }
 
-        auto read_str = [&](uint8_t mode, std::string_view fallback, std::string_view &dst) -> bool {
-            if (mode == 2u) {
-                dst = fallback;
-                return true;
-            }
-            if (mode == 1u) {
-                if (record_bytes - pos < 3) return false;
-                const uint32_t off = read24(records + pos);
-                pos += 3;
-                if (off >= pool_bytes) return false;
-                const uint8_t len = pool[off];
-                if (!len || size_t(off) + 1 + len > pool_bytes) return false;
-                dst = {reinterpret_cast<const char *>(pool + off + 1), len};
-                return true;
-            }
-            if (pos >= record_bytes) return false;
-            const uint8_t len = records[pos++];
-            if (!len || record_bytes - pos < len) return false;
-            dst = {reinterpret_cast<const char *>(records + pos), len};
-            pos += len;
-            return true;
-        };
-
         std::string_view key, reading, text;
         if (!read_str(k_mode, prev_key, key) ||
             !read_str(r_mode, key, reading) ||
@@ -202,17 +232,23 @@ class Dictionary {
         if (pos >= record_bytes) return false;
         const uint8_t flags = records[pos++];
         const uint8_t k_mode = flags & 3u;
+        const uint8_t r_mode = (flags >> 2) & 3u;
         const uint8_t b_mode = (flags >> 6) & 3u;
         if (k_mode >= 2u) return false;
-        if (record_bytes - pos < 2) return false;
-        const uint32_t cost = read16(records + pos);
-        pos += (cost == 0xFFFFu) ? 6u : 2u;
-        if (language == VIME_JA || language == ja_next) {
-            if (b_mode != 1u) return false;
+        if (r_mode == 3u) {
+            if (record_bytes - pos < 3) return false;
             pos += 3u;
         } else {
-            static constexpr uint8_t b_bytes[4] = {0, 2, 4, 8};
-            pos += b_bytes[b_mode];
+            if (record_bytes - pos < 2) return false;
+            const uint32_t cost = read16(records + pos);
+            pos += (cost == 0xFFFFu) ? 6u : 2u;
+            if (language == VIME_JA || language == ja_next) {
+                if (b_mode != 1u) return false;
+                pos += 3u;
+            } else {
+                static constexpr uint8_t b_bytes[4] = {0, 2, 4, 8};
+                pos += b_bytes[b_mode];
+            }
         }
         if (k_mode == 1u) {
             if (pos > record_bytes || record_bytes - pos < 3) return false;
@@ -235,13 +271,21 @@ class Dictionary {
 public:
     bool select_scheme(std::string_view name);
     bool uses_scheme() const { return bool(scheme); }
+    bool uses_bopomofo() const { return bool(bpmf); }
+    bool has_surface(uint32_t language) const {
+        if (language >= language_count) return false;
+        return version == format_version ? rev_lang_start[language] < rev_lang_start[language + 1] : true;
+    }
     std::string encode_reading(std::string_view reading) const;
+    std::string encode_bopomofo(std::string_view reading) const;
     using Visitor = std::function<bool(const Word &)>;
     void lookup_pairs(std::string_view keys, const Visitor &visit) const;
+    void lookup_bopomofo(std::string_view keys, const Visitor &visit) const;
     void lookup_jyutping(std::string_view keys, const Visitor &visit) const;
     template<class F>
     void lookup_keys(uint32_t language, std::string_view keys, F visit) const {
         if (language == VIME_SHUANGPIN && scheme) lookup_pairs(keys, visit);
+        else if (language == VIME_BOPOMOFO && bpmf) lookup_bopomofo(keys, visit);
         else if (language == VIME_JYUTPING && keys.find_first_of("vxq123456") != keys.npos)
             lookup_jyutping(keys, visit);
         else lookup(language, keys, false, false, visit);
@@ -306,7 +350,7 @@ public:
                 uint64_t prev_breaks = 0;
                 for (uint32_t j = 0; j < items; ++j) {
                     Word word{};
-                    if (!decode_v4(language, pos, prev_key, prev_breaks, j == 0, word)) return;
+                    if (!decode_v4(language, pos, prev_key, prev_breaks, j == 0, word, query)) return;
                     prev_key = word.key;
                     prev_breaks = word.breaks;
                     if (word.key < query) continue;
