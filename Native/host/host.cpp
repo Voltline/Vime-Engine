@@ -1152,8 +1152,21 @@ struct vime_host {
         if (cmd == "moveCaret" || cmd == "setCaret") return vime_set_caret(s, uint32_t(std::max(0, value)));
         if (cmd == "adjustRange") return adjust_range(s, value);
         if (cmd == "setRange") return vime_set_range(s, uint32_t(value));
+        if (cmd == "calendarFormat") {
+            auto spec = std::string_view(text);
+            const auto split = spec.find('/');
+            if (split == spec.npos || (extra != 0 && extra != 1) || value < -86400 || value > 86400)
+                return VIME_INVALID_ARGUMENT;
+            auto date = spec.substr(0, split), time = spec.substr(split + 1);
+            if ((date != "chinese" && date != "hyphen" && date != "slash") ||
+                (time != "colon" && time != "chinese")) return VIME_INVALID_ARGUMENT;
+            set_special_options(this, std::string(date), std::string(time), extra != 0, value);
+            return VIME_OK;
+        }
         if (cmd == "setDate") {
             if (value == 0) {
+                if (explicit_date && layout == VIME_ZH && composing() && !tail.active())
+                    refresh_candidates(s);
                 explicit_date = false;
                 special_options.fixed_date = 0;
                 sync_date(s, layout);
@@ -1164,6 +1177,8 @@ struct vime_host {
                 auto status = vime_set_date(s, uint32_t(value));
                 if (status != VIME_OK) return status;
             }
+            if (special_options.fixed_date != uint32_t(value) && layout == VIME_ZH && composing() && !tail.active())
+                refresh_candidates(s);
             explicit_date = true;
             special_options.fixed_date = uint32_t(value);
             return VIME_OK;
@@ -1421,13 +1436,23 @@ uint32_t vime::ranking_language(const vime_host *host) {
 void vime::set_special_options(vime_host *host, std::string date_format, std::string time_format,
                                bool has_offset, int offset_seconds) {
     if (!host) return;
-    if (date_format == "chinese" || date_format == "hyphen" || date_format == "slash")
-        host->special_options.date_format = std::move(date_format);
-    if (time_format == "colon" || time_format == "chinese")
-        host->special_options.time_format = std::move(time_format);
-    if (has_offset) {
-        host->special_options.has_offset = true;
-        host->special_options.offset_seconds = offset_seconds;
+    auto &options = host->special_options;
+    bool changed = options.has_offset != has_offset || (has_offset && options.offset_seconds != offset_seconds);
+    if (date_format == "chinese" || date_format == "hyphen" || date_format == "slash") {
+        changed |= options.date_format != date_format;
+        options.date_format = std::move(date_format);
+    }
+    if (time_format == "colon" || time_format == "chinese") {
+        changed |= options.time_format != time_format;
+        options.time_format = std::move(time_format);
+    }
+    options.has_offset = has_offset;
+    options.offset_seconds = has_offset ? offset_seconds : 0;
+    if (!changed) return;
+    if (host->composing() && !host->tail.active()) {
+        refresh_candidates(host->session.get());
+        host->grid_count = 0;
+        host->highlighted.reset();
     }
     host->sync_date(host->session.get(), host->layout);
 }

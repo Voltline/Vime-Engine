@@ -65,6 +65,24 @@ final class SessionTests: XCTestCase {
                        frame.candidates.firstIndex { $0.text.contains("/") })
     }
 
+    func testCalendarFormatAndPresentation() throws {
+        guard let path = ProcessInfo.processInfo.environment["VIME_TEST_PACK"] else {
+            throw XCTSkip("Set VIME_TEST_PACK to a compiled demo or full dictionary")
+        }
+        let s = try NativeSession(dictionary: URL(fileURLWithPath: path))
+        _ = try s.send("setDate", value: 20261214)
+        let old = try s.send("type", text: "rq")
+        XCTAssertTrue(old.strip)
+        XCTAssertEqual(old.chineseLayout, "fullPinyin")
+        XCTAssertTrue(old.candidates.contains { $0.text == "2026年12月14日" })
+        let changed = try s.setCalendarFormat(date: .slash, time: .chinese, offsetSeconds: 28800)
+        XCTAssertThrowsError(try s.select(0, in: old))
+        XCTAssertTrue(changed.candidates.contains { $0.text == "2026/12/14" })
+        let current = try s.setCalendarFormat(date: .hyphen, time: .colon)
+        let row = try XCTUnwrap(current.candidates.firstIndex { $0.text == "2026-12-14" })
+        XCTAssertEqual(try s.select(row, in: current).edits.first?.insert, "2026-12-14")
+    }
+
     func testMissingPack() {
         XCTAssertThrowsError(try NativeSession(dictionary: URL(fileURLWithPath: "/missing-pack.vdict")))
     }

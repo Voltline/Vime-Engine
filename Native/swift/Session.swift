@@ -5,6 +5,9 @@ public enum NativeShuangpin: String, CaseIterable, Sendable {
     case flypy, ziranma, mspy, sogou, abc, pyjj
 }
 
+public enum NativeDateFormat: String, Sendable { case chinese, hyphen, slash }
+public enum NativeTimeFormat: String, Sendable { case colon, chinese }
+
 public struct NativePreferences: OptionSet, Sendable {
     public let rawValue: Int32
     public init(rawValue: Int32) { self.rawValue = rawValue }
@@ -55,6 +58,8 @@ public struct NativeFrame: Decodable, Sendable {
         public let consumed: Int
         public let flags: UInt32
         public let selected: Bool?
+        public let correction: Bool?
+        public let suggestion: Bool?
         public let note: String?
         public let ruby: String?
         public let hint: String?
@@ -91,6 +96,14 @@ public struct NativeFrame: Decodable, Sendable {
     public let status: Int32
     public let edits: [Edit]
     public let language: String
+    public let chineseLayout: String
+    public let traditional: Bool
+    public let strip: Bool
+    public let mode: String?
+    public let space: String?
+    public let enter: String?
+    public let prolonged: String?
+    public let compositionSymbols: [String]?
     public let composing: Bool
     public let preedit: String
     public let caret: Int
@@ -149,6 +162,13 @@ public final class NativeSession {
 
     public func configure(_ preferences: NativePreferences) throws -> NativeFrame {
         try send("configure", value: preferences.rawValue)
+    }
+
+    /// A nil offset follows the system time zone, including daylight saving changes.
+    public func setCalendarFormat(date: NativeDateFormat, time: NativeTimeFormat,
+                                  offsetSeconds: Int32? = nil) throws -> NativeFrame {
+        try send("calendarFormat", value: offsetSeconds ?? 0, extra: offsetSeconds == nil ? 0 : 1,
+                 text: date.rawValue + "/" + time.rawValue)
     }
 
     public func setShuangpin(_ scheme: NativeShuangpin?) throws -> NativeFrame {

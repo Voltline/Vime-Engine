@@ -273,6 +273,8 @@ let corrected = try session.send("type", text: "i")
 let chosen = try session.select(0, in: corrected)
 ```
 
+Swift 的 `NativeFrame` 提供布局、简繁、候选栏、键帽提示、组字标点和候选纠错/联想标记。日期格式调用 `session.setCalendarFormat(date: .slash, time: .chinese, offsetSeconds: nil)`。日期支持 `.chinese`、`.hyphen`、`.slash`，时间支持 `.colon`、`.chinese`。省略时区偏移时跟随设备时区。Android 继续通过 `setPreferences` 的 `vime.chineseDateFormat`、`vime.chineseTimeFormat` 和可选 `offsetSeconds` 传递相同配置。切换格式后用新帧更新候选，之前的触摸版本失效。
+
 Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主可传入输入偏好，未实现的命令返回 `VIME_UNSUPPORTED`。
 
 Android 同时启用 `VIME_JNI` 和 `VIME_MODEL` 后，启动时分别检查中文和日语的权重与分词器。默认自动评分。非私密输入更新后，JNI 先返回词典结果，再经主线程 `NativeEngine.onUpdate` 发送排序结果，`edits` 为空。自动评分预算为 500,000 微秒。没有安装对应语言的模型或无法投递主线程回调时，仍可使用同步的 `rankBegin` 和 `rankFinish`。
