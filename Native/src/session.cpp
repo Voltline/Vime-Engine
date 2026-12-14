@@ -811,8 +811,10 @@ struct vime_session {
 
     // The decoder keeps eight paths per position, enough for the strip but
     // not for the panel, where every character of a syllable is expected.
-    // List the words that spell exactly these keys on their own after them.
-    static constexpr size_t whole_homophones = 256, prefix_homophones = 64;
+    // List the words that spell exactly the whole input after them. Only the
+    // whole input: a list per prefix would cost every key a lookup per
+    // position, though only the panel reads past the first few.
+    static constexpr size_t whole_homophones = 256;
     mutable uint64_t homophone_revision = 0;
     mutable std::vector<std::optional<std::vector<Path>>> homophone_cache;
 
@@ -820,7 +822,7 @@ struct vime_session {
         static const std::vector<Path> none;
         const auto &c = composition;
         if (c.japanese || c.hangul || c.english || c.caret || !c.locks.empty() || !c.prefix_frames.empty() ||
-            i == 0 || i > c.size())
+            i == 0 || i != c.size())
             return none;
         if (homophone_revision != revision || homophone_cache.size() != c.frames.size()) {
             homophone_cache.assign(c.frames.size(), std::nullopt);
@@ -830,7 +832,7 @@ struct vime_session {
         if (slot) return *slot;
         slot.emplace();
         for (size_t k = 1; k <= i; ++k) if (c.frames[k].separator) return *slot;
-        const size_t limit = i == c.size() ? whole_homophones : prefix_homophones;
+        const size_t limit = whole_homophones;
         Frame scratch{false, 0, {}};
         const auto &empty = c.frames.front().paths.front();
         size_t visited = 0;
