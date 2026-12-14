@@ -1523,7 +1523,7 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
         std::vector<bool> reachable(full.size() + 1, false);
         reachable[0] = true;
         auto is_letter = [](char ch) { return ch >= 'a' && ch <= 'z'; };
-        constexpr std::string_view vowels = "aiueo", not_doubled = "aiueon", not_after_n = "aiueoyn'";
+        constexpr std::string_view not_doubled = "aiueon", not_after_n = "aiueoyn'";
         for (size_t idx = 0; idx < full.size(); ++idx) {
             if (!reachable[idx]) continue;
             const char ch = full[idx];

@@ -1,12 +1,18 @@
 #include <vime/vime.h>
 #include <vime/host.h>
+#include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <string_view>
 
+namespace fs = std::filesystem;
+
 #define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x "\n"; std::exit(1); } } while (false)
+
+static void test_matrix_closure(const char *dict_path);
 
 static uint64_t revision(const std::string &json) {
     constexpr std::string_view token = "\"revision\":";
@@ -943,4 +949,199 @@ int main(int argc, char **argv) {
     send("type", "tushuguan");
     CHECK(contains(send("enter"), "\"insert\":\"tushuguan\""));
     send("configure", "", 0);
+    test_matrix_closure(argv[1]);
+}
+
+static uint64_t json_u64(const std::string &json, std::string_view key) {
+    auto at = json.find(key);
+    CHECK(at != json.npos);
+    return std::stoull(json.substr(at + key.size()));
+}
+
+static void test_matrix_closure(const char *dict_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_matrix_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    const fs::path store_path = dir / "personal.vusr";
+    {
+        vime_store *raw = nullptr;
+        CHECK(vime_store_open(store_path.c_str(), &raw) == VIME_OK);
+        vime_user_event seed[] = {
+            {1, VIME_CANGJIE, VIME_REGISTERED, "onfd", "onfd", "你好", 1},
+            {2, VIME_QUICK, VIME_REGISTERED, "off", "off", "你好", 1},
+            {3, VIME_WUBI, VIME_REGISTERED, "wqq", "wqq", "你好", 1}
+        };
+        uint32_t applied = 0;
+        CHECK(vime_store_apply(raw, seed, 3, &applied) == VIME_OK && applied == 3);
+        vime_store_close(raw);
+    }
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open_with_store(dict_path, nullptr, store_path.c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0,
+                    uint64_t token = 0, int status = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, token);
+        CHECK(raw);
+        std::string json = raw;
+        CHECK(json.starts_with("{\"status\":" + std::to_string(status) + ","));
+        return json;
+    };
+    auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+
+    send("startInput");
+    send("privateInput", "", 0);
+    send("configure", "", VIME_PREF_TRADITIONAL_LAYOUTS);
+
+    // 1. DIFF-014 syncUserDictionary & clearLearning.
+    send("syncUserDictionary", "wei mai\t微脉\t11111111-2222-4333-8444-555555555555\n", 0);
+    CHECK(contains(send("type", "weimai"), "\"text\":\"微脉\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "wm"), "\"text\":\"微脉\""));
+    send("clearComposition");
+    send("syncUserDictionary", "ほしねこ\t星猫\tword\nおつ\tお疲れ様です\tshortcut\n", 1);
+    send("setMode", "", 1, 0);
+    CHECK(contains(send("type", "hoshineko"), "\"text\":\"星猫\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "otsu"), "\"text\":\"お疲れ様です\""));
+    send("clearComposition");
+    send("syncUserDictionary", "", 1);
+    CHECK(!contains(send("type", "otsu"), "\"text\":\"お疲れ様です\""));
+    send("clearComposition");
+
+    send("setMode", "", 0, 0);
+    send("type", "ni");
+    auto pick_ni = send("select", "", 1);
+    send("acknowledge", "101", 0, 0, json_u64(pick_ni, "\"learningRevision\":"));
+    CHECK(contains(send("type", "ni"), "\"candidates\":[{\"text\":\"尼\""));
+    send("clearComposition");
+    send("clearLearning", "forget\tzh\tni\t尼");
+    CHECK(contains(send("type", "ni"), "\"candidates\":[{\"text\":\"你\""));
+    send("clearComposition");
+    send("type", "ni");
+    pick_ni = send("select", "", 1);
+    send("acknowledge", "102", 0, 0, json_u64(pick_ni, "\"learningRevision\":"));
+
+    send("setMode", "", 2, 0);
+    send("type", "ㅎㅏㄴㄱㅡㄹㅂㅏㅇㅣㅁㅣ");
+    auto pick_ko = send("space");
+    send("acknowledge", "103", 0, 0, json_u64(pick_ko, "\"learningRevision\":"));
+    CHECK(contains(send("type", "ㅎㅏㄴ"), "\"text\":\"한글바이미\""));
+    send("clearComposition");
+    send("clearLearning", "zh");
+    CHECK(contains(send("type", "ㅎㅏㄴ"), "\"text\":\"한글바이미\""));
+    send("clearComposition");
+    send("setMode", "", 0, 0);
+    CHECK(contains(send("type", "ni"), "\"candidates\":[{\"text\":\"你\""));
+    send("clearComposition");
+    send("clearLearning", "all");
+    send("setMode", "", 2, 0);
+    CHECK(!contains(send("type", "ㅎㅏㄴ"), "\"text\":\"한글바이미\""));
+    send("clearComposition");
+
+    // 2. Choose-character across all 8 Chinese layouts (with clean scripts disabled/set).
+    send("configure", "", 0);
+    send("shuangpinScheme", "flypy");
+    struct ChooseCharCase { int layout; const char *keys; const char *offset; const char *expected; };
+    const ChooseCharCase choose_cases[] = {
+        {0, "nihao", "1", "好"}, {1, "64426", "0", "你"}, {2, "nihc", "1", "好"},
+        {3, "ㄋㄧˇㄏㄠˇ", "0", "你"}, {4, "onfd", "1", "好"}, {5, "off", "0", "你"},
+        {6, "wqq", "1", "好"}, {7, "neihou", "0", "你"}
+    };
+    for (const auto &c : choose_cases) {
+        send("setMode", "", 0, c.layout);
+        send("type", c.keys);
+        CHECK(contains(send("candidateActions"), "\"characters\":[\"你\",\"好\"]"));
+        CHECK(contains(send("chooseCharacter", c.offset), std::string("\"insert\":\"") + c.expected + "\""));
+    }
+
+    // 3. Delete-steps & moveCaret across Bopomofo, Cangjie, Quick, Wubi, Jyutping.
+    struct EditCase { int layout; const char *keys; int caret; const char *retype_key; const char *del_pre; const char *rest_pre; };
+    const EditCase edit_cases[] = {
+        {3, "ㄋㄧˇㄏㄠˇ", 3, "ˇ", "ㄋㄧˇㄏㄠ", "ㄋㄧˇㄏㄠˇ"},
+        {4, "onf", 2, "n", "人弓", "人弓火"},
+        {5, "of", 1, "o", "人", "人火"},
+        {6, "wqi", 2, "q", "wq", "wqi"},
+        {7, "neihou", 3, "i", "neiho", "neihou"}
+    };
+    for (const auto &e : edit_cases) {
+        send("setMode", "", 0, e.layout);
+        send("type", e.keys);
+        CHECK(contains(send("moveCaret", "", e.caret), std::string("\"caret\":") + std::to_string(e.caret)));
+        send("backspace");
+        send("type", e.retype_key);
+        CHECK(contains(send("state"), std::string("\"preedit\":\"") + e.rest_pre + "\""));
+        send("moveCaret", "", 99);
+        send("deleteStepsBegin");
+        CHECK(contains(send("deleteStep", "", -1), std::string("\"preedit\":\"") + e.del_pre + "\""));
+        CHECK(contains(send("deleteStep", "", 1), std::string("\"preedit\":\"") + e.rest_pre + "\""));
+        send("clearComposition");
+    }
+
+    // 4. Shuangpin mixed-English & keyed uppercase fallback, plus Korean shifted jamo.
+    send("setMode", "", 0, 2);
+    CHECK(contains(send("type", "swift"), "\"text\":\"Swift\""));
+    CHECK(contains(send("insertLiteral", "N"), "\"insert\":\"N\""));
+    send("type", "N", 0, 0, 0, VIME_INVALID_INPUT);
+    send("setMode", "", 2, 0);
+    CHECK(contains(send("keyInfo"), "\"q\":[\"ㅂ\",\"ㅃ\"]"));
+    CHECK(contains(send("type", "ㅃㅏ"), "\"preedit\":\"빠\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "ㄲㅏ"), "\"preedit\":\"까\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "ㄲㅒ"), "\"composing\":true"));
+    send("clearComposition");
+
+    // 5. English direct tap punctuation/digits + deleteSteps + glide space check.
+    send("setMode", "", 0, 0);
+    send("toggleEnglish");
+    CHECK(contains(send("type", "hel"), "\"insert\":\"hel\""));
+    CHECK(contains(send("insertLiteral", "1"), "\"insert\":\"1\""));
+    CHECK(contains(send("type", "world"), "\"insert\":\"world\""));
+    vime::observe_document(host.get(), "doc1", "hel1world", "", false);
+    vime::document_clusters(host.get(), {"h","e","l","1","w","o","r","l","d"});
+    send("deleteStepsBegin");
+    CHECK(contains(send("deleteStep", "", -2), "\"delete\":2"));
+    CHECK(contains(send("deleteStep", "", 1), "\"insert\":\"l\""));
+    send("toggleEnglish");
+    {
+        vime_dictionary *raw_dict = nullptr;
+        vime_session *en = nullptr;
+        CHECK(vime_dictionary_map(dict_path, &raw_dict) == VIME_OK);
+        CHECK(vime_session_create(raw_dict, VIME_ENGLISH, &en) == VIME_OK);
+        vime_dictionary_close(raw_dict);
+        vime_point path[]{{5.5f, 1}, {2, 0}, {8.5f, 1}, {8.5f, 1}, {8, 0}};
+        CHECK(vime_glide(en, path, 5, nullptr) == VIME_OK);
+        const char *committed = nullptr;
+        vime_candidate first{};
+        CHECK(vime_candidate_at(en, 0, &first) == VIME_OK);
+        CHECK(vime_select(en, first.revision, 0, &committed) == VIME_OK);
+        CHECK(vime_glide_needs_space(committed) == 1);
+        vime_session_destroy(en);
+    }
+
+    // 6. Legacy regression assertions: trailing-n space/backspace/stale, and memory pressure mid-conversion.
+    send("setMode", "", 1, 0);
+    send("configure", "", 0);
+    send("type", "ka");
+    send("type", "n");
+    auto s1 = send("space");
+    auto rev1 = json_u64(s1, "\"revision\":");
+    auto s2 = send("space");
+    CHECK(contains(s2, "\"selected\":true") && json_u64(s2, "\"revision\":") == rev1);
+    send("backspace");
+    CHECK(contains(send("type", "a"), "\"preedit\":\"かな\""));
+    send("select", "", 0, 0, rev1, VIME_STALE);
+    CHECK(contains(send("enter"), "\"insert\":\"かな\""));
+
+    send("type", "kanahenkann");
+    send("adjustRange", "", -1);
+    auto before_mp = send("space");
+    auto mp_rev = json_u64(before_mp, "\"revision\":");
+    auto after_mp = send("handleMemoryPressure");
+    CHECK(contains(after_mp, "\"selected\":true") && contains(after_mp, "\"preedit\":\"仮名へんかん\"") &&
+          json_u64(after_mp, "\"revision\":") == mp_rev);
+    send("clearComposition");
+
+    fs::remove_all(dir);
 }

@@ -1732,6 +1732,95 @@ struct vime_host {
             return configure(value);
         }
         if (cmd == "systemLexicon") return set_system_lexicon(text);
+        if (cmd == "clearLearning") {
+            std::string_view arg(text);
+            auto run_clear = [&](Personal &target) -> vime_status {
+                if (arg.starts_with("forget\t")) {
+                    std::string_view rest = arg.substr(7);
+                    auto lang = take_field(rest, '\t');
+                    auto raw_reading = take_field(rest, '\t');
+                    auto surface = rest;
+                    if (lang.empty() || raw_reading.empty() || surface.empty()) return VIME_INVALID_INPUT;
+                    std::string reading(raw_reading);
+                    if (lang == "ja") {
+                        std::u32string chars;
+                        if (!decode(raw_reading, chars)) return VIME_INVALID_INPUT;
+                        for (auto &c : chars) if (c >= U'ァ' && c <= U'ヶ') c -= 0x60;
+                        reading = encode(chars);
+                    }
+                    try {
+                        LearnedRequest{"forget", std::string(lang), std::string(surface), std::move(reading), ""}
+                            .run(target, dict.get());
+                    } catch (vime_status err) {
+                        if (err != VIME_STALE) return err;
+                    }
+                    return VIME_OK;
+                }
+                if (arg != "all" && arg != "zh" && arg != "ja" && arg != "ko") return VIME_INVALID_ARGUMENT;
+                try {
+                    LearnedRequest{"clear", std::string(arg), "", "", ""}.run(target, dict.get());
+                } catch (vime_status err) { return err; }
+                return VIME_OK;
+            };
+            if (!store_path.empty()) {
+                Personal disk(store_path);
+                if (disk.open() != VIME_OK) return VIME_CORRUPT_STORE;
+                if (auto res = run_clear(disk); res != VIME_OK) return res;
+                if (store) {
+                    *store->data = std::move(disk);
+                    vime_session_set_store(s, store.get());
+                }
+            } else if (store) {
+                if (auto res = run_clear(*store->data); res != VIME_OK) return res;
+                vime_session_set_store(s, store.get());
+            }
+            if (arg == "all" || arg == "zh") negative_evidence.clear();
+            if (arg == "all") {
+                calibration = {};
+                calibration_loaded = false;
+                if (!store_path.empty() && unlink(calibration_path().c_str()) && errno != ENOENT)
+                    return VIME_IO_ERROR;
+            }
+            return VIME_OK;
+        }
+        if (cmd == "syncUserDictionary") {
+            if (value != 0 && value != 1) return VIME_INVALID_ARGUMENT;
+            const bool ja = value == 1;
+            Registry reg{dict.get(), ja};
+            try {
+                for (std::string_view rest = text; !rest.empty();) {
+                    auto line = take_field(rest, '\n');
+                    if (line.empty()) continue;
+                    auto reading = take_field(line, '\t');
+                    auto surface = take_field(line, '\t');
+                    if (ja) {
+                        auto kind = take_field(line, '\t');
+                        reg.append(reading, surface, kind == "shortcut", std::string(line));
+                    } else {
+                        reg.append(reading, surface, false, std::string(line));
+                    }
+                }
+                auto apply_reg = [&](Personal &target) -> vime_status {
+                    return target.edit([&](PersonalWords &words) -> vime_status {
+                        reg.apply(words, false);
+                        return VIME_OK;
+                    });
+                };
+                if (!store_path.empty()) {
+                    Personal disk(store_path);
+                    if (disk.open() != VIME_OK) return VIME_CORRUPT_STORE;
+                    if (auto res = apply_reg(disk); res != VIME_OK) return res;
+                    if (store) {
+                        *store->data = std::move(disk);
+                        vime_session_set_store(s, store.get());
+                    }
+                } else if (store) {
+                    if (auto res = apply_reg(*store->data); res != VIME_OK) return res;
+                    vime_session_set_store(s, store.get());
+                }
+                return VIME_OK;
+            } catch (vime_status err) { return err; }
+        }
         if (cmd == "emojiTones") {
             // Lines of `base TAB toned`.
             emoji_tones.clear();
