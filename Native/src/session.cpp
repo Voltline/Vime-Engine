@@ -2000,7 +2000,7 @@ vime_status vime_set_date(vime_session *s, uint32_t date) {
 const char *vime_live_preedit(const vime_session *s) {
     if (!s || !s->composition.japanese || s->composition.caret || s->range) return vime_preedit(s);
     constexpr uint32_t non_live = VIME_COMPLETION | VIME_SPELLING | VIME_CALENDAR |
-                                  VIME_LITERAL | VIME_PINYIN_KANJI | VIME_PARTICLE;
+                                  VIME_LITERAL | VIME_PARTICLE;
     const uint32_t total = uint32_t(s->composition.input_size());
     if (!s->personalized.empty() && s->personalized_keys == total &&
         !(s->personalized.front().flags & non_live))
@@ -2088,6 +2088,8 @@ void vime_reset(vime_session *session) {
     session->composition.japanese.reset();
     session->composition.choices.clear();
     session->composition.scoped_choices.clear();
+    session->composition.jpinyin_prefixes.clear();
+    session->composition.pinyin_context = false;
     session->composition.frames.resize(1);
     session->composition.raw.clear();
     session->composition.locked.clear();

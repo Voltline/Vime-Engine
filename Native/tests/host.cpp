@@ -994,10 +994,10 @@ static void test_matrix_closure(const char *dict_path) {
     send("configure", "", VIME_PREF_TRADITIONAL_LAYOUTS);
 
     // 1. DIFF-014 syncUserDictionary & clearLearning.
-    send("syncUserDictionary", "wei mai\t微脉\t11111111-2222-4333-8444-555555555555\n", 0);
-    CHECK(contains(send("type", "weimai"), "\"text\":\"微脉\""));
+    send("syncUserDictionary", "hai an\t海岸\t11111111-2222-4333-8444-555555555555\n", 0);
+    CHECK(contains(send("type", "haian"), "\"text\":\"海岸\""));
     send("clearComposition");
-    CHECK(contains(send("type", "wm"), "\"text\":\"微脉\""));
+    CHECK(contains(send("type", "ha"), "\"text\":\"海岸\""));
     send("clearComposition");
     send("syncUserDictionary", "ほしねこ\t星猫\tword\nおつ\tお疲れ様です\tshortcut\n", 1);
     send("setMode", "", 1, 0);
