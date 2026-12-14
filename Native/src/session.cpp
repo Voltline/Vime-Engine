@@ -5,6 +5,7 @@
 #include "korean.hpp"
 #include "english.hpp"
 #include "personal.hpp"
+#include "mandarin.hpp"
 #include <optional>
 #include <algorithm>
 #include <atomic>
@@ -66,9 +67,9 @@ struct Frame {
         }
     }
 
-    void offer(const Path &prefix, const Word &word, uint32_t flags = 0) {
+    void offer(const Path &prefix, const Word &word, uint32_t flags = 0, size_t limit = beam) {
         const uint32_t cost = prefix.cost + word.cost;
-        if (paths.size() == beam && paths.back().cost < cost) return;
+        if (paths.size() == limit && paths.back().cost < cost) return;
         Path path{cost, prefix.text, prefix.reading};
         path.flags = prefix.flags | flags;
         if (word.language >= VIME_NINE_KEY && word.language <= VIME_JYUTPING) {
@@ -93,7 +94,7 @@ struct Frame {
             paths.erase(same);
         }
         paths.insert(std::lower_bound(paths.begin(), paths.end(), path), std::move(path));
-        if (paths.size() > beam) paths.pop_back();
+        if (paths.size() > limit) paths.pop_back();
     }
 };
 
@@ -735,10 +736,15 @@ struct vime_session {
                 }
                 continue;
             }
-            if (!paths.empty()) {
+            if (const auto &merged = completions(i); !merged.empty()) {
+                have_group = true;
+                if (callback(merged, uint32_t(i + separator))) return;
+            } else if (!paths.empty()) {
                 have_group = true;
                 if (callback(paths, uint32_t(i + separator))) return;
             }
+            if (const auto &more = homophones(i, paths); !more.empty() && callback(more, uint32_t(i + separator)))
+                return;
             if (range) return;
         }
     }
@@ -778,6 +784,99 @@ struct vime_session {
             if (length == n) for (const auto &path : paths) add(path);
             return true;
         });
+    }
+
+    // The decoder keeps eight paths per position, enough for the strip but
+    // not for the panel, where every character of a syllable is expected.
+    // List the words that spell exactly these keys on their own after them.
+    static constexpr size_t whole_homophones = 256, prefix_homophones = 64;
+    mutable uint64_t homophone_revision = 0;
+    mutable std::vector<std::optional<std::vector<Path>>> homophone_cache;
+
+    const std::vector<Path> &homophones(size_t i, std::span<const Path> shown) const {
+        static const std::vector<Path> none;
+        const auto &c = composition;
+        if (c.japanese || c.hangul || c.english || c.caret || !c.locks.empty() || !c.prefix_frames.empty() ||
+            i == 0 || i > c.size())
+            return none;
+        if (homophone_revision != revision || homophone_cache.size() != c.frames.size()) {
+            homophone_cache.assign(c.frames.size(), std::nullopt);
+            homophone_revision = revision;
+        }
+        auto &slot = homophone_cache[i];
+        if (slot) return *slot;
+        slot.emplace();
+        for (size_t k = 1; k <= i; ++k) if (c.frames[k].separator) return *slot;
+        const size_t limit = i == c.size() ? whole_homophones : prefix_homophones;
+        Frame scratch{false, 0, {}};
+        const auto &empty = c.frames.front().paths.front();
+        size_t visited = 0;
+        dictionary->lookup_keys(language, std::string_view(c.raw).substr(0, c.frames[i].byte_end),
+                                [&](const Word &word) {
+            if (std::none_of(shown.begin(), shown.end(), [&](const Path &p) {
+                    return p.text == word.text && p.reading == word.reading; }))
+                scratch.offer(empty, word, 0, limit);
+            return ++visited < 4096;
+        });
+        *slot = std::move(scratch.paths);
+        return *slot;
+    }
+
+    // A trailing initial or unfinished syllable (s, sh, be) reads as the
+    // start of a syllable, as Rime does: 是 for s, 今天他 for jintiant. Only
+    // the shown list gets these, never the paths later keys extend. The
+    // result is the whole list for position i, merged by cost so a spelled
+    // word still outranks a guessed syllable, and cached because locate()
+    // hands out pointers into it.
+    static constexpr uint32_t completion_penalty = 4000;
+    mutable uint64_t completion_revision = 0;
+    mutable std::optional<std::vector<Path>> completion_cache;
+
+    const std::vector<Path> &completions(size_t i) const {
+        static const std::vector<Path> none;
+        const auto &c = composition;
+        if (language != VIME_ZH || !(c.options & VIME_INITIALS) || c.japanese || c.hangul || c.english || c.caret || !c.locks.empty() ||
+            !c.prefix_frames.empty() || i == 0 || i != c.size())
+            return none;
+        if (completion_revision != revision || !completion_cache) {
+            completion_cache.emplace();
+            completion_revision = revision;
+            const auto &syllables = pinyin::mandarin_syllables();
+            Frame scratch{false, 0, {}};
+            constexpr size_t longest = 5;  // "zhuan" is the longest unfinished start.
+            for (size_t k = i; k-- > 0 && i - k <= longest;) {
+                if (c.frames[k + 1].separator) break;
+                const auto piece = std::string_view(c.raw).substr(c.frames[k].byte_end,
+                                                                  c.frames[i].byte_end - c.frames[k].byte_end);
+                if (piece.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != piece.npos) break;
+                if (syllables.contains(piece)) continue;
+                const auto &prefixes = c.frames[k].paths;
+                if (prefixes.empty()) continue;
+                const size_t heads = std::min<size_t>(prefixes.size(), 3);
+                for (const auto &syllable : syllables) {
+                    if (!syllable.starts_with(piece)) continue;
+                    dictionary->lookup_keys(language, syllable, [&](Word word) {
+                        // One character: one lead byte, the rest continuation bytes.
+                        if (std::count_if(word.text.begin(), word.text.end(),
+                                          [](unsigned char b) { return (b & 0xC0) != 0x80; }) != 1)
+                            return true;
+                        word.cost += completion_penalty;
+                        for (size_t h = 0; h < heads; ++h) scratch.offer(prefixes[h], word, VIME_INITIALS);
+                        return true;
+                    });
+                }
+            }
+            if (!scratch.paths.empty()) {
+                auto &merged = *completion_cache;
+                merged = c.frames[i].paths;
+                for (auto &path : scratch.paths)
+                    if (std::none_of(merged.begin(), merged.end(), [&](const Path &p) { return p.text == path.text; }))
+                        merged.push_back(std::move(path));
+                std::stable_sort(merged.begin(), merged.end());
+                if (merged.size() > beam) merged.resize(beam);
+            }
+        }
+        return *completion_cache;
     }
 
     template<class F> void visit(F callback) const {

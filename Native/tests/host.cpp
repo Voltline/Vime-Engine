@@ -472,4 +472,15 @@ int main(int argc, char **argv) {
     send("clearComposition");
     CHECK(contains(send("type", "sj"), ":"));
     send("clearComposition");
+
+    // Without live conversion Return and confirm commit the kana as typed;
+    // a conversion chosen with Space commits its candidate.
+    send("setMode", "", 1);
+    send("type", "kyou");
+    CHECK(contains(send("enter"), "\"insert\":\"きょう\""));
+    send("type", "kyou");
+    CHECK(contains(send("confirm"), "\"insert\":\"きょう\""));
+    send("type", "kyou");
+    send("space");
+    CHECK(contains(send("enter"), "\"insert\":\"今日\""));
 }

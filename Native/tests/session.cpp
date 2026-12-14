@@ -504,6 +504,14 @@ static void chinese_edits(vime_dictionary *d) {
         CHECK(vime_restore(s, first.revision, "你好") == VIME_OK && vime_preedit(s) == keys);
         vime_reset(s);
     }
+    // A lone initial or an unfinished syllable reads as the start of one.
+    type(s, "x");
+    CHECK(get(s).consumed == 1 && std::string_view(get(s).reading).starts_with("x") &&
+          (vime_candidate_flags(s, get(s).revision, 0) & VIME_INITIALS));
+    vime_reset(s);
+    type(s, "nih");
+    CHECK(get(s).text == "你好"sv);
+    vime_reset(s);
     type(s, "nihao");
     CHECK(get(s).text == "你好"sv && vime_candidate_flags(s, get(s).revision, 0) == 0);
     for (uint32_t j = 1; j < vime_candidate_count(s); ++j) CHECK(get(s, j).text != "你好"sv);

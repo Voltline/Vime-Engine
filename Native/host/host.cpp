@@ -682,7 +682,28 @@ struct vime_host {
         return VIME_OK;
     }
 
-    void confirm(Edits &edits) {
+    // Without live conversion, Return commits the kana as typed unless a
+    // candidate or a conversion range was chosen first. Once part of the
+    // input was converted, Return converts the rest too.
+    std::optional<uint32_t> kana_choice(const vime_session *s) const {
+        // A reconverted selection keeps its own text first.
+        if (active() != 1 || live || highlighted || !original_selection.empty() || !kana_range(s).ends_with("｜"))
+            return std::nullopt;
+        uint64_t version = 0;
+        const auto items = build_display(60, version);
+        uint32_t whole = 0;
+        for (const auto &item : items) whole = std::max(whole, item.consumed);
+        // The kana itself, which the dictionary may list as a word too.
+        for (uint32_t i = 0; i < items.size(); ++i) {
+            const auto &item = items[i];
+            if (!item.overlay && item.consumed == whole && item.text == item.reading &&
+                std::none_of(item.text.begin(), item.text.end(), [](unsigned char c) { return c < 0x80; }))
+                return i;
+        }
+        return std::nullopt;
+    }
+
+    void confirm(Edits &edits, bool as_typed = true) {
         auto *s = session.get();
         if (tail.active()) {
             edits.insert(tail.literal(s));
@@ -693,6 +714,7 @@ struct vime_host {
         if (active() == 2 && composing()) { commit_korean(edits, false); return; }
         if (active() == 0) vime_set_caret(s, UINT32_MAX);
         if (active() == 1 && highlighted) select(*highlighted, 0, edits);
+        else if (auto kana = as_typed ? kana_choice(s) : std::nullopt) select(*kana, 0, edits);
         vime_set_range(s, 0);
         while (composing()) {
             // Prefix selections shorten the raw input or commit it.
@@ -1186,9 +1208,10 @@ struct vime_host {
                 edits.insert(tail.active() ? tail.literal(s) : chinese_literal(s));
                 reset();
             } else if (active() == 1 && vime_candidate_count(s)) {
-                auto status = select(highlighted.value_or(0), 0, edits);
+                const bool converted = highlighted.has_value();
+                auto status = select(converted ? *highlighted : kana_choice(s).value_or(0), 0, edits);
                 if (status != VIME_OK) return status;
-                if (composing()) confirm(edits);
+                if (composing()) confirm(edits, !converted);
             } else confirm(edits);
             return VIME_OK;
         }
