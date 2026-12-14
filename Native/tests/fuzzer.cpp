@@ -297,6 +297,7 @@ int main(int argc, char **argv) {
         }
         uint64_t lrev = 0;
         if (parse_u64(json, "\"learningRevision\":", lrev) && lrev) last_learn_rev = lrev;
+        in_english_toggle = (json.find("\"language\":\"english\"") != json.npos);
         return std::pair<int, uint64_t>{status, rev};
     };
 

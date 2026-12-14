@@ -1105,16 +1105,28 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
             const uint32_t wc = best_cost_for(var_utf8);
             if (wc != UINT32_MAX) {
                 if (wc <= 6500u) has_whole = true;
-                gain = std::max(gain, (-double(wc) / 500.0) - (-16.0));
+                const uint32_t oc = (!has_ascii_in_kana && input.kana.size() <= 12) ? best_cost_for(original_utf8) : UINT32_MAX;
+                const uint32_t baseline = oc == UINT32_MAX ? 12000u : std::min<uint32_t>(oc, 12000u);
+                gain = std::max(gain, double(int64_t(baseline) - int64_t(wc)) / 500.0);
             }
         }
         const size_t min_start = lo > 3 ? lo - 3 : 0;
         const size_t max_end = std::min(var_kana.size(), std::max(lo + 1, hi_v) + 3);
+        const std::ptrdiff_t orig_delta = std::ptrdiff_t(hi_o) - std::ptrdiff_t(hi_v);
         for (size_t start = min_start; start <= lo && start < var_kana.size(); ++start) {
             const size_t min_end = std::max(start + 2, hi_v > 0 ? hi_v : lo + 1);
             for (size_t end = min_end; end <= max_end && end - start <= 10; ++end) {
                 const uint32_t sc = best_cost_for(encode(std::u32string_view(var_kana).substr(start, end - start)));
-                if (sc != UINT32_MAX) gain = std::max(gain, (-double(sc) / 500.0) - (-16.0));
+                if (sc == UINT32_MAX) continue;
+                const std::ptrdiff_t oend_s = std::ptrdiff_t(end) + orig_delta;
+                uint32_t oc = UINT32_MAX;
+                if (!has_ascii_in_kana && oend_s > std::ptrdiff_t(start) && size_t(oend_s) <= input.kana.size()) {
+                    const size_t olen = size_t(oend_s) - start;
+                    if (olen <= 12)
+                        oc = best_cost_for(encode(std::u32string_view(input.kana).substr(start, olen)));
+                }
+                const uint32_t baseline = oc == UINT32_MAX ? 12000u : std::min<uint32_t>(oc, 12000u);
+                gain = std::max(gain, double(int64_t(baseline) - int64_t(sc)) / 500.0);
             }
         }
         return error_cost - (repairs_ascii ? 0.5 : 0.0) - gain / 4.0 - (has_whole ? 3.0 : 0.0);
