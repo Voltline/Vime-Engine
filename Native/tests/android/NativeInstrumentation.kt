@@ -294,6 +294,41 @@ class NativeInstrumentation : Instrumentation() {
         }
     }
 
+    // Exercise the version-aware API with a real editor connection. Legacy
+    // KeyboardController tests above still use the original index-only calls.
+    private fun transactions() {
+        keyboard.prefs.chineseLanguageModel = false
+        field(0)
+        val old = org.json.JSONObject(NativeEngine.type("ni")).getLong("revision")
+        val frame = org.json.JSONObject(NativeEngine.type("hao"))
+        check(!NativeTransactions.freeze(old))
+        check(NativeTransactions.select(0, old) == null && text.isEmpty())
+        val revision = frame.getLong("revision")
+        check(NativeTransactions.freeze(revision))
+        val candidates = frame.getJSONArray("candidates")
+        val index = (0 until candidates.length()).first { candidates.getJSONObject(it).getString("text") == "你好" }
+        val selected = checkNotNull(NativeTransactions.select(index, revision))
+        val edit = org.json.JSONObject(selected).getJSONArray("edits").getJSONObject(0)
+        val accepted = editor.connection.commitText(edit.getString("insert"), 1)
+        expect("你好")
+        fun id() = kotlin.random.Random.nextLong(1, Long.MAX_VALUE)
+        check(NativeTransactions.didApply(selected, accepted, ::id) == 0)
+        check(NativeTransactions.didApply(selected, true, ::id) == 5)
+        check(NativeTransactions.select(index, revision) == null)
+        expect("你好")
+
+        field(0)
+        val next = org.json.JSONObject(NativeEngine.type("ni")).getLong("revision")
+        val rejected = checkNotNull(NativeTransactions.select(0, next))
+        check(NativeTransactions.didApply(rejected, false) { error("Rejected write") } == 0)
+        check(NativeTransactions.didApply(rejected, true, ::id) == 5)
+        field(0, password = true)
+        val secret = org.json.JSONObject(NativeEngine.type("ni")).getLong("revision")
+        val privateEdit = checkNotNull(NativeTransactions.select(0, secret))
+        check(NativeTransactions.didApply(privateEdit, true) { error("Private write") } == null)
+        report.appendLine("Revision-checked selection and applied learning OK")
+    }
+
     private fun ranking(automatic: Boolean) {
         if (targetContext.assets.list("engine")?.contains("VimeJapaneseTokenizerV6.model") != true) return
         // Both paths use the same batch. Only the first request can reserve it.
@@ -368,7 +403,7 @@ class NativeInstrumentation : Instrumentation() {
                 ui { ready = keyboard.ready }
             }
             ui { exercise() }
-            ui { resources() }
+            ui { resources(); transactions() }
             ranking(automatic = false)
             ranking(automatic = true)
             selection(0, "你好", "nihao")

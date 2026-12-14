@@ -362,6 +362,10 @@ Android 在已上屏的文字中通过 `observeDocument` 提供光标前后片�
 
 Swift 初始化 `NativeSession` 时可指定 `personalStore`。Android 使用 `NativeEngine.start` 第一个参数所指应用数据目录中的 `native.vusr`。未配置文件路径时使用随宿主销毁的内存词库。正式应用需为该文件准备独立、可写的私有目录。
 
+Android 的 [NativeTransactions](android/NativeTransactions.kt) 使用现有的 `NativeEngine.call`，无需增加 JNI 声明。在触摸开始时调用 `freeze(revision)`，触摸结束时把同一版本传给 `select(index, revision, expanded)`。返回空值时丢弃该次触摸。协议的 `rankFreeze`、`select`、`selectExpanded` 通过文本参数传十进制版本号，旧版空文本调用仍然有效。
+
+Swift 的 `didApply(_:accepted:eventID:)` 和 Android 的 `didApply(json, accepted) { eventID }` 只接受实际编辑帧的反馈。编辑器拒绝写入时，传 `false` 发送 `rejectLearning`，该次学习请求随后不能再被确认。输入框变更会使未确认的学习失效。私密会话没有反馈请求。
+
 选词结果中有 `learningRevision` 且输入框写入成功时，Swift 传入该帧调用 `acknowledge(_:eventID:)`。Android 用 `call("acknowledge", 0, "$learningRevision:$eventID")`。每次确认分配一个持久唯一的非零 UInt64 编号，重试沿用原编号。确认前不落盘，旧输入框、过期版本和重复确认都不会重复写入。`restore` 撤销此次选词时也撤销对应的学习增量。`candidateActions` 对学习过的候选返回 `forget`，`forgetCandidate` 接收同一索引与面板来源，只移除此读音下的学习记录，保留登记词和基础词库。
 
 ### 设置备份
@@ -436,7 +440,7 @@ ANDROID_SERIAL=emulator-5556 bash Native/tests/android/run.sh "$dir/probe"
 
 测试后台排序时，使用启用 `VIME_MODEL` 的构建目录，并在 `build.sh` 的第五个参数后追加模型目录。脚本从词库所在目录和模型目录依次寻找外来语表、日语同形词注释、学习排除表、中日韩联想过滤表和拆字表。这些文件和模型一起参与版本计算。测试覆盖自动与手动评分两种模式，检查同一版本重复请求、密码框取消、主线程回调与 JNI 重入。手动测试的五秒预算包含模型首次载入时间。
 
-构建后核对 APK 内词库 SHA-256、资源版本、JNI 导出和引擎动态库依赖。测试包使用调试签名，仅用于仪器回归。运行时保留当前系统输入法，分别在首次安装和重启进程后测试。退出时卸载本次安装的两个测试包。用例包括前置补充平面字符的中文光标编辑、分段选词、九宫格、双拼、日语、韩语、英文、密码输入和连续切换输入框。JNI 也兼容控制器在 `startInput` 前声明下一输入框隐私状态的顺序。当前控制器尚未发送学习确认。仪器测试不覆盖正式包升级与回退。
+构建后核对 APK 内词库 SHA-256、资源版本、JNI 导出和引擎动态库依赖。测试包使用调试签名，仅用于仪器回归。运行时保留当前系统输入法，分别在首次安装和重启进程后测试。退出时卸载本次安装的两个测试包。用例包括前置补充平面字符的中文光标编辑、分段选词、九宫格、双拼、日语、韩语、英文、密码输入和连续切换输入框。JNI 也兼容控制器在 `startInput` 前声明下一输入框隐私状态的顺序。隔离测试另用真实输入连接验证带版本的选词与学习反馈。原版控制器仍需在正式接入时调用这些接口。仪器测试不覆盖正式包升级与回退。
 
 ## 平台验证
 

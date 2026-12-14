@@ -23,6 +23,7 @@ mkdir -p "$jni" "$out/app/src/androidTest/java/com/voltline/vime"
 if [[ $parity == yes ]]; then
     git -C "$1" archive "$revision" app/src/androidTest | tar -x -C "$out"
 else
+    cp "$here/../../android/NativeTransactions.kt" "$main/java/com/voltline/vime/engine/"
     cp "$here/NativeInstrumentation.kt" "$out/app/src/androidTest/java/com/voltline/vime/"
 fi
 cp "$3/host/libVimeEngine.so" "$jni/"

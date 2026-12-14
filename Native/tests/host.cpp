@@ -1,3 +1,4 @@
+#include <vime/vime.h>
 #include <vime/host.h>
 #include <cstdlib>
 #include <iostream>
@@ -393,6 +394,22 @@ int main(int argc, char **argv) {
     send("startInput");
     send("privateInput", "", 0);
     send("acknowledge", "4", 0, 0, learning, 5);
+    auto previous_frame = revision(send("type", "ni"));
+    auto new_frame = revision(send("type", "hao"));
+    send("rankFreeze", std::to_string(previous_frame).c_str(), 0, 0, 0, VIME_STALE);
+    send("select", std::to_string(previous_frame).c_str(), 0, 0, 0, VIME_STALE);
+    send("select", "0", 0, 0, 0, VIME_INVALID_ARGUMENT);
+    send("rankFreeze", std::to_string(new_frame).c_str());
+    send("select", std::to_string(new_frame).c_str());
+    send("rejectLearning", std::to_string(new_frame).c_str());
+    send("acknowledge", "5", 0, 0, new_frame, VIME_STALE);
+    send("startInput");
+    send("privateInput", "", 0);
+    auto grid = revision(send("type", "ni"));
+    send("expandedCandidates", "", 2);
+    send("selectExpanded", std::to_string(grid).c_str());
+    send("hostChanged", "another field");
+    send("acknowledge", "6", 0, 0, grid, VIME_STALE);
     for (int i = 0; i < 128; ++i) {
         send("startInput");
         send("setMode", "", 0);

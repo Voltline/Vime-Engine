@@ -17,6 +17,10 @@ UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使�
 
 数字栏读取日语会话的 `convertsNumbers` 和 `numberForms`。中文逐键输入可进入[金额与混输](../Native/README.md#中文金额与字母数字混输)，在金额输入期间按 `compositionSymbols` 判断小数点能否继续组字。
 
+选词操作从触摸开始就保存当前帧的 `revision`。Swift 调用 `freezeRanking(_:)` 后用同一帧调用 `select(_:in:)`。Android 可以将 [NativeTransactions.kt](../Native/android/NativeTransactions.kt) 与现有的 `NativeEngine.kt` 一起编译，调用 `freeze(revision)` 后使用 `select(index, revision, expanded)`。过期的触摸会返回 `false` 或 `null`。两端都应取消本次操作，避免拿旧下标选择新列表的词。
+
+编辑器完成整批操作后，Swift 调用 `didApply(_:accepted:eventID:)`，Android 调用 `NativeTransactions.didApply(json, accepted) { eventID }`。传入产生编辑的原始帧。写入失败时传 `false`，引擎会废弃该次学习。没有学习记录的帧不会分配事件编号。确认出错时只处理学习状态，文本编辑只执行一次。
+
 两端通过[宿主资源工具](../Native/README.md#两端共用的宿主资源)准备词库及辅助表。候选列表的读取保留版本号，客户端用显示帧的 `revision` 选词。用户更改拆字等影响候选的偏好后，先替换显示帧，再接受新的选词操作。
 
 Swift 在主线程会话上调用 `rerank` 并提供评分闭包。评分闭包使用 `NativeRanking.candidates`，直接调用 JSON 接口时使用 `rankBegin` 返回的 `rankCandidates`。外来语和同形词解释可能占用显示位置，评分下标始终按解码器顺序计算。Android 启用模型构建并安装对应语言的权重与分词器后，JNI 默认自动评分。先展示词典结果，再接收 `onUpdate`。如需自定预算，先关闭对应语言的自动评分，再在主线程发送 `rankAsync`。同一版本重复请求会返回 `VIME_STALE`。触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。接入步骤见[宿主接口](../Native/README.md#持续输入的宿主接口)。

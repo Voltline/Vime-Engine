@@ -76,7 +76,9 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
     private func run() throws {
         let engine = Bundle.main.bundleURL.appendingPathComponent("engine")
         let pack = engine.appendingPathComponent("native.vdict")
-        let s = try NativeSession(dictionary: pack, privateCache: FileManager.default.temporaryDirectory)
+        let cache = FileManager.default.temporaryDirectory
+        let store = cache.appendingPathComponent(UUID().uuidString + ".vusr")
+        let s = try NativeSession(dictionary: pack, privateCache: cache, personalStore: store)
         func field(_ language: Int32, _ layout: Int32 = 0) throws {
             view.unmarkText()
             host.abandon()
@@ -176,6 +178,28 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
             try choose("你好", apply(s.send("handleMemoryPressure")))
             try expect("你好")
         }
+        try field(0)
+        try apply(s.startInput(allowLearning: true))
+        let displayed = try type("nihao")
+        try s.freezeRanking(displayed)
+        guard let index = displayed.candidates.firstIndex(where: { $0.text == "你好" }) else {
+            throw Failure(reason: "Missing learning candidate")
+        }
+        let selection = try s.select(index, in: displayed)
+        try apply(selection)
+        try expect("你好")
+        guard !FileManager.default.fileExists(atPath: store.path) else {
+            throw Failure(reason: "Learned before editor confirmation")
+        }
+        try s.didApply(selection, accepted: true, eventID: 1)
+        guard FileManager.default.fileExists(atPath: store.path) else {
+            throw Failure(reason: "Learning was not persisted")
+        }
+        do {
+            try s.didApply(selection, accepted: true, eventID: 2)
+            throw Failure(reason: "Duplicate confirmation accepted")
+        } catch NativeSession.Failure.stale {}
+        print("Editor delivery before learning OK")
         print("Korean, English and repeated fields OK")
     }
 }

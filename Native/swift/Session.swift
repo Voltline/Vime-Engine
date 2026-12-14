@@ -167,6 +167,18 @@ public final class NativeSession {
         return try send("acknowledge", text: String(eventID), revision: revision)
     }
 
+    /// Report the editor's result once. A failed or stale acknowledgement
+    /// concerns learning only and must not cause a retry of the text edit.
+    public func didApply(_ frame: NativeFrame, accepted: Bool,
+                         eventID: @autoclosure () -> UInt64) throws {
+        guard !frame.edits.isEmpty, let revision = frame.learningRevision else { return }
+        if accepted {
+            _ = try acknowledge(frame, eventID: eventID())
+        } else {
+            _ = try send("rejectLearning", revision: revision)
+        }
+    }
+
     /// No work is submitted for a private field, unsupported layout, or
     /// a caret inside the composition. A stale frame never starts a batch.
     public func beginRanking(_ frame: NativeFrame, budgetMicroseconds: Int32) throws -> NativeRanking? {

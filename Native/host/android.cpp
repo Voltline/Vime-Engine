@@ -309,7 +309,7 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
         if (key == "rankAsync") return schedule(env, value, text(env, argument));
         if (key == "startInput" || key == "privateInput" || key == "setMode" || key == "hostChanged" ||
             key == "observeDocument" || key == "setLeftContext" ||
-            key == "setPreferences" || key == "clearComposition" || key == "rankFreeze" ||
+            key == "setPreferences" || key == "clearComposition" ||
             key == "handleMemoryPressure" || key == "releaseInactiveResources")
             ranker.invalidate(key == "handleMemoryPressure" || key == "releaseInactiveResources");
 #endif

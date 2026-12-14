@@ -815,6 +815,26 @@ struct vime_host {
 
     vime_status act(std::string_view cmd, int value, int extra, const char *text, uint64_t revision, Edits &edits) {
         auto *s = session.get();
+        // JNI has one 32-bit value (the row index). Pass a displayed
+        // revision separately as decimal text, preserving legacy empty calls.
+        if ((cmd == "select" || cmd == "selectExpanded" || cmd == "rankFreeze" ||
+             cmd == "rejectLearning") && !revision && *text && !positive_id(text, revision))
+            return VIME_INVALID_ARGUMENT;
+        if (cmd == "rejectLearning") {
+            if (private_input) return VIME_UNSUPPORTED;
+            if (!revision || revision != receipt || learning_suppressed || !pending_learning(s))
+                return VIME_STALE;
+            learning_suppressed = true;
+            next_suggestions.clear();
+            last_reading.clear();
+            commit_matches = false;
+            return VIME_OK;
+        }
+        if (revision && (cmd == "select" || cmd == "selectExpanded" || cmd == "rankFreeze")) {
+            const auto shown = tail.active() ? tail.revision :
+                !composing() && !next_suggestions.empty() ? suggestion_revision : candidate_revision(s);
+            if (revision != shown) return VIME_STALE;
+        }
         if (tail.active()) {
             if (cmd == "rankFinish" || cmd == "restore" || cmd == "chooseCharacter" ||
                 cmd == "forgetCandidate") return VIME_STALE;
@@ -861,10 +881,6 @@ struct vime_host {
         }
         if (cmd == "rankFreeze" || cmd == "expandedCandidates" || cmd == "candidateActions" ||
             cmd == "deleteStepsBegin" || cmd == "hostChanged" || (cmd == "setExpanded" && value)) {
-            if (revision && cmd == "rankFreeze") {
-                vime_candidate item{};
-                if (vime_candidate_at(s, 0, &item) != VIME_OK || revision != item.revision) return VIME_STALE;
-            }
             vime_rank_freeze(s);
         }
         if (cmd == "state" || cmd == "expandedCandidates" || cmd == "rankFreeze") return VIME_OK;
@@ -973,7 +989,10 @@ struct vime_host {
             return VIME_OK;
         }
         if (cmd == "hostChanged" || cmd == "setLeftContext") {
-            if (cmd == "hostChanged") next_suggestions.clear();
+            if (cmd == "hostChanged") {
+                next_suggestions.clear();
+                if (pending_learning(s)) learning_suppressed = true;
+            }
             if (cmd == "setLeftContext") left_context = private_input ? std::string{} : std::string(text);
             commit_matches = !last_reading.empty() && receipt && !inserted.empty() && !composing() &&
                              std::string_view(text).ends_with(inserted);
