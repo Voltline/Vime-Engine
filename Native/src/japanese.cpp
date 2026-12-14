@@ -1104,8 +1104,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         if (var_kana.size() <= 12) {
             const uint32_t wc = best_cost_for(var_utf8);
             if (wc != UINT32_MAX) {
-                has_whole = true;
-                gain = std::max(gain, (-double(wc) / 500.0) - (-10.0));
+                if (wc <= 6500u) has_whole = true;
+                gain = std::max(gain, (-double(wc) / 500.0) - (-16.0));
             }
         }
         const size_t min_start = lo > 3 ? lo - 3 : 0;
@@ -1114,7 +1114,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
             const size_t min_end = std::max(start + 2, hi_v > 0 ? hi_v : lo + 1);
             for (size_t end = min_end; end <= max_end && end - start <= 10; ++end) {
                 const uint32_t sc = best_cost_for(encode(std::u32string_view(var_kana).substr(start, end - start)));
-                if (sc != UINT32_MAX) gain = std::max(gain, (-double(sc) / 500.0) - (-10.0));
+                if (sc != UINT32_MAX) gain = std::max(gain, (-double(sc) / 500.0) - (-16.0));
             }
         }
         return error_cost - (repairs_ascii ? 0.5 : 0.0) - gain / 4.0 - (has_whole ? 3.0 : 0.0);
@@ -1303,11 +1303,10 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
     };
     std::vector<Admitted> admitted;
     std::unordered_set<std::string> admitted_readings;
-    size_t remaining_after_admission = 3;
+    size_t remaining_after_admission = 6;
     const double orig_norm = double(std::max<size_t>(3, input.kana.size()));
 
     for (size_t q = 0; q < variants.size() && q < 24; ++q) {
-        if (admitted_readings.size() >= 2) break;
         if (!admitted_readings.empty()) {
             if (remaining_after_admission == 0) break;
             --remaining_after_admission;
@@ -1421,8 +1420,11 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
     });
 
     std::unordered_set<std::string> emitted_text;
+    std::unordered_set<std::string> emitted_readings;
     for (auto &a : admitted) {
         if (results.size() >= 4) break;
+        if (!emitted_readings.contains(a.reading) && emitted_readings.size() >= 2) continue;
+        emitted_readings.insert(a.reading);
         if (emitted_text.insert(a.text).second)
             results.push_back({a.text, a.reading, a.cost, a.leads});
         if (results.size() >= 4) break;
