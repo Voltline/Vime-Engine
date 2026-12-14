@@ -17,7 +17,9 @@ UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使�
 
 数字栏读取日语会话的 `convertsNumbers` 和 `numberForms`。中文逐键输入可进入[金额与混输](../Native/README.md#中文金额与字母数字混输)，在金额输入期间按 `compositionSymbols` 判断小数点能否继续组字。
 
-Swift 在主线程会话上调用 `rerank` 并提供评分闭包。Android 启用模型构建并安装对应语言的权重与分词器后，JNI 默认自动评分。先展示词典结果，再接收 `onUpdate`。如需自定预算，先关闭对应语言的自动评分，再在主线程发送 `rankAsync`。同一版本重复请求会返回 `VIME_STALE`。触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。接入步骤见[宿主接口](../Native/README.md#持续输入的宿主接口)。
+两端通过[宿主资源工具](../Native/README.md#两端共用的宿主资源)准备词库及辅助表。候选列表的读取保留版本号，客户端用显示帧的 `revision` 选词。用户更改拆字等影响候选的偏好后，先替换显示帧，再接受新的选词操作。
+
+Swift 在主线程会话上调用 `rerank` 并提供评分闭包。评分闭包使用 `NativeRanking.candidates`，直接调用 JSON 接口时使用 `rankBegin` 返回的 `rankCandidates`。外来语和同形词解释可能占用显示位置，评分下标始终按解码器顺序计算。Android 启用模型构建并安装对应语言的权重与分词器后，JNI 默认自动评分。先展示词典结果，再接收 `onUpdate`。如需自定预算，先关闭对应语言的自动评分，再在主线程发送 `rankAsync`。同一版本重复请求会返回 `VIME_STALE`。触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。接入步骤见[宿主接口](../Native/README.md#持续输入的宿主接口)。
 
 ## 准备开发环境
 

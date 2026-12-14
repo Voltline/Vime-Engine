@@ -48,7 +48,9 @@ int main(int argc, char **argv) {
     send("privateInput", "", 0);
     auto current = revision(send("type", "ni"));
     send("rankBegin", "", 1000000, 0, current + 1, 5);
-    CHECK(contains(send("rankBegin", "", 1000000, 0, current), "\"rankCount\":2"));
+    auto batch = send("rankBegin", "", 1000000, 0, current);
+    CHECK(contains(batch, "\"rankCount\":2"));
+    CHECK(contains(batch, "\"rankCandidates\":[\"你\",\"尼\"]"));
     send("rankFinish", "1,", 0, 0, current, 1);
     auto changed = send("rankFinish", "100,0", 0, 0, current);
     CHECK(revision(changed) != current && contains(changed, "\"candidates\":[{\"text\":\"尼\""));

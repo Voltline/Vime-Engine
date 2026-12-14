@@ -17,6 +17,7 @@ std::pair<std::string, std::string> selection_reading(const vime_session *sessio
 bool pending_learning(const vime_session *session);
 vime_status forget_word(vime_session *session, uint64_t revision, uint32_t index);
 WordHints word_hints(const vime_session *session, std::string_view word);
+uint64_t candidate_revision(const vime_session *session);
 uint64_t refresh_candidates(vime_session *session);
 std::string chinese_literal(const vime_session *session);
 vime_status adjust_range(vime_session *session, int delta);

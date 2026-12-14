@@ -30,7 +30,7 @@ cp "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/aarch64-linux-
 dictionary=$(cd "$(dirname "$4")" && pwd)/$(basename "$4")
 models=()
 if [[ $# == 6 ]]; then models=("$(cd "$6" && pwd)"); fi
-python3 "$here/verify.py" --prepare "$assets" "$dictionary" ${models[@]+"${models[@]}"}
+python3 -B "$here/verify.py" --prepare "$assets" "$dictionary" ${models[@]+"${models[@]}"}
 printf '%s\n' "$revision" > "$out/client-revision"
 options=(--offline --max-workers=4)
 if [[ $parity == yes ]]; then
@@ -47,5 +47,5 @@ GRADLE
 fi
 cd "$out"
 ./gradlew "${options[@]}" :app:assembleDebug :app:assembleDebugAndroidTest
-python3 "$here/verify.py" "$out/app/build/outputs/apk/debug/app-debug.apk" \
+python3 -B "$here/verify.py" "$out/app/build/outputs/apk/debug/app-debug.apk" \
     "$main/java/com/voltline/vime/engine/NativeEngine.kt" "$dictionary" ${models[@]+"${models[@]}"}

@@ -1001,6 +1001,10 @@ vime::WordHints vime::word_hints(const vime_session *s, std::string_view word) {
     return english_word(*s->dictionary, word);
 }
 
+uint64_t vime::candidate_revision(const vime_session *s) {
+    return s->revision;
+}
+
 uint64_t vime::refresh_candidates(vime_session *s) {
     s->changed(s->range);
     return s->revision;

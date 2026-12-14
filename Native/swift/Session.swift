@@ -109,6 +109,8 @@ public struct NativeFrame: Decodable, Sendable {
     public let emoji: [String]?
     public let contraction: String?
     public let rankCount: Int?
+    /// Decoder order for rankFinish. The displayed list can include extra rows.
+    public let rankCandidates: [String]?
     public let rankReading: String?
     public let learningRevision: UInt64?
     public let forget: String?
@@ -171,10 +173,9 @@ public final class NativeSession {
         do {
             let current = try send("rankBegin", value: budgetMicroseconds, revision: frame.revision)
             guard let count = current.rankCount, (2...8).contains(count),
-                  count <= current.candidates.count else { throw Failure.request }
+                  let words = current.rankCandidates, words.count == count else { throw Failure.request }
             return NativeRanking(language: current.language, reading: current.rankReading ?? "",
-                                 candidates: current.candidates.prefix(count).map(\.text),
-                                 revision: current.revision)
+                                 candidates: words, revision: current.revision)
         } catch Failure.engine(4), Failure.engine(7) {
             return nil
         } catch Failure.stale {

@@ -247,9 +247,20 @@ static void test_host_integration(const char *demo_vdict) {
     auto rad = send("type", "urener");
     CHECK(contains(rad, "\"text\":\"你\"") && contains(rad, "\"note\":\"ni\"") &&
           contains(rad, "\"text\":\"urener\"") && contains(rad, "\"syllables\":[]"));
-    CHECK(contains(send("select", "", 0), "\"insert\":\"你\""));
-    send("configure", "", VIME_PREF_NO_RADICAL);
-    auto rad_off = send("type", "urener");
+    auto revision = [](const std::string &frame) {
+        constexpr std::string_view key = "\"revision\":";
+        auto pos = frame.find(key);
+        CHECK(pos != frame.npos);
+        return std::stoull(frame.substr(pos + key.size()));
+    };
+    auto token = revision(rad);
+    CHECK(token && revision(send("state")) == token);
+    send("rankBegin", "", 1000000, 0, token, VIME_UNSUPPORTED);
+    CHECK(contains(send("select", "", 0, 0, token), "\"insert\":\"你\""));
+    token = revision(send("type", "urener"));
+    auto rad_off = send("configure", "", VIME_PREF_NO_RADICAL);
+    CHECK(revision(rad_off) != token);
+    send("select", "", 0, 0, token, VIME_STALE);
     CHECK(!contains(rad_off, "\"text\":\"你\"") && contains(rad_off, "\"text\":\"urener\""));
     send("clearComposition");
 

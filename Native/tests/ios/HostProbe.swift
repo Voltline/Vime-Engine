@@ -74,7 +74,8 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
     }
 
     private func run() throws {
-        let pack = Bundle.main.bundleURL.appendingPathComponent("native.vdict")
+        let engine = Bundle.main.bundleURL.appendingPathComponent("engine")
+        let pack = engine.appendingPathComponent("native.vdict")
         let s = try NativeSession(dictionary: pack, privateCache: FileManager.default.temporaryDirectory)
         func field(_ language: Int32, _ layout: Int32 = 0) throws {
             view.unmarkText()
@@ -133,6 +134,33 @@ final class Probe: UIResponder, UIWindowSceneDelegate {
         try choose("変換", s.send("state"))
         try expect("仮名変換")
         print("Chinese layouts and Japanese segmented commit OK")
+
+        let tables = try FileManager.default.contentsOfDirectory(atPath: engine.path)
+        if tables.contains("vime_radical.dict.yaml") {
+            try field(0)
+            try choose("你", type("urener"))
+            try expect("你")
+            print("Chinese component lookup OK")
+        }
+        if tables.contains("KatakanaEnglish.tsv") {
+            try field(1)
+            _ = try s.configure([.katakanaEnglish])
+            try choose("コンピュータ", type("computer"))
+            try expect("コンピュータ")
+            print("Katakana English lookup OK")
+        }
+        if tables.contains("PinyinFalseFriends.tsv") {
+            try field(1)
+            _ = try s.configure([.pinyinLookup])
+            let frame = try type("shouzhi")
+            guard frame.candidates.contains(where: { $0.text == "手紙" && $0.note == "信件" }) else {
+                throw Failure(reason: "Missing Japanese false friend note")
+            }
+            try choose("手紙", frame)
+            try expect("手紙")
+            print("Japanese false friend note OK")
+        }
+        _ = try s.configure([])
 
         try field(2)
         try type("ㅎㅏㄴㄱㅡㄹ")

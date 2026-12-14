@@ -35,6 +35,36 @@ final class SessionTests: XCTestCase {
         XCTAssertNil(try session.finishRanking(old, costs: old.candidates.map { _ in 0 }))
     }
 
+    func testRankingUsesDecoderOrderWithHostOverlay() throws {
+        guard let path = ProcessInfo.processInfo.environment["VIME_TEST_PACK"] else {
+            throw XCTSkip("Set VIME_TEST_PACK to a compiled demo or full dictionary")
+        }
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let pack = folder.appendingPathComponent("native.vdict")
+        try files.createSymbolicLink(at: pack, withDestinationURL: URL(fileURLWithPath: path))
+        try "T\tkyou\tキョウ追加\n".write(to: folder.appendingPathComponent("KatakanaEnglish.tsv"),
+                                       atomically: true, encoding: .utf8)
+        let session = try NativeSession(dictionary: pack)
+        _ = try session.startInput(allowLearning: true)
+        _ = try session.send("setMode", value: 1)
+        _ = try session.configure([.katakanaEnglish])
+        let frame = try session.send("type", text: "kyou")
+        let job = try XCTUnwrap(session.beginRanking(frame, budgetMicroseconds: 1_000_000))
+        XCTAssertTrue(frame.candidates.contains { $0.text == "キョウ追加" })
+        XCTAssertFalse(job.candidates.contains("キョウ追加"))
+        let index = try XCTUnwrap(job.candidates.firstIndex(of: "キョウ"))
+        var costs = Array(repeating: Int32(0), count: job.candidates.count)
+        costs[index] = -50000
+        let ranked = try XCTUnwrap(session.finishRanking(job, costs: costs))
+        XCTAssertEqual(ranked.candidates.first?.text, "キョウ")
+        XCTAssertTrue(ranked.candidates.contains { $0.text == "キョウ追加" })
+        XCTAssertEqual(ranked.candidates.firstIndex { $0.text.contains("/") },
+                       frame.candidates.firstIndex { $0.text.contains("/") })
+    }
+
     func testMissingPack() {
         XCTAssertThrowsError(try NativeSession(dictionary: URL(fileURLWithPath: "/missing-pack.vdict")))
     }

@@ -1,4 +1,10 @@
 {
+  "radical_pinyin.dict.yaml": {
+    "repo": "mirtlecn/rime-radical-pinyin",
+    "ref": "87e73d7182916f3db9dbc0b6a4d18a78a775b298",
+    "sha256": "298bb907aff1d17fdc34e097f35dcfd3547e8a28d2640fa2c87340ce7e2ce058",
+    "license": "GPL-3.0"
+  },
   "kTGHZ2013.txt": {
     "repo": "mozillazg/pinyin-data",
     "ref": "fe29ad32bdf352b31a02b9936e537f575432e9a6",

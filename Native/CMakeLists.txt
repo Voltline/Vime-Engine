@@ -73,6 +73,8 @@ if(VIME_HOST_TOOLS)
         add_dependencies(vime-tests demo-dictionary)
         find_package(Python3 COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME host-resources COMMAND "${Python3_EXECUTABLE}" -B
+                     "${CMAKE_CURRENT_SOURCE_DIR}/tests/resources.py")
             add_test(NAME caret COMMAND "${Python3_EXECUTABLE}" -B
                      "${CMAKE_CURRENT_SOURCE_DIR}/tests/caret.py" $<TARGET_FILE:vime-replay>
                      $<TARGET_FILE:vime-dictc> "${CMAKE_CURRENT_SOURCE_DIR}/data/demo.tsv")

@@ -168,7 +168,7 @@ python3 Native/tools/language_pack.py .build/native/ko.vdict --layouts korean en
 
 Swift 主线程宿主可调用 `try await session.rerank(frame, budgetMicroseconds: budget, score: score)`。闭包收到 `NativeRanking`，包含语言、日语读音、候选副本和版本号，按原顺序返回各项的 `Int32` 代价增量。入口在后台任务执行评分，回到主线程核验版本和时限。返回 `nil` 时保留原列表。可变模型应使用独立的串行执行器。其他宿主可以分开调用 `beginRanking` 与 `finishRanking`。触摸候选时调用 `freezeRanking`，展开面板、查看候选操作和内存回收也会冻结排序。
 
-通过 JSON 接入时，调用 `rankBegin`，`value` 传正数微秒预算。复制返回帧的前 `rankCount` 个候选、`rankReading` 和 `revision`。评分后调用 `rankFinish`，文本为十进制版本号、冒号和逗号分隔的有符号代价，例如 `42:100,0`。调用 `rankFreeze` 固定当前顺序。私密输入、光标中间、形码和粤拼不提交模型。切换输入框、继续输入或超时后的旧批次无法改写候选。
+通过 JSON 接入时，调用 `rankBegin`，`value` 传正数微秒预算。按顺序复制返回帧的 `rankCandidates`、`rankReading` 和 `revision`。评分数组长度必须等于 `rankCount`。显示列表 `candidates` 会插入外来语、表情或翻译，也会过滤部分联想，不能用它的下标回填分数。评分后调用 `rankFinish`，文本为十进制版本号、冒号和逗号分隔的有符号代价，例如 `42:100,0`。调用 `rankFreeze` 固定当前顺序。私密输入、光标中间、形码和粤拼不提交模型。切换输入框、继续输入或超时后的旧批次无法改写候选。
 
 可选目标 `vime-model` 使用仓库内的 VimeML INT8 推理库和 SentencePiece。默认构建只含词典引擎。开启 `-DVIME_MODEL=ON` 时需要保留仓库的 `AndroidSupport/Sources/VimeMLRuntime` 和 `Dependencies/VimeSentencePiece`。权重和分词器由宿主提供。`vime_scorer_open` 接收通过资源清单校验的 VML1 权重路径和对应分词器。中文使用 zh-v2，日语使用 ja-v6。接口见 [scorer.h](model/include/vime/scorer.h)。
 
@@ -220,6 +220,20 @@ python3 -B Native/tools/transition.py --tool "$tool" "$private/upgrade" \
 3. 默认在末尾退格时，`vime_backspace` 可丢弃最后一帧，恢复上一步结果。`vime_set_range` 按原始输入位置限定前缀。选择前缀会一并消费紧随其后的拼音分隔符。
 4. `vime_candidate_at` 返回的 `revision` 与 `index` 必须配对传回 `vime_select`。更新输入、改变范围、选词或重置都会使旧选择失效。过期选择返回 `VIME_STALE`，不会产生第二次提交。
 5. 选词成功后插入一次返回的文字，用 `vime_preedit` 替换标记。提交后只重建剩余输入。所有返回字符串均由会话持有，宿主要在下一次修改前复制所需内容。
+
+## 两端共用的宿主资源
+
+[host_resources.py](tools/host_resources.py) 将完整词库、辅助表和可选模型整理到一个空目录。移动端在这个目录下打开 `native.vdict`。词库旁的表优先，其次读取 `--tables`，最后读取 `--models`。不传模型目录也能使用拆字和日语查询。
+
+```sh
+python3 Native/tools/host_resources.py "$dir/all.vdict" "$dir/engine" \
+    --tables "$VIME_TABLES" --radical-cache "$dir/wordlists" --fetch
+```
+
+- `--tables` 只收集宿主读取的文件。`KatakanaEnglish.tsv` 支持 `computer` 转「コンピュータ」，`PinyinFalseFriends.tsv` 为「手紙」补「信件」注释。`LearningExclusions.bin` 和三份 `PredictionBlocklist*.bin` 分别控制学习排除和中日韩联想过滤。
+- `--radical-cache` 按 [数据来源](data/sources.json) 锁定拆字表的提交和 SHA-256。首次下载需要 `--fetch` 和 `gh`，之后可离线复用。已有 `vime_radical.dict.yaml` 或 `radical_pinyin.dict.yaml` 时可直接放在词库或表目录，省略这两个参数。打包后的名称统一为 `vime_radical.dict.yaml`，由 C++ 直接读取。例如全拼输入 `urener` 可以选「你」。
+- `--models` 追加中日两套权重和分词器。`VERSION` 由所有选中文件的名称和摘要计算。只有词库时保持原来的词库 SHA-256。
+- 下方两端隔离测试的词库参数都可以改为 `"$dir/engine/native.vdict"`。两端按资源是否存在追加拆字、外来语和同形词注释用例。Android 带模型测试仍需把模型目录作为最后一个参数传给构建脚本。
 
 ## 安装后复用词库校验
 

@@ -142,6 +142,13 @@ struct vime_host {
 
     vime_status configure(int bits) {
         if (bits < 0 || bits >= (VIME_PREF_NO_RADICAL << 1)) return VIME_INVALID_ARGUMENT;
+        // A preference change can move a displayed index without any keystroke.
+        constexpr int overlays = VIME_PREF_NO_RADICAL | VIME_PREF_KATAKANA | VIME_PREF_REGION_CN;
+        if (((preferences ^ bits) & overlays) && !tail.active() && composing()) {
+            refresh_candidates(session.get());
+            grid_count = 0;
+            highlighted.reset();
+        }
         preferences = bits;
         if (!(bits & VIME_PREF_SUGGESTIONS)) next_suggestions.clear();
         explicit_script = true;
@@ -344,7 +351,7 @@ struct vime_host {
         auto *s = session.get();
         std::string raw_u;
         if (is_radical_lookup(raw_u)) {
-            revision = refresh_candidates(s);
+            revision = candidate_revision(s);
             if (!(preferences & VIME_PREF_NO_RADICAL) && raw_u.size() >= 2 && !radical_table.empty()) {
                 for (auto &hanzi : radical_table.lookup(std::string_view(raw_u).substr(1), std::min<size_t>(32, max_items))) {
                     auto [_, rd] = selection_reading(s, hanzi);
@@ -451,7 +458,7 @@ struct vime_host {
             }
         }
 
-        if (!revision && !items.empty()) revision = refresh_candidates(s);
+        if (!revision && !items.empty()) revision = candidate_revision(s);
         if (items.size() > max_items) items.resize(max_items);
         return items;
     }
@@ -791,8 +798,12 @@ struct vime_host {
             RankInput job;
             auto status = rank_input(this, revision, uint32_t(value), job);
             if (status != VIME_OK) return status;
+            // Presentation may insert loanwords, emoji and translations or hide a
+            // prediction. The scorer must use the same indices as rank_finish.
+            std::string candidates;
+            for (const auto &word : job.candidates) add(candidates, quote(word));
             edits.fields = ",\"rankCount\":" + std::to_string(job.candidates.size())
-                + ",\"rankReading\":" + quote(job.reading);
+                + ",\"rankCandidates\":[" + candidates + "],\"rankReading\":" + quote(job.reading);
             return VIME_OK;
         }
         if (cmd == "rankFinish") {
@@ -1257,11 +1268,8 @@ struct vime_host {
 vime_status vime::rank_input(vime_host *host, uint64_t expected, uint32_t budget_us, RankInput &out) {
     out = {};
     if (!host || !budget_us) return VIME_INVALID_ARGUMENT;
-    if (host->tail.active() || host->private_input || host->expanded || host->grid_count || host->highlighted ||
-        !host->composing()) return VIME_UNSUPPORTED;
-    const auto layout = host->layout;
-    if (layout != VIME_ROMAJI && layout != VIME_JA && layout != VIME_ZH && layout != VIME_NINE_KEY &&
-        layout != VIME_SHUANGPIN && layout != VIME_BOPOMOFO) return VIME_UNSUPPORTED;
+    const auto language = ranking_language(host);
+    if (!language) return VIME_UNSUPPORTED;
     auto *s = host->session.get();
     vime_candidate item{};
     if (vime_candidate_at(s, 0, &item) != VIME_OK) return VIME_OUT_OF_RANGE;
@@ -1271,7 +1279,7 @@ vime_status vime::rank_input(vime_host *host, uint64_t expected, uint32_t budget
     if (status != VIME_OK) return status;
     RankInput job;
     job.revision = batch.revision;
-    job.language = (layout == VIME_ROMAJI || layout == VIME_JA) ? VIME_JA : VIME_ZH;
+    job.language = language;
     if (job.language == VIME_JA) {
         job.reading = item.reading;
         std::erase(job.reading, ' ');

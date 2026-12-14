@@ -30,8 +30,8 @@ xcrun --sdk iphonesimulator swiftc -O -target arm64-apple-ios18.0-simulator \
     "$3/host/libvime-host.a" "$3/libvime.a" -lc++ -o "$app/HostProbe"
 xcrun otool -L "$app/HostProbe" > "$out/linked.txt"
 if grep -Eiq 'librime|azookey|kanakanji' "$out/linked.txt"; then exit 1; fi
-cp "$4" "$app/native.vdict"
-cmp "$4" "$app/native.vdict"
+python3 "$native/tools/host_resources.py" "$4" "$app/engine"
+cmp "$4" "$app/engine/native.vdict"
 python3 - "$app/Info.plist" <<'PY'
 import plistlib
 import sys
