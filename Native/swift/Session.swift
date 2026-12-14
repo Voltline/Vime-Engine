@@ -27,6 +27,8 @@ public struct NativePreferences: OptionSet, Sendable {
     public static let katakanaEnglish = Self(rawValue: Int32(VIME_PREF_KATAKANA))
     public static let koreanOnly = Self(rawValue: Int32(VIME_PREF_KOREAN_ONLY))
     public static let undoConversion = Self(rawValue: Int32(VIME_PREF_UNDO_CONVERSION))
+    public static let phraseSuggestions = Self(rawValue: Int32(VIME_PREF_SUGGESTIONS))
+    public static let disableJapaneseNumberForms = Self(rawValue: Int32(VIME_PREF_NO_JA_NUMBERS))
 }
 
 /// Immutable copies for an off-session scorer. Costs are signed deltas in
@@ -52,6 +54,8 @@ public struct NativeFrame: Decodable, Sendable {
         public let consumed: Int
         public let flags: UInt32
         public let selected: Bool?
+        public let note: String?
+        public let ruby: String?
         public let hint: String?
     }
 

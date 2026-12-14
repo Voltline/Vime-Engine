@@ -152,9 +152,107 @@ def time_phrases(freq, traditional, simplify):
     return {text: n for text, n in generated.items() if n > freq.get(text, 0)}
 
 
-def mandarin(source):
+def load_glyph_ranges(path):
+    if not path:
+        return None
+    ranges = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "-" not in line:
+            continue
+        lo, hi = line.split("-", 1)
+        ranges.append((int(lo, 16), int(hi, 16)))
+    ranges.sort()
+    return ranges
+
+
+def glyphs_supported(text, ranges):
+    if ranges is None:
+        return True
+    import bisect
+    starts = [r[0] for r in ranges]
+    for ch in text:
+        cp = ord(ch)
+        if cp < 0x3400:
+            continue
+        i = bisect.bisect_right(starts, cp) - 1
+        if i < 0 or cp > ranges[i][1]:
+            return False
+    return True
+
+
+def load_zh_supplements(paths):
+    entries = []
+    for path in paths or ():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "\t" not in line:
+                continue
+            parts = line.split("\t")
+            word = parts[0].strip()
+            syllables = tuple(toneless(s) for s in parts[1].split() if toneless(s))
+            if not word or len(syllables) != len(word):
+                continue
+            freq = int(parts[2]) if len(parts) >= 3 and parts[2].strip().isdigit() else 5000
+            entries.append((word, syllables, freq))
+    return entries
+
+
+def load_zh_downweights(paths):
+    words = set()
+    for path in paths or ():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            words.add(line.split("\t", 1)[0].strip())
+    return words
+
+
+def load_ja_supplements(paths):
+    entries = []
+    for path in paths or ():
+        raw = path.read_text(encoding="utf-8")
+        if path.suffix == ".json":
+            for item in json.loads(raw):
+                reading = item.get("reading", "").strip()
+                surface = item.get("surface", "").strip()
+                if not reading or not surface:
+                    continue
+                val = float(item.get("value", -12.0))
+                # Map log-prob style value (-12..-18) to Mozc-like positive cost (4500..6500).
+                weight = max(1500, min(9000, round(4500 + max(0.0, (-val - 12.0)) * 350)))
+                entries.append((reading, surface, weight))
+        else:
+            for line in raw.splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "\t" not in line:
+                    continue
+                surface, reading = line.split("\t", 1)
+                surface, reading = surface.strip(), reading.strip()
+                if surface and reading:
+                    entries.append((reading, surface, 4500))
+    return entries
+
+
+def load_ja_orthography(path):
+    penalties = {}
+    if not path:
+        return penalties
+    for item in json.loads(path.read_text(encoding="utf-8")):
+        reading = item.get("reading", "")
+        weight = float(item.get("weight", 1.0))
+        penalty = max(500, round(weight * 1500))
+        for alt in item.get("alternatives", ()):
+            key = (reading, alt)
+            penalties[key] = max(penalties.get(key, 0), penalty)
+    return penalties
+
+
+def mandarin(source, supplements=(), downweights=None, glyph_ranges=None):
     frequencies = counts(source("essay-zh-hans.txt"))
     frequencies.update(time_phrases(frequencies, counts(source("essay.txt")), translations(source("TSCharacters.txt"))))
+    downweights = downweights or set()
     readings = {}
     variants = {}
     for name in ("kMandarin_8105.txt", "kTGHZ2013.txt"):
@@ -163,6 +261,8 @@ def mandarin(source):
             if not m:
                 continue
             char = chr(int(m[1], 16))
+            if not glyphs_supported(char, glyph_ranges):
+                continue
             spellings = [toneless(item) for item in m[2].split(",")]
             if not all(spellings):
                 continue
@@ -179,12 +279,22 @@ def mandarin(source):
         syllables = tuple(map(toneless, value.split()))
         if len(syllables) == len(word) and all(syllables):
             phrases.setdefault(word, syllables)
+    emitted = set()
     for word, n in frequencies.items():
-        if not 2 <= len(word) <= 8:
+        if not 2 <= len(word) <= 8 or not glyphs_supported(word, glyph_ranges):
             continue
         syllables = phrases.get(word) or tuple(readings.get(c) for c in word)
         if all(syllables):
-            yield word, syllables, cost(n)
+            penalty = 6000 if word in downweights else 0
+            emitted.add((word, syllables))
+            yield word, syllables, cost(n) + penalty
+    for word, syllables, freq in supplements:
+        if not 2 <= len(word) <= 12 or not glyphs_supported(word, glyph_ranges):
+            continue
+        if (word, syllables) in emitted:
+            continue
+        penalty = 6000 if word in downweights else 0
+        yield word, syllables, cost(max(freq, frequencies.get(word, 0))) + penalty
 
 
 def table(path):
@@ -250,9 +360,10 @@ def emoji_words(source, readings, chinese):
                     yield "emoji", readings[term][1], symbol, weight + 1, ""
 
 
-def japanese(source, readings):
+def japanese(source, readings, supplements=(), orthography=None):
     simplified = translations(source("TSCharacters.txt"))
     traditional = translations(source("JPShinjitaiCharacters.txt"))
+    orthography = orthography or {}
     spellings = {}
     for word, syllables, _ in mandarin(source):
         spellings.setdefault(word, "".join(syllables))
@@ -262,6 +373,7 @@ def japanese(source, readings):
     classes = source("id.def").read_text(encoding="utf-8").splitlines()
     if any(int(line.split(" ", 1)[0]) != i for i, line in enumerate(classes)):
         raise ValueError("Non-contiguous Japanese class IDs")
+    noun_id = next((str(i) for i, line in enumerate(classes) if "名詞,一般" in line), "1851")
     with source("connection_single_column.txt").open() as f:
         if int(f.readline()) != len(classes):
             raise ValueError("Inconsistent Japanese matrix size")
@@ -274,7 +386,7 @@ def japanese(source, readings):
                     continue
                 if int(left) >= len(classes) or int(right) >= len(classes):
                     raise ValueError(f"Invalid class in {name}")
-                value = int(weight)
+                value = int(weight) + orthography.get((reading, text), 0)
                 yield "ja", reading, text, value, f"{left}\t{right}"
                 if value <= 6000 and len(text) <= 12:
                     if text not in readings or value < readings[text][0]:
@@ -289,6 +401,10 @@ def japanese(source, readings):
                 code = spellings.get(zh) or "".join(spellings.get(c, "?") for c in zh)
                 if code.isascii() and code.isalpha():
                     yield "jpinyin", reading, text, value, code
+    for reading, text, value in supplements:
+        if not kana.fullmatch(reading) or not text or text.strip() != text or "  " in text:
+            continue
+        yield "ja", reading, text, value, f"{noun_id}\t{noun_id}"
     for group in next_words.values():
         for weight, text, reading, left, right in sorted(group)[:256]:
             yield "jaNext", reading, text, weight, f"{left}\t{right}"
@@ -351,12 +467,13 @@ def korean(source):
             yield "koNoun", word, word, cost, jamo(word)
 
 
-def records(layouts, source, scheme):
+def records(layouts, source, scheme, zh_supplements=(), zh_downweights=None,
+            zh_glyphs=None, ja_supplements=(), ja_orthography=None):
     if "korean" in layouts:
         yield from korean(source)
     readings = {} if "ja" in layouts else None
     if "ja" in layouts:
-        yield from japanese(source, readings)
+        yield from japanese(source, readings, ja_supplements, ja_orthography)
     if layouts.intersection(("ja", "korean", "english")) and "zh" not in layouts:
         yield from english(source)
     yield from emoji_words(source, readings, bool(layouts.intersection(ZH)))
@@ -378,7 +495,7 @@ def records(layouts, source, scheme):
         yield from english(source)
     if layouts.intersection(ZH):
         phonetics = set()
-        for text, syllables, weight in mandarin(source):
+        for text, syllables, weight in mandarin(source, zh_supplements, zh_downweights, zh_glyphs):
             reading = " ".join(syllables)
             if "zh" in layouts:
                 yield "zh", reading, text, weight, ""
@@ -474,9 +591,19 @@ def main():
     parser.add_argument("--fetch", action="store_true")
     parser.add_argument("--layouts", nargs="+", choices=LAYOUTS + ("ja", "korean", "english"), default=LAYOUTS)
     parser.add_argument("--scheme", choices=FINALS, default="flypy")
+    parser.add_argument("--zh-supplement", type=Path, action="append", default=[])
+    parser.add_argument("--zh-downweights", type=Path, action="append", default=[])
+    parser.add_argument("--zh-glyphs", type=Path)
+    parser.add_argument("--ja-supplement", type=Path, action="append", default=[])
+    parser.add_argument("--ja-orthography", type=Path)
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
+    zh_supplements = load_zh_supplements(args.zh_supplement)
+    zh_downweights = load_zh_downweights(args.zh_downweights)
+    zh_glyphs = load_glyph_ranges(args.zh_glyphs)
+    ja_supplements = load_ja_supplements(args.ja_supplement)
+    ja_orthography = load_ja_orthography(args.ja_orthography)
     stats = Counter()
     sources = {}
 
@@ -485,7 +612,9 @@ def main():
         return checked(args.cache, name, args.fetch)
 
     with tempfile.NamedTemporaryFile("w", encoding="utf-8") as tmp:
-        for layout, reading, text, weight, keys in records(set(args.layouts), source, args.scheme):
+        for layout, reading, text, weight, keys in records(
+                set(args.layouts), source, args.scheme, zh_supplements, zh_downweights,
+                zh_glyphs, ja_supplements, ja_orthography):
             if len(reading if layout == "ja" else keys or reading) > 64 or len(text.encode()) > 255 or len(reading.encode()) > 255:
                 stats["too_long"] += 1
                 continue

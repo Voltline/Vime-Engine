@@ -1,9 +1,14 @@
 import sys
 import unittest
 from pathlib import Path
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from language_pack import DIGITS, FINALS, time_phrases, double_pinyin, toneless, zhuyin, jamo
+from language_pack import (
+    DIGITS, FINALS, time_phrases, double_pinyin, toneless, zhuyin, jamo,
+    load_glyph_ranges, glyphs_supported, load_zh_supplements, load_zh_downweights,
+    load_ja_supplements, load_ja_orthography,
+)
 
 
 class ReadingTests(unittest.TestCase):
@@ -37,3 +42,37 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(double_pinyin("hao", scheme), code)
         self.assertEqual(double_pinyin("qing", "mspy"), "q;")
         self.assertEqual(double_pinyin("zhong", "abc"), "as")
+
+    def test_curated_lexicon_loaders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            glyphs = root / "glyphs.txt"
+            glyphs.write_text("# comment\n4E00-9FFF\n2000B-2000B\n", encoding="utf-8")
+            ranges = load_glyph_ranges(glyphs)
+            self.assertTrue(glyphs_supported("你好", ranges))
+            self.assertTrue(glyphs_supported("\U0002000B", ranges))
+            self.assertFalse(glyphs_supported("\U0002000C", ranges))
+
+            zh_sup = root / "zh.txt"
+            zh_sup.write_text("# header\n一键三连\tyi jian san lian\n新词\txin ci\t9000\n", encoding="utf-8")
+            self.assertEqual(load_zh_supplements([zh_sup]), [
+                ("一键三连", ("yi", "jian", "san", "lian"), 5000),
+                ("新词", ("xin", "ci"), 9000),
+            ])
+
+            dw = root / "dw.txt"
+            dw.write_text("# header\n垃圾词\tspam\n", encoding="utf-8")
+            self.assertEqual(load_zh_downweights([dw]), {"垃圾词"})
+
+            ja_tsv = root / "ja.txt"
+            ja_tsv.write_text("# header\nパープレキシティ\tぱーぷれきしてぃ\n", encoding="utf-8")
+            ja_json = root / "ja.json"
+            ja_json.write_text('[{"reading":"きどくむし","surface":"既読無視","value":-18.0}]', encoding="utf-8")
+            self.assertEqual(load_ja_supplements([ja_tsv, ja_json]), [
+                ("ぱーぷれきしてぃ", "パープレキシティ", 4500),
+                ("きどくむし", "既読無視", 6600),
+            ])
+
+            ortho = root / "ortho.json"
+            ortho.write_text('[{"reading":"あいすらんど","preferred":"アイスランド","alternatives":["愛斯蘭"],"weight":1.2}]', encoding="utf-8")
+            self.assertEqual(load_ja_orthography(ortho), {("あいすらんど", "愛斯蘭"): 1800})

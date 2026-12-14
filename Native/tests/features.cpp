@@ -1,6 +1,7 @@
 #include <vime/host.h>
 #include <vime/vime.h>
 #include "exclusions.hpp"
+#include "false_friends.hpp"
 #include "katakana_english.hpp"
 #include "template.hpp"
 #include <cstdlib>
@@ -76,6 +77,10 @@ static void test_host_integration(const char *demo_vdict) {
     {
         std::ofstream out(tmp / "KatakanaEnglish.tsv", std::ios::binary);
         out << "H\tタクシー\ttaxi\nH\tコンピューター\tcomputer\nT\ttaxi\tタクシー\nT\tcomputer\tコンピューター\nT\tgame\tゲーム\n";
+    }
+    {
+        std::ofstream out(tmp / "PinyinFalseFriends.tsv", std::ios::binary);
+        out << "# test false friend\n図書館\t图书馆示例\t本屋\tほんや\n";
     }
     {
         auto bytes = vime::ExclusionList::encode_table({"尼"}, {});
@@ -170,6 +175,64 @@ static void test_host_integration(const char *demo_vdict) {
     send("setMode", "", 2, 0);
     auto ko = send("type", "ㅎㅏㄴ");
     CHECK(contains(ko, "\"text\":\"한\"") && !contains(ko, "\"text\":\"한글\""));
+    send("clearComposition");
+
+    // 6. Chinese lunar calendar (nl / nongli), including leap month and traditional 臘/閏.
+    send("setMode", "", 0, 0);
+    send("configure", "", 0);
+    send("setDate", "", 20261213);
+    CHECK(contains(send("type", "nl"), "\"text\":\"丙午年冬月初五\""));
+    send("clearComposition");
+    send("setDate", "", 20250725);
+    CHECK(contains(send("type", "nongli"), "\"text\":\"乙巳年闰六月初一\""));
+    send("clearComposition");
+    send("configure", "", VIME_PREF_TRADITIONAL);
+    CHECK(contains(send("type", "nl"), "\"text\":\"乙巳年閏六月初一\""));
+    send("clearComposition");
+    send("setDate", "", 20270205);
+    CHECK(contains(send("type", "nl"), "\"text\":\"丙午年臘月廿九\""));
+    send("clearComposition");
+
+    // 7. Chinese full-pinyin abbreviations (VIME_INITIALS) and mixed English (VIME_MIXED_ENGLISH).
+    send("configure", "", 0);
+    CHECK(contains(send("type", "nh"), "\"text\":\"你好\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "nihaohello"), "\"text\":\"你好hello\""));
+    send("clearComposition");
+
+    // 8. Japanese pinyin ruby reading + false friends annotation & equivalent overlay.
+    send("setMode", "", 1, 0);
+    send("configure", "", VIME_PREF_PINYIN_KANJI | VIME_PREF_NO_JA_NUMBERS);
+    auto ff = send("type", "tushuguan");
+    CHECK(contains(ff, "\"text\":\"図書館\"") && contains(ff, "\"ruby\":\"としょかん\"") &&
+          contains(ff, "\"note\":\"图书馆示例\""));
+    CHECK(contains(ff, "\"text\":\"本屋\"") && contains(ff, "\"note\":\"日文对应\"") &&
+          contains(ff, "\"ruby\":\"ほんや\""));
+    CHECK(!contains(ff, "\"convertsNumbers\":true"));
+    send("clearComposition");
+
+    // 9. Post-composition next-word suggestions (Japanese) + selection + dismissSuggestions.
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    send("type", "nihon");
+    auto after_nihon = send("select", "", 0);
+    CHECK(contains(after_nihon, "\"insert\":\"日本\"") && contains(after_nihon, "\"composing\":false") &&
+          contains(after_nihon, "\"strip\":true") && contains(after_nihon, "\"text\":\"を\"") &&
+          contains(after_nihon, "\"suggestion\":true"));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"を\""));
+    send("type", "nihon");
+    send("select", "", 0);
+    auto dismissed = send("dismissSuggestions");
+    CHECK(contains(dismissed, "\"candidates\":[]") && contains(dismissed, "\"strip\":false"));
+
+    // Suggestions must not invalidate reconvertCommit / backspace-undo receipt.
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_UNDO_CONVERSION);
+    send("type", "nihon");
+    auto with_sug = send("select", "", 0);
+    CHECK(contains(with_sug, "\"reconvert\":\"にほn\"") && contains(with_sug, "\"text\":\"を\""));
+    send("setLeftContext", "日本");
+    auto undone = send("backspace");
+    CHECK(contains(undone, "\"delete\":2") && contains(undone, "\"preedit\":\"にほn\"") &&
+          contains(undone, "\"composing\":true"));
     send("clearComposition");
 }
 

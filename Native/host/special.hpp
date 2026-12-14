@@ -132,6 +132,91 @@ inline std::vector<std::string> chinese_candidates(std::string_view raw, const O
     const auto w = weekdays[size_t(now.wday % 7)];
     if (key == "xq" || key == "xingqi") return {std::string("星期") + std::string(w)};
     if (key == "zj" || key == "zhouji") return {std::string(opt.traditional ? "週" : "周") + std::string(w)};
+    if (key == "nl" || key == "nongli") {
+        // Verified 1900..2100 Chinese lunar calendar table (Asia/Shanghai):
+        // bits 0..3 = leap month (0..12), bits 4..16 = 30-day month mask,
+        // bits 17..22 = days from Gregorian Jan 1 to Chinese New Year.
+        static constexpr uint32_t lunar_table[] = {
+            0x3D6D28u, 0x627520u, 0x4CEA50u, 0x3964A5u, 0x5C64B0u, 0x44A9B0u, 0x315564u, 0x5656A0u,
+            0x40B590u, 0x2B7522u, 0x507520u, 0x3BB256u, 0x60B250u, 0x48A4B0u, 0x332AB5u, 0x58AAD0u,
+            0x4456A0u, 0x2CB692u, 0x52DA90u, 0x3FD927u, 0x64D920u, 0x4CD250u, 0x37A4D5u, 0x5CA560u,
+            0x462B60u, 0x2F5B54u, 0x566D40u, 0x40EA90u, 0x2DE922u, 0x50E920u, 0x3AD266u, 0x5E52B0u,
+            0x48A570u, 0x332B65u, 0x58B5A0u, 0x446D40u, 0x2EEC93u, 0x527490u, 0x3D6937u, 0x62A930u,
+            0x4C52B0u, 0x34A5B6u, 0x5AAAD0u, 0x4656A0u, 0x31B554u, 0x56BA40u, 0x40B490u, 0x2BA932u,
+            0x50A950u, 0x3952D7u, 0x5E5360u, 0x48AAD0u, 0x355AA5u, 0x585B20u, 0x42DA50u, 0x2FD4A3u,
+            0x54D4A0u, 0x3CA958u, 0x60A970u, 0x4C5560u, 0x36AB56u, 0x5AAD50u, 0x466D20u, 0x30EA54u,
+            0x56EA50u, 0x4064A0u, 0x28C973u, 0x4EA9B0u, 0x3B55A7u, 0x5E56A0u, 0x48B690u, 0x357525u,
+            0x5AB520u, 0x42B250u, 0x2D64B4u, 0x52A4B0u, 0x3D4AB8u, 0x602AD0u, 0x4A56D0u, 0x36B696u,
+            0x5CDA90u, 0x46D920u, 0x31D254u, 0x56D250u, 0x41A4DAu, 0x64A560u, 0x4E2B60u, 0x385B56u,
+            0x5E6D50u, 0x48EA90u, 0x35E925u, 0x5AE920u, 0x44D260u, 0x2CA563u, 0x50A570u, 0x3D4D68u,
+            0x6235A0u, 0x4A6D50u, 0x376C95u, 0x5C7490u, 0x466930u, 0x2F52B4u, 0x5452B0u, 0x3EA5B0u,
+            0x2B55A2u, 0x4E56A0u, 0x39B557u, 0x60BA40u, 0x4AB490u, 0x33A935u, 0x58A950u, 0x4252D0u,
+            0x2CAAD4u, 0x50AB50u, 0x3D5AA9u, 0x625D20u, 0x4CDA50u, 0x37D4A6u, 0x5CD4A0u, 0x46C950u,
+            0x3152E4u, 0x545560u, 0x3EAB50u, 0x2B5B22u, 0x506D20u, 0x38EA56u, 0x5E7250u, 0x4864B0u,
+            0x32C975u, 0x56CAB0u, 0x4255A0u, 0x2CAD63u, 0x52B690u, 0x3D752Bu, 0x62B520u, 0x4CB250u,
+            0x37A4B6u, 0x5AA4B0u, 0x444AB0u, 0x2E55B5u, 0x545AD0u, 0x3EB6A0u, 0x2BB522u, 0x50D920u,
+            0x3BD257u, 0x5ED250u, 0x48A550u, 0x334AD5u, 0x584B60u, 0x405B50u, 0x2CDAA3u, 0x52EC90u,
+            0x3FE928u, 0x62E920u, 0x4CD260u, 0x36A566u, 0x5AA570u, 0x444D60u, 0x2E6D54u, 0x547550u,
+            0x407490u, 0x28E933u, 0x4E6930u, 0x3952B7u, 0x5E52B0u, 0x46A5B0u, 0x3355A5u, 0x5856A0u,
+            0x42B650u, 0x2D74A4u, 0x52B4A0u, 0x3DA958u, 0x62A950u, 0x4A52D0u, 0x34AAD6u, 0x5AAB50u,
+            0x465AA0u, 0x2EBA54u, 0x54DA50u, 0x40D4A0u, 0x2BC953u, 0x4EC960u, 0x3994E7u, 0x5E5560u,
+            0x48AB50u, 0x335B25u, 0x586D20u, 0x42EA50u, 0x2EE4A4u, 0x5068B0u, 0x3AC978u, 0x604AB0u,
+            0x4A55B0u, 0x34AD66u, 0x5AB6A0u, 0x467520u, 0x317254u, 0x54B250u, 0x3EA8B0u, 0x2949B2u,
+            0x4E4AB0u,
+        };
+        auto jdn = [](int y, int m, int d) {
+            int a = (14 - m) / 12;
+            int y2 = y + 4800 - a;
+            int m2 = m + 12 * a - 3;
+            return d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045;
+        };
+        if (now.year < 1900 || now.year > 2100) return {};
+        const int jd = jdn(now.year, now.month, now.day);
+        int ly = now.year;
+        int cny = jdn(ly, 1, 1) + int((lunar_table[ly - 1900] >> 17) & 0x3Fu);
+        if (jd < cny) {
+            if (ly == 1900) return {};
+            --ly;
+            cny = jdn(ly, 1, 1) + int((lunar_table[ly - 1900] >> 17) & 0x3Fu);
+        }
+        int rem = jd - cny;
+        const uint32_t packed = lunar_table[ly - 1900];
+        const int leap_m = int(packed & 0xFu);
+        const uint32_t mask = (packed >> 4) & 0x1FFFu;
+        int m_idx = 0, cur_m = 1;
+        bool is_leap = false;
+        while (m_idx < 13) {
+            int len = ((mask >> m_idx) & 1u) ? 30 : 29;
+            if (rem < len) break;
+            rem -= len;
+            ++m_idx;
+            if (leap_m > 0 && cur_m == leap_m && !is_leap) {
+                is_leap = true;
+            } else {
+                is_leap = false;
+                ++cur_m;
+            }
+        }
+        if (cur_m < 1 || cur_m > 12 || rem < 0 || rem >= 30) return {};
+        static constexpr std::string_view stems[] = {"甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"};
+        static constexpr std::string_view branches[] = {"子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"};
+        static constexpr std::string_view months_s[] = {"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"};
+        static constexpr std::string_view months_t[] = {"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "臘"};
+        static constexpr std::string_view days[] = {
+            "初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+            "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+            "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"};
+        const int cycle = ((ly - 1984) % 60 + 60) % 60;
+        std::string out;
+        out += stems[size_t(cycle % 10)];
+        out += branches[size_t(cycle % 12)];
+        out += "年";
+        if (is_leap) out += opt.traditional ? "閏" : "闰";
+        out += (opt.traditional ? months_t : months_s)[size_t(cur_m - 1)];
+        out += "月";
+        out += days[size_t(rem)];
+        return {out};
+    }
     return {};
 }
 
