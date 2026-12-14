@@ -589,4 +589,139 @@ int main(int argc, char **argv) {
     send("setSuggestions", "旧的", 0, 0, revision(replaced), VIME_STALE);
     CHECK(contains(send("select", "", 0, 0, revision(again)), "\"insert\":\"朋友\""));
     send("clearComposition");
+
+    // DIFF-001: Toggling to English while composing holds Chinese/Japanese
+    // composition and candidates, commits raw keys on subsequent typing or
+    // toggle-back, and suppresses English completions on that initial word.
+    send("startInput");
+    send("setMode", "", 0, 0);
+    send("type", "nihao");
+    auto zh_held = send("toggleEnglish");
+    CHECK(contains(zh_held, "\"edits\":[]") && contains(zh_held, "\"language\":\"english\"") &&
+          contains(zh_held, "\"composing\":true") && contains(zh_held, "\"comma\":\",\"") &&
+          contains(zh_held, "\"period\":\".\"") && contains(zh_held, "\"text\":\"你好\""));
+    auto zh_break = send("type", "A");
+    CHECK(contains(zh_break, "\"edits\":[{\"insert\":\"nihao\"},{\"insert\":\"A\"}]") &&
+          contains(zh_break, "\"composing\":false") && contains(zh_break, "\"candidates\":[]") &&
+          contains(zh_break, "\"suppressEnglish\":true"));
+    auto zh_sup = send("type", "b");
+    CHECK(contains(zh_sup, "\"edits\":[{\"insert\":\"b\"}]") &&
+          contains(zh_sup, "\"suppressEnglish\":true") && contains(zh_sup, "\"candidates\":[]"));
+    auto zh_sp = send("space");
+    CHECK(contains(zh_sp, "\"edits\":[{\"insert\":\" \"}]") && !contains(zh_sp, "\"suppressEnglish\":true"));
+    auto zh_back = send("toggleEnglish");
+    CHECK(contains(zh_back, "\"edits\":[]") && contains(zh_back, "\"language\":\"chinese\"") &&
+          contains(zh_back, "\"comma\":\"，\""));
+
+    send("type", "nihao");
+    CHECK(contains(send("toggleEnglish"), "\"edits\":[]"));
+    auto zh_bs = send("backspace");
+    CHECK(contains(zh_bs, "\"composing\":true") && contains(zh_bs, "\"preedit\":\"niha\"") &&
+          contains(zh_bs, "\"language\":\"english\""));
+    send("clearComposition");
+    CHECK(contains(send("state"), "\"language\":\"english\"") && contains(send("state"), "\"composing\":false"));
+    CHECK(contains(send("toggleEnglish"), "\"language\":\"chinese\""));
+    send("type", "ni");
+    CHECK(contains(send("toggleEnglish"), "\"edits\":[]"));
+    auto zh_space_commit = send("space");
+    CHECK(contains(zh_space_commit, "\"insert\":\"你\"") && contains(zh_space_commit, "\"composing\":false") &&
+          contains(zh_space_commit, "\"language\":\"english\""));
+
+    CHECK(contains(send("toggleEnglish"), "\"language\":\"chinese\""));
+    send("type", "nihao");
+    CHECK(contains(send("toggleEnglish"), "\"edits\":[]"));
+    auto zh_enter_raw = send("enter");
+    CHECK(contains(zh_enter_raw, "\"edits\":[{\"insert\":\"nihao\"}]") &&
+          contains(zh_enter_raw, "\"composing\":false") && contains(zh_enter_raw, "\"language\":\"english\""));
+
+    CHECK(contains(send("toggleEnglish"), "\"language\":\"chinese\""));
+    send("type", "nihao");
+    CHECK(contains(send("toggleEnglish"), "\"edits\":[]"));
+    auto zh_round_trip = send("toggleEnglish");
+    CHECK(contains(zh_round_trip, "\"edits\":[{\"insert\":\"nihao\"}]") &&
+          contains(zh_round_trip, "\"composing\":false") && contains(zh_round_trip, "\"language\":\"chinese\"") &&
+          contains(zh_round_trip, "\"candidates\":[]"));
+
+    send("type", "ni");
+    send("type", "123");
+    auto tail_en = send("toggleEnglish");
+    CHECK(contains(tail_en, "\"edits\":[]") && contains(tail_en, "\"language\":\"english\"") &&
+          contains(tail_en, "\"preedit\":\"ni123\""));
+    auto tail_back = send("toggleEnglish");
+    CHECK(contains(tail_back, "\"edits\":[{\"insert\":\"ni123\"}]") &&
+          contains(tail_back, "\"language\":\"chinese\"") && contains(tail_back, "\"composing\":false"));
+
+    send("setMode", "", 1);
+    send("type", "kanahenkann");
+    send("adjustRange", "", -1);
+    auto ja_held = send("toggleEnglish");
+    CHECK(contains(ja_held, "\"edits\":[]") && contains(ja_held, "\"language\":\"english\"") &&
+          contains(ja_held, "\"composing\":true") && contains(ja_held, "\"comma\":\",\"") &&
+          contains(ja_held, "\"preedit\":\"かなへんかん\"") && contains(ja_held, "\"range\":\"かな｜へんかん\""));
+    CHECK(contains(send("keyInfo"), "\"comma\":\",\""));
+    auto ja_back = send("togglePrimaryVariant");
+    CHECK(contains(ja_back, "\"edits\":[{\"insert\":\"kanahenkann\"}]") &&
+          contains(ja_back, "\"language\":\"japanese\"") && contains(ja_back, "\"composing\":false") &&
+          contains(ja_back, "\"comma\":\"、\""));
+    send("type", "nihonn");
+    CHECK(contains(send("toggleEnglish"), "\"edits\":[]"));
+    auto ja_sp_commit = send("space");
+    CHECK(contains(ja_sp_commit, "\"insert\":\"日本\"") && contains(ja_sp_commit, "\"composing\":false") &&
+          contains(ja_sp_commit, "\"language\":\"english\""));
+
+    // DIFF-002: confirm keeps learningRevision, reconvert, and suggestions;
+    // insertLiteral clears post-commit suggestions and undo-conversion state.
+    send("startInput");
+    send("setMode", "", 0, 0);
+    send("privateInput", "", 0);
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_UNDO_CONVERSION);
+    auto ni_pre = revision(send("type", "ni"));
+    auto zh_conf = send("confirm");
+    CHECK(contains(zh_conf, "\"insert\":\"你\"") &&
+          contains(zh_conf, "\"learningRevision\":" + std::to_string(ni_pre)));
+    send("acknowledge", "7", 0, 0, ni_pre);
+    send("type", "ni");
+    auto zh_lit = send("insertLiteral", "，");
+    CHECK(contains(zh_lit, "\"edits\":[{\"insert\":\"你\"},{\"insert\":\"，\"}]") &&
+          contains(zh_lit, "\"candidates\":[]") && !contains(zh_lit, "\"learningRevision\""));
+
+    send("setMode", "", 1);
+    send("type", "nihonn");
+    send("space");
+    auto ja_rev = revision(send("state"));
+    auto ja_conf = send("confirm");
+    CHECK(contains(ja_conf, "\"insert\":\"日本\"") &&
+          contains(ja_conf, "\"reconvert\":\"にほん\"") &&
+          contains(ja_conf, "\"learningRevision\":" + std::to_string(ja_rev)));
+    send("setLeftContext", "日本");
+    CHECK(contains(send("reconvertCommit"), "\"delete\":2"));
+    CHECK(contains(send("state"), "\"preedit\":\"にほん\""));
+
+    // DIFF-003 & DIFF-004: Cangjie/Quick render radical glyphs in preedit while
+    // Enter commits raw ASCII, and Space with 0 candidates is a no-op in shapes.
+    send("startInput");
+    send("setMode", "", 0, 4);
+    auto cj = send("type", "onf");
+    CHECK(contains(cj, "\"preedit\":\"人弓火\"") && contains(cj, "\"text\":\"你\""));
+    CHECK(contains(send("enter"), "\"insert\":\"onf\""));
+    auto cj_empty = send("type", "xxxx");
+    CHECK(contains(cj_empty, "\"preedit\":\"難難難難\"") && contains(cj_empty, "\"candidates\":[]"));
+    auto cj_sp = send("space");
+    CHECK(contains(cj_sp, "\"edits\":[]") && contains(cj_sp, "\"composing\":true"));
+
+    send("clearComposition");
+    send("setMode", "", 0, 5);
+    auto qk = send("type", "of");
+    CHECK(contains(qk, "\"preedit\":\"人火\"") && contains(qk, "\"text\":\"你\""));
+    send("clearComposition");
+    send("type", "xxxx");
+    auto qk_sp = send("space");
+    CHECK(contains(qk_sp, "\"edits\":[]") && contains(qk_sp, "\"composing\":true"));
+
+    // DIFF-005: Jyutping Return commits shown tone-digit reading.
+    send("startInput");
+    send("setMode", "", 0, 7);
+    send("type", "neixx");
+    send("type", "hou2");
+    CHECK(contains(send("enter"), "\"insert\":\"nei5hou2\""));
 }

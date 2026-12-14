@@ -75,6 +75,8 @@ struct vime_host {
     int language = 0, chinese = 0, korean = 0;
     uint32_t layout = VIME_ZH;
     bool traditional = false, live = false, private_input = true;
+    bool english_overlay = false;
+    bool suppress_english = false;
     int preferences = VIME_PREF_TRADITIONAL_LAYOUTS;
     bool explicit_script = false;
     bool expanded = false;
@@ -289,7 +291,7 @@ struct vime_host {
     void refresh_suggestions(std::string_view anchor) {
         next_suggestions.clear();
         suggestion_revision = 0;
-        if (private_input || !(preferences & VIME_PREF_SUGGESTIONS) || composing() || anchor.empty()) return;
+        if (private_input || !(preferences & VIME_PREF_SUGGESTIONS) || composing() || ui_language() == 3 || anchor.empty()) return;
         std::string combined = active() == 0 ? chinese_tail : context_tail(left_context);
         combined += anchor;
         const auto tail_ctx = context_tail(combined);
@@ -702,6 +704,54 @@ struct vime_host {
     bool katakana_mode = false;
     bool composing() const { return *vime_preedit(session.get()); }
     int active() const { return layout == VIME_ENGLISH ? 3 : language; }
+    int ui_language() const { return (layout == VIME_ENGLISH || english_overlay) ? 3 : language; }
+
+    static bool is_english_word_text(std::string_view text) {
+        std::u32string chars;
+        if (text.empty() || !decode(text, chars)) return false;
+        for (char32_t c : chars) {
+            if (c < 0x80) {
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                                (c >= '0' && c <= '9') || c == '\'';
+                if (!ok) return false;
+            } else {
+                const bool punct = (c >= 0x2000 && c <= 0x206F) || (c >= 0x3000 && c <= 0x303F) ||
+                                   (c >= 0xFF00 && c <= 0xFF0F) || (c >= 0xFF1A && c <= 0xFF20) ||
+                                   (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65) ||
+                                   c == 0x00A0 || c == 0x00B7;
+                if (punct) return false;
+            }
+        }
+        return true;
+    }
+
+    static std::string cangjie_display(std::string_view text) {
+        constexpr std::u32string_view radicals = U"日月金木水火土竹戈十大中一弓人心手口尸廿山女田難卜重";
+        std::string out;
+        out.reserve(text.size() * 3);
+        for (unsigned char ch : text) {
+            if (ch >= 'a' && ch <= 'z') {
+                auto r = radicals[ch - 'a'];
+                out += encode(std::u32string_view(&r, 1));
+            } else {
+                out += char(ch);
+            }
+        }
+        return out;
+    }
+
+    std::string chinese_typed_commit(vime_session *s) const {
+        if (tail.active()) return tail.literal(s);
+        if (layout == VIME_NINE_KEY || layout == VIME_JYUTPING) {
+            // As in the old session: the reading shown (digits or tone digits),
+            // without syllable spacing or separators (64426 -> nihao, nei5 hou2 -> nei5hou2).
+            std::string shown = vime_preedit(s);
+            std::erase(shown, ' ');
+            std::erase(shown, '\'');
+            return shown;
+        }
+        return chinese_literal(s);
+    }
 
     void reset() {
         vime_reset(session.get());
@@ -709,6 +759,7 @@ struct vime_host {
     }
 
     void clear_host_state() {
+        english_overlay = false;
         tail = {};
         leading.clear();
         highlighted.reset();
@@ -728,6 +779,45 @@ struct vime_host {
         reconverted = false;
         inserted.clear();
         decoder_commit.clear();
+    }
+
+    void clear_post_commit_state() {
+        receipt = 0;
+        learning_suppressed = false;
+        inserted.clear();
+        decoder_commit.clear();
+        next_suggestions.clear();
+        suggestion_revision = 0;
+        chinese_tail.clear();
+        last_reading.clear();
+        commit_matches = false;
+        suppress_english = false;
+    }
+
+    vime_status enter_english_session() {
+        vime_session *raw = nullptr;
+        auto status = vime_session_create(dict.get(), VIME_ENGLISH, &raw);
+        if (status != VIME_OK) return status;
+        Session fresh(raw, vime_session_destroy);
+        if (!private_input) vime_session_set_store(raw, store.get());
+        clear_host_state();
+        session = std::move(fresh);
+        layout = VIME_ENGLISH;
+        applied_options = 0;
+        return VIME_OK;
+    }
+
+    void commit_overlay_raw(Edits &edits) {
+        auto *s = session.get();
+        if (language == 0) {
+            if (composing() || tail.active()) edits.insert(chinese_typed_commit(s));
+        } else if (language == 1) {
+            auto raw = japanese_all_raw_keys(s);
+            if (!raw.empty()) edits.insert(raw);
+            else if (composing()) edits.insert(typed_kana(vime_preedit(s)));
+        }
+        reset();
+        english_overlay = false;
     }
 
     vime_status privacy(bool enabled) {
@@ -827,7 +917,8 @@ struct vime_host {
         if (active() == 3) edits.direct(s);
         else edits.insert(inserted);
         highlighted.reset();
-        const bool suggest = active() != 2 || (word_boundary && !(picked.flags & VIME_MIXED_ENGLISH));
+        const bool suggest = ui_language() != 3 &&
+                             (active() != 2 || (word_boundary && !(picked.flags & VIME_MIXED_ENGLISH)));
         if (suggest && !composing() && !committed.empty()) refresh_suggestions(committed);
         else next_suggestions.clear();
         return VIME_OK;
@@ -883,27 +974,50 @@ struct vime_host {
         }
         if (active() == 3) { reset(); return; }
         if (active() == 2 && composing()) { commit_korean(edits, false); return; }
+        if (!composing()) return;
         if (active() == 0) vime_set_caret(s, UINT32_MAX);
         if (active() == 1 && highlighted) select(*highlighted, 0, edits);
         else if (auto kana = as_typed ? kana_choice(s) : std::nullopt) select(*kana, 0, edits);
-        vime_set_range(s, 0);
+        if (composing()) vime_set_range(s, 0);
+        bool raw_fallback = false;
         while (composing()) {
             // Prefix selections shorten the raw input or commit it.
             if (!vime_candidate_count(s) || select(highlighted.value_or(0), 0, edits) != VIME_OK) {
                 edits.insert(active() == 1 ? typed_kana(vime_preedit(s)) : std::string(vime_preedit(s)));
+                raw_fallback = true;
                 break;
             }
         }
-        reset();
+        if (raw_fallback || composing()) {
+            reset();
+        } else {
+            // select() already cleared composition and recorded receipt,
+            // reconvert reading, and suggestions; keep them intact while
+            // clearing only transient composition UI state.
+            tail = {};
+            leading.clear();
+            highlighted.reset();
+            grid_count = 0;
+            expanded = false;
+            tap_time.reset();
+            punctuation = -1;
+            pad.last = -1;
+        }
     }
 
     vime_status change(int target, int code, bool english, Edits &edits) {
         if (target < 0 || target > 2 || code < 0 || code >= int(std::size(layouts)))
             return VIME_INVALID_ARGUMENT;
+        suppress_english = false;
+        if (english_overlay && english && target == language) return VIME_OK;
+        const bool was_overlay = std::exchange(english_overlay, false);
         uint32_t next = target == 0 ? layouts[code] : target == 1 ? uint32_t(VIME_ROMAJI) :
                         code == 1 ? uint32_t(VIME_CHEONJIIN) : uint32_t(VIME_KOREAN);
         if (english) next = VIME_ENGLISH;
-        if (session && next == layout) return receipt ? VIME_OK : apply_scheme();
+        if (session && next == layout) {
+            if (was_overlay) { confirm(edits); clear_host_state(); }
+            return receipt ? VIME_OK : apply_scheme();
+        }
         vime_session *raw = nullptr;
         auto status = vime_session_create(dict.get(), next, &raw);
         if (status != VIME_OK) return status;
@@ -922,7 +1036,7 @@ struct vime_host {
         }
         if (target == 2 && !english) korean = code;
         sync_date(raw, next);
-        if (session) confirm(edits);
+        if (session) { confirm(edits); clear_host_state(); }
         session = std::move(fresh);
         language = target;
         layout = next;
@@ -933,6 +1047,13 @@ struct vime_host {
 
     vime_status type(std::string_view text, Edits &edits) {
         auto *s = session.get();
+        if (active() == 3 && suppress_english) {
+            if (is_english_word_text(text)) {
+                edits.insert(text);
+                return VIME_OK;
+            }
+            suppress_english = false;
+        }
         if (active() == 0 && layout != VIME_NINE_KEY && !text.empty()) {
             bool tone = layout == VIME_JYUTPING && composing() && text.size() == 1 && tone_key(text[0]);
             if (tail.active() || (!tone && text.find_first_not_of("0123456789") == text.npos)) {
@@ -1009,6 +1130,7 @@ struct vime_host {
         if (!is_key(VIME_JA, next)) {
             confirm(edits);
             edits.insert(text);
+            clear_post_commit_state();
             return VIME_OK;
         }
         if (replace) {
@@ -1183,6 +1305,7 @@ struct vime_host {
             }
             auto taken = deletion.step(s, tail, cmd == "deleteStep" ? value : 0, edits);
             edits.fields = ",\"deleteTaken\":" + quote(taken);
+            if (english_overlay && !composing() && !tail.active()) return enter_english_session();
             return VIME_OK;
         }
         if (cmd != "hostChanged" && cmd != "setLeftContext" && cmd != "keyInfo" &&
@@ -1206,7 +1329,8 @@ struct vime_host {
             return VIME_OK;
         }
         if (cmd == "keyInfo") {
-            edits.fields = "," + labels.fields(active(), layout, preferences, dict.get(), {}, value != 0);
+            edits.fields = "," + labels.fields(ui_language(), english_overlay ? uint32_t(VIME_ENGLISH) : layout,
+                                               preferences, dict.get(), {}, value != 0);
             return VIME_OK;
         }
         if (cmd == "shuangpinScheme") return set_scheme(text);
@@ -1253,6 +1377,7 @@ struct vime_host {
         if (cmd == "dismissSuggestions") {
             next_suggestions.clear();
             suggestion_revision = 0;
+            suppress_english = false;
             if (active() == 3) reset();
             return VIME_OK;
         }
@@ -1318,10 +1443,17 @@ struct vime_host {
         }
         if (cmd == "selectExpanded") {
             if (uint32_t(value) >= grid_count || (revision && revision != grid_revision)) return VIME_STALE;
-            return select(uint32_t(value), grid_revision, edits, true);
+            auto status = select(uint32_t(value), grid_revision, edits, true);
+            if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                return enter_english_session();
+            return status;
         }
-        if (cmd == "candidateActions" || cmd == "chooseCharacter" || cmd == "forgetCandidate")
-            return menu(cmd, uint32_t(value), text, revision, edits);
+        if (cmd == "candidateActions" || cmd == "chooseCharacter" || cmd == "forgetCandidate") {
+            auto status = menu(cmd, uint32_t(value), text, revision, edits);
+            if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                return enter_english_session();
+            return status;
+        }
         if (cmd == "emojiSearch") return search(text, edits);
         if (cmd == "englishWord" || cmd == "contraction") {
             if (cmd == "englishWord") {
@@ -1384,6 +1516,7 @@ struct vime_host {
                 punctuation = 0;
             }
             edits.insert(std::string_view(".,?!").substr(punctuation, 1));
+            clear_post_commit_state();
             tap_time = now;
             return VIME_OK;
         }
@@ -1394,8 +1527,13 @@ struct vime_host {
             if (cmd == "startInput") {
                 in_field = true;
                 left_context.clear();
+                suppress_english = false;
             }
             calibration.clear();
+            if (english_overlay) {
+                auto status = enter_english_session();
+                if (status != VIME_OK) return status;
+            }
             if (cmd == "startInput" && !private_input) {
                 auto status = privacy(true);
                 if (status != VIME_OK) return status;
@@ -1404,8 +1542,30 @@ struct vime_host {
             return apply_scheme();
         }
         if (cmd == "setMode") return change(value, extra, false, edits);
-        if (cmd == "toggleEnglish") return change(language, language == 2 ? korean : language ? 0 : chinese, active() != 3, edits);
-        if (cmd == "select") return select(uint32_t(value), revision, edits, true);
+        if (cmd == "toggleEnglish") {
+            suppress_english = false;
+            if (english_overlay) {
+                commit_overlay_raw(edits);
+                return VIME_OK;
+            }
+            if (layout == VIME_ENGLISH)
+                return change(language, language == 2 ? korean : language ? 0 : chinese, false, edits);
+            if ((language == 0 || language == 1) && (composing() || tail.active())) {
+                english_overlay = true;
+                next_suggestions.clear();
+                suggestion_revision = 0;
+                last_reading.clear();
+                commit_matches = false;
+                return VIME_OK;
+            }
+            return change(language, language == 2 ? korean : language ? 0 : chinese, true, edits);
+        }
+        if (cmd == "select") {
+            auto status = select(uint32_t(value), revision, edits, true);
+            if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                return enter_english_session();
+            return status;
+        }
         if (cmd == "backspace" && (preferences & VIME_PREF_UNDO_CONVERSION) &&
             active() == 1 && commit_matches && receipt && !composing()) cmd = "reconvertCommit";
         if (cmd == "reconvertCommit") {
@@ -1434,16 +1594,27 @@ struct vime_host {
             return VIME_OK;
         }
         if (cmd == "space" || cmd == "spaceAlternate") {
+            suppress_english = false;
             if (!composing()) {
                 reset();
-                const bool wide = (active() == 1 && (preferences & VIME_PREF_WIDE_SPACE)) != (cmd == "spaceAlternate");
+                const bool wide = (ui_language() == 1 && (preferences & VIME_PREF_WIDE_SPACE)) != (cmd == "spaceAlternate");
                 edits.insert(wide ? "　" : " ");
                 return VIME_OK;
             }
             if (active() == 2) return commit_korean(edits, true);
-            if (tail.active()) return select(0, 0, edits);
+            if (tail.active()) {
+                auto status = select(0, 0, edits);
+                if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                    return enter_english_session();
+                return status;
+            }
             uint64_t display_rev = 0;
             auto n = uint32_t(build_display(60u, display_rev).size());
+            if (active() == 1 && english_overlay) {
+                auto status = n ? select(highlighted.value_or(0), 0, edits) : (confirm(edits), VIME_OK);
+                if (status == VIME_OK && !composing() && !tail.active()) return enter_english_session();
+                return status;
+            }
             if (active() == 1 && n) {
                 vime_rank_freeze(s);
                 // Live conversion already shows the first choice, except in
@@ -1451,11 +1622,20 @@ struct vime_host {
                 highlighted = highlighted ? (*highlighted + 1) % n : live && n > 1 && !ranged(s) ? 1u : 0u;
                 return VIME_OK;
             }
-            if (n) return select(0, 0, edits);
+            if (n) {
+                auto status = select(0, 0, edits);
+                if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                    return enter_english_session();
+                return status;
+            }
+            if (!english_overlay && (layout == VIME_CANGJIE || layout == VIME_QUICK || layout == VIME_WUBI))
+                return VIME_OK;
             confirm(edits);
+            if (english_overlay && !composing() && !tail.active()) return enter_english_session();
             return VIME_OK;
         }
         if (cmd == "enter") {
+            suppress_english = false;
             if (active() == 2 && composing()) {
                 auto status = commit_korean(edits, false);
                 if (status != VIME_OK) return status;
@@ -1464,16 +1644,13 @@ struct vime_host {
                 reset();
                 add(edits.items, "{\"return\":true}");
             } else if (active() == 0) {
-                if (tail.active()) edits.insert(tail.literal(s));
-                else if (layout == VIME_NINE_KEY) {
-                    // As in the old session: the pinyin shown, not the digits
-                    // (64426 returns nihao).
-                    std::string shown = vime_preedit(s);
-                    std::erase(shown, ' ');
-                    std::erase(shown, '\'');
-                    edits.insert(shown);
-                } else edits.insert(chinese_literal(s));
+                edits.insert(chinese_typed_commit(s));
+                const bool held_en = english_overlay;
                 reset();
+                if (held_en) return enter_english_session();
+            } else if (active() == 1 && english_overlay) {
+                confirm(edits);
+                if (!composing() && !tail.active()) return enter_english_session();
             } else if (active() == 1 && vime_candidate_count(s)) {
                 const bool converted = highlighted.has_value();
                 // A narrowed range commits only its part; the rest stays
@@ -1487,7 +1664,11 @@ struct vime_host {
         }
         if (cmd == "confirm" || cmd == "insertLiteral") {
             confirm(edits);
-            if (cmd == "insertLiteral") edits.insert(text);
+            if (cmd == "insertLiteral") {
+                edits.insert(text);
+                clear_post_commit_state();
+            }
+            if (english_overlay && !composing() && !tail.active()) return enter_english_session();
             return VIME_OK;
         }
         // Deleting during a conversion returns to the reading, as the old
@@ -1506,7 +1687,19 @@ struct vime_host {
             last_reading.clear();
             commit_matches = false;
         }
-        if (cmd == "type") return type(text, edits);
+        if (cmd == "type") {
+            if (english_overlay) {
+                commit_overlay_raw(edits);
+                auto status = enter_english_session();
+                if (status != VIME_OK) return status;
+                suppress_english = is_english_word_text(text);
+                if (suppress_english) {
+                    edits.insert(text);
+                    return VIME_OK;
+                }
+            }
+            return type(text, edits);
+        }
         if (cmd == "replaceLastKana") return replace_last_kana(text);
         if (cmd == "backspace") {
             if (tail.active()) {
@@ -1529,6 +1722,8 @@ struct vime_host {
                 return VIME_OK;
             }
             if (status == VIME_OK && active() == 3) edits.direct(s);
+            if (status == VIME_OK && english_overlay && !composing() && !tail.active())
+                return enter_english_session();
             return status;
         }
         if (cmd == "moveCaret" || cmd == "setCaret") {
@@ -1606,6 +1801,15 @@ struct vime_host {
             preferences = live ? preferences | VIME_PREF_LIVE : preferences & ~VIME_PREF_LIVE;
             return VIME_OK;
         }
+        if (cmd == "togglePrimaryVariant" && ui_language() == 3) {
+            suppress_english = false;
+            if (language != 1) return VIME_OK;
+            if (english_overlay) {
+                commit_overlay_raw(edits);
+                return VIME_OK;
+            }
+            return change(language, 0, false, edits);
+        }
         if (cmd == "togglePrimaryVariant" && active() == 0)
             return configure(preferences ^ script_bit(chinese));
         if (cmd == "togglePrimaryVariant" && active() == 1) {
@@ -1627,6 +1831,7 @@ struct vime_host {
             confirm(edits);
             edits.insert(value < 2 ? punctuation_mark(1, preferences, value == 1) :
                          encode(std::u32string_view(U"？！…").substr(value - 2, 1)));
+            clear_post_commit_state();
             return VIME_OK;
         }
         if (cmd == "cheonjiin" && active() == 2) {
@@ -1647,7 +1852,9 @@ struct vime_host {
         uint32_t n = 0;
         std::string choices, syllables, corrected_syllables;
         std::string display = live ? vime_live_preedit(s) :
-            active() == 1 && katakana_mode ? katakana_of(vime_preedit(s)) : std::string(vime_preedit(s));
+            active() == 1 && katakana_mode ? katakana_of(vime_preedit(s)) :
+            active() == 0 && (layout == VIME_CANGJIE || layout == VIME_QUICK) ? cangjie_display(vime_preedit(s)) :
+            std::string(vime_preedit(s));
         uint64_t revision = 0;
         if (!tail.active() && (composing() || active() == 3)) {
             auto items = build_display(max_items, revision);
@@ -1728,18 +1935,21 @@ struct vime_host {
             caret += uint32_t(std::count_if(gaps.begin(), gaps.end(), [&](uint32_t g) { return g < caret; }));
             display = spaced(display, gaps);
         }
+        const int shown_lang = ui_language();
         response = "{\"status\":" + std::to_string(status) + ",\"edits\":[" + edits.items + "]"
-            + ",\"language\":" + quote(names[active()]) + ",\"chineseLayout\":"
+            + ",\"language\":" + quote(names[shown_lang]) + ",\"chineseLayout\":"
             + quote(chinese ? language_names[layouts[chinese]] : "fullPinyin")
-            + ",\"traditional\":" + (traditional && active() == 0 ? "true" : "false")
-            + ",\"comma\":" + quote(punctuation_mark(active(), preferences, false))
-            + ",\"period\":" + quote(punctuation_mark(active(), preferences, true))
+            + ",\"traditional\":" + (traditional && shown_lang == 0 ? "true" : "false")
+            + ",\"comma\":" + quote(punctuation_mark(shown_lang, preferences, false))
+            + ",\"period\":" + quote(punctuation_mark(shown_lang, preferences, true))
             + ",\"composing\":" + (composing() ? "true" : "false")
             + ",\"strip\":" + (n ? "true" : "false")
             + ",\"preedit\":" + quote(display)
             + ",\"caret\":" + std::to_string(caret)
             + ",\"revision\":" + std::to_string(revision)
             + ",\"candidates\":[" + choices + "],\"syllables\":[" + syllables + "]";
+        if (suppress_english && shown_lang == 3)
+            response += ",\"suppressEnglish\":true";
         if (!corrected_syllables.empty())
             response += ",\"correctedSyllables\":[" + corrected_syllables + "]";
         if (grid_limit) {
@@ -1755,8 +1965,8 @@ struct vime_host {
         if (!current_syllable.empty()) response += ",\"syllable\":" + quote(current_syllable);
         if (locked) response += ",\"lockedSyllables\":" + quote(locked);
         if (tail.accepts_dot()) response += ",\"compositionSymbols\":[\".\",\"。\"]";
-        if (active() == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
-        if (active() == 1) {
+        if (shown_lang == 0) response += ",\"mode\":" + quote(traditional ? "繁" : "简");
+        if (shown_lang == 1) {
             const bool converts = !(preferences & VIME_PREF_NO_JA_NUMBERS);
             response += katakana_mode ? ",\"mode\":\"ア\",\"katakana\":true,\"prolonged\":\"ー\""
                                       : ",\"mode\":\"あ\",\"prolonged\":\"ー\"";
@@ -1939,7 +2149,7 @@ std::string vime::catalogs(const vime_host *host) {
     // Join the language-specific first page to the shared list without
     // parsing a JSON document on the keyboard thread.
     std::string output = "{\"symbols\":[";
-    output += common[host->active()];
+    output += common[host->ui_language()];
     output += ',';
     output += data::symbols.substr(1);
     output += ",\"kaomoji\":";
@@ -1957,8 +2167,8 @@ std::string vime::catalogs(const vime_host *host) {
 
 std::string vime::key_info(vime_host *host, const SwipeMap &custom, bool address) {
     if (!host) return "{}";
-    return "{" + host->labels.fields(host->active(), host->layout, host->preferences,
-                                    host->dict.get(), custom, address) + "}";
+    return "{" + host->labels.fields(host->ui_language(), host->english_overlay ? uint32_t(VIME_ENGLISH) : host->layout,
+                                    host->preferences, host->dict.get(), custom, address) + "}";
 }
 
 std::string vime::lookup_reading(const vime_host *host, bool japanese, std::string_view text) {

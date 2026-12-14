@@ -1444,6 +1444,11 @@ std::string vime::japanese_raw_keys(const vime_session *s) {
     return encode(s->composition.japanese->keys);
 }
 
+std::string vime::japanese_all_raw_keys(const vime_session *s) {
+    if (!s || !s->composition.japanese) return {};
+    return encode(s->composition.japanese->keys);
+}
+
 std::vector<std::string> vime::exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit) {
     std::vector<std::string> out;
     if (!dictionary || key.empty() || !limit) return out;
