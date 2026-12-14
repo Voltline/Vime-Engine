@@ -505,6 +505,61 @@ void test_stage4_demo(const char *dict_path) {
     }
     CHECK(found_prefix);
 
+    vime_reset(s);
+    {
+        // Demo typo/phonetic correction, live_preedit safety, and corrected learning key.
+        auto has_spelling = [&](vime_session *sess, std::string_view text) {
+            const uint32_t n = std::min(vime_candidate_count(sess), 16u);
+            for (uint32_t i = 0; i < n; ++i) {
+                auto c = get(sess, i);
+                if (std::string_view(c.text) == text &&
+                    (vime_candidate_flags(sess, c.revision, i) & VIME_SPELLING))
+                    return true;
+            }
+            return false;
+        };
+        vime_store *store = nullptr;
+        CHECK(vime_store_open(nullptr, &store) == VIME_OK);
+        CHECK(vime_session_set_store(s, store) == VIME_OK);
+
+        type(s, "gakkpu");
+        CHECK(std::string_view(vime_preedit(s)) == "がっkぷ");
+        CHECK(std::string_view(vime_live_preedit(s)) == "がっkぷ");
+        CHECK(has_spelling(s, "学校"));
+        const uint32_t n = vime_candidate_count(s);
+        bool picked = false;
+        for (uint32_t i = 0; i < n; ++i) {
+            auto c = get(s, i);
+            if (std::string_view(c.text) == "学校") {
+                const char *commit = nullptr;
+                CHECK(vime_select(s, c.revision, i, &commit) == VIME_OK);
+                CHECK(std::string_view(commit) == "学校");
+                CHECK(vime_acknowledge(s, c.revision, 1) == VIME_OK);
+                picked = true;
+                break;
+            }
+        }
+        CHECK(picked);
+        vime_reset(s);
+        type(s, "gakkou");
+        CHECK(std::string_view(get(s, 0).text) == "学校");
+        for (uint32_t i = 0; i < std::min(vime_candidate_count(s), 16u); ++i)
+            CHECK(!(vime_candidate_flags(s, get(s, i).revision, i) & VIME_SPELLING));
+        vime_reset(s);
+
+        type(s, "zasshu");
+        CHECK(has_spelling(s, "雑誌"));
+        vime_reset(s);
+
+        vime_session *ja_direct = nullptr;
+        CHECK(vime_session_create(d, VIME_JA, &ja_direct) == VIME_OK);
+        type(ja_direct, "かっごう");
+        CHECK(has_spelling(ja_direct, "学校"));
+        vime_session_destroy(ja_direct);
+        vime_session_set_store(s, nullptr);
+        vime_store_close(store);
+    }
+
     vime_session_destroy(s);
     vime_dictionary_close(d);
 }
@@ -540,6 +595,145 @@ void test_stage4_full(const char *dict_path, const char *cache_dir) {
     std::string too_long;
     for (int i = 0; i < 31; ++i) too_long += "あ";
     CHECK(vime_reconvert(s, too_long.c_str()) == VIME_INVALID_INPUT);
+
+    // Stage 6: Japanese romaji & mixed-sound typo correction suites.
+    {
+        auto find_corr = [&](vime_session *sess, std::string_view text, std::string_view reading) -> int {
+            const uint32_t n = std::min(vime_candidate_count(sess), 24u);
+            for (uint32_t i = 0; i < n; ++i) {
+                auto c = get(sess, i);
+                if (!(vime_candidate_flags(sess, c.revision, i) & VIME_SPELLING)) continue;
+                if (!text.empty() && std::string_view(c.text) != text) continue;
+                if (!reading.empty() && std::string_view(c.reading) != reading) continue;
+                return int(i);
+            }
+            return -1;
+        };
+        auto first_corr_index = [&](vime_session *sess) -> int {
+            const uint32_t n = std::min(vime_candidate_count(sess), 24u);
+            for (uint32_t i = 0; i < n; ++i) {
+                auto c = get(sess, i);
+                if (vime_candidate_flags(sess, c.revision, i) & VIME_SPELLING) return int(i);
+            }
+            return -1;
+        };
+
+        vime_reset(s);
+        CHECK(vime_set_options(s, VIME_MIXED_ENGLISH) == VIME_OK);
+
+        // Long input and verb ending typo correction coverage.
+        for (auto [raw, reading] : std::vector<std::pair<std::string_view, std::string_view>>{
+                 {"ralmenn", "らーめん"}, {"kolhilwonomu", "こーひーをのむ"}, {"sulpalnoyasai", "すーぱーのやさい"},
+                 {"ikimadu", "いきます"}}) {
+            vime_reset(s);
+            type(s, raw);
+            CHECK(find_corr(s, "", reading) >= 0);
+        }
+        for (auto [raw, expected] : std::vector<std::pair<std::string_view, std::string_view>>{
+                 {"shirabemadu", "調べます"}, {"tabemadu", "食べます"}, {"yomimadu", "読みます"},
+                 {"kakimadu", "書きます"}, {"okimadu", "起きます"}, {"tsukaimadu", "使います"},
+                 {"oshiemadu", "教えます"}, {"benkyoushimadu", "勉強します"},
+                 {"hassoushimadu", "発送します"}, {"nihongowobenkyoushimadu", "日本語を勉強します"},
+                 {"watashihanihongowobenkyoushiteimadu", "私は日本語を勉強しています"},
+                 {"kyouhashitsukanabashodebenkyoushimasu", "今日は静かな場所で勉強します"}}) {
+            vime_reset(s);
+            type(s, raw);
+            CHECK(find_corr(s, expected, "") >= 0);
+            const int best_idx = first_corr_index(s);
+            CHECK(best_idx >= 0 && best_idx <= 1);
+        }
+        for (std::string_view valid : {"hassoushimasu", "watashihanihongowobenkyoushiteimasu",
+                                       "ra-men", "ko-hi-wonomu", "shimadusan"}) {
+            vime_reset(s);
+            type(s, valid);
+            CHECK(first_corr_index(s) == -1);
+        }
+
+        // Mixed-sound pairs and exact reading protection.
+        vime_reset(s);
+        type(s, "shitsuka");
+        CHECK(find_corr(s, "静か", "しずか") >= 0);
+        vime_reset(s);
+        type(s, "gazogu");
+        CHECK(std::string_view(vime_preedit(s)) == "がぞぐ");
+        const int kazoku_idx = find_corr(s, "家族", "かぞく");
+        CHECK(kazoku_idx >= 0);
+        CHECK(find_corr(s, "かぞく", "かぞく") >= 0);
+        {
+            const char *commit = nullptr;
+            auto kc = get(s, uint32_t(kazoku_idx));
+            CHECK(vime_select(s, kc.revision, uint32_t(kazoku_idx), &commit) == VIME_OK);
+            CHECK(std::string_view(commit) == "家族");
+        }
+        vime_reset(s);
+        type(s, "danabada");
+        CHECK(find_corr(s, "七夕", "たなばた") >= 0);
+        vime_reset(s);
+        type(s, "gasogu");
+        CHECK(find_corr(s, "家族", "") == -1);
+        vime_reset(s);
+        type(s, "shisuga");
+        CHECK(find_corr(s, "静か", "") == -1);
+        for (auto [valid, lead] : std::vector<std::pair<std::string_view, std::string_view>>{
+                 {"shizuka", "静か"}, {"kazoku", "家族"}, {"nihongo", "日本語"}, {"yo-roppa", "ヨーロッパ"}}) {
+            vime_reset(s);
+            type(s, valid);
+            CHECK(first_corr_index(s) == -1);
+            CHECK(std::string_view(get(s, 0).text) == lead);
+        }
+
+        // Direct kana two-sound corpus checks.
+        vime_session *ja_direct = nullptr;
+        CHECK(vime_session_create(d, VIME_JA, &ja_direct) == VIME_OK);
+        type(ja_direct, "がぞぐ");
+        CHECK(find_corr(ja_direct, "家族", "かぞく") >= 0);
+        vime_reset(ja_direct);
+        type(ja_direct, "だなばだ");
+        CHECK(find_corr(ja_direct, "七夕", "たなばた") >= 0);
+        for (std::string_view normal : {"しずか", "かぞく", "たなばた", "たてもの", "てつづき"}) {
+            vime_reset(ja_direct);
+            type(ja_direct, normal);
+            CHECK(first_corr_index(ja_direct) == -1);
+        }
+        vime_session_destroy(ja_direct);
+
+        // Learned near-reading precedence vs real typo.
+        vime_store *store = nullptr;
+        CHECK(vime_store_open(nullptr, &store) == VIME_OK);
+        CHECK(vime_session_set_store(s, store) == VIME_OK);
+        for (uint64_t ev = 1; ev <= 3; ++ev) {
+            vime_reset(s);
+            type(s, "yobidashi");
+            bool selected = false;
+            const uint32_t count = vime_candidate_count(s);
+            for (uint32_t i = 0; i < count; ++i) {
+                auto c = get(s, i);
+                if (std::string_view(c.text) == "呼び出し" && c.consumed == 9) {
+                    const char *commit = nullptr;
+                    CHECK(vime_select(s, c.revision, i, &commit) == VIME_OK);
+                    CHECK(vime_acknowledge(s, c.revision, ev) == VIME_OK);
+                    selected = true;
+                    break;
+                }
+            }
+            CHECK(selected);
+        }
+        vime_reset(s);
+        type(s, "yobidasu");
+        CHECK(std::string_view(get(s, 0).text) == "呼び出す");
+        CHECK(find_corr(s, "呼び出し", "よびだし") > 0);
+        for (auto [typo, lit] : std::vector<std::pair<std::string_view, std::string_view>>{
+                 {"yobudashi", "よぶだし"}, {"yobidaahi", "よびだあひ"}}) {
+            vime_reset(s);
+            type(s, typo);
+            auto top = get(s, 0);
+            CHECK(std::string_view(top.text) == "呼び出し");
+            CHECK((vime_candidate_flags(s, top.revision, 0) & VIME_SPELLING) != 0);
+            CHECK(has_candidate(s, lit, 24));
+        }
+        vime_session_set_store(s, nullptr);
+        vime_store_close(store);
+    }
 
     vime_session_destroy(s);
     vime_dictionary_close(d);

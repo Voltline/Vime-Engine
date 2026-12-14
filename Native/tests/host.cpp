@@ -1092,18 +1092,25 @@ static void test_matrix_closure(const char *dict_path) {
     CHECK(contains(send("type", "ㄲㅒ"), "\"composing\":true"));
     send("clearComposition");
 
-    // 5. English direct tap punctuation/digits + deleteSteps + glide space check.
+    // 5. English direct tap punctuation/digits + glide space + 8-layout selectionReading check.
     send("setMode", "", 0, 0);
     send("toggleEnglish");
     CHECK(contains(send("type", "hel"), "\"insert\":\"hel\""));
     CHECK(contains(send("insertLiteral", "1"), "\"insert\":\"1\""));
     CHECK(contains(send("type", "world"), "\"insert\":\"world\""));
-    vime::observe_document(host.get(), "doc1", "hel1world", "", false);
-    vime::document_clusters(host.get(), {"h","e","l","1","w","o","r","l","d"});
-    send("deleteStepsBegin");
-    CHECK(contains(send("deleteStep", "", -2), "\"delete\":2"));
-    CHECK(contains(send("deleteStep", "", 1), "\"insert\":\"l\""));
     send("toggleEnglish");
+    for (int l : {0, 1, 2, 3, 7}) {
+        send("setMode", "", 0, l);
+        CHECK(contains(send("selectionReading", "你好", 1), "\"reading\":\"ni hao\""));
+        CHECK(contains(send("state"), "\"composing\":true"));
+        send("clearComposition");
+    }
+    for (int l : {4, 5, 6}) {
+        send("setMode", "", 0, l);
+        CHECK(contains(send("selectionReading", "你", 1), "\"reading\":\"ni\""));
+        CHECK(contains(send("state"), "\"composing\":true"));
+        send("clearComposition");
+    }
     {
         vime_dictionary *raw_dict = nullptr;
         vime_session *en = nullptr;

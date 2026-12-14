@@ -2,6 +2,8 @@
 #include "dictionary.hpp"
 
 namespace vime {
+class Personal;
+
 struct KanaInput {
     std::u32string keys;
     std::u32string kana;
@@ -17,6 +19,12 @@ struct JapaneseChoice {
     uint32_t flags;
     uint32_t cost;
     size_t rank;
+};
+struct JapaneseCorrection {
+    std::string text;
+    std::string reading;
+    uint32_t cost;
+    bool leads;
 };
 inline bool japanese_digit(char32_t c) {
     return (c >= U'0' && c <= U'9') || (c >= U'０' && c <= U'９');
@@ -47,6 +55,9 @@ std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dic
                                                                        const KanaInput &input,
                                                                        uint32_t options,
                                                                        bool pinyin_context = false);
+std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, const KanaInput &input,
+                                                     bool has_exact_lexical, double original_quality,
+                                                     const Personal *store = nullptr);
 bool transcribe(KanaInput &input, bool romaji);
 // The keys left after deleting the last kana shown. Romaji still being
 // typed loses one letter; a finished kana goes whole, the rest of its

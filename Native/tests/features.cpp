@@ -1,5 +1,6 @@
 #include <vime/host.h>
 #include <vime/vime.h>
+#include "android_commands.hpp"
 #include "exclusions.hpp"
 #include "korean_next.hpp"
 #include "false_friends.hpp"
@@ -578,6 +579,20 @@ static void test_stage5_features(const char *dict_path) {
     send("cheonjiin", "ㆍ");
     auto cji = send("cheonjiin", "ㆍ");
     CHECK(!contains(cji, "\"text\":\"hello\"") && !contains(cji, "\"text\":\"world\""));
+    send("clearComposition");
+
+    // English direct-tap deleteSteps with platform document cluster tracking.
+    send("setMode", "", 0, 0);
+    send("toggleEnglish");
+    CHECK(contains(send("type", "hel"), "\"insert\":\"hel\""));
+    CHECK(contains(send("insertLiteral", "1"), "\"insert\":\"1\""));
+    CHECK(contains(send("type", "world"), "\"insert\":\"world\""));
+    vime::observe_document(host.get(), "doc1", "hel1world", "", false);
+    vime::document_clusters(host.get(), {"h", "e", "l", "1", "w", "o", "r", "l", "d"});
+    send("deleteStepsBegin");
+    CHECK(contains(send("deleteStep", "", -2), "\"delete\":2"));
+    CHECK(contains(send("deleteStep", "", 1), "\"insert\":\"l\""));
+    send("toggleEnglish");
 
     fs::remove_all(dir);
 }

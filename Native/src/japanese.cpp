@@ -1,5 +1,8 @@
 #include "japanese.hpp"
+#include "personal.hpp"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <limits>
 #include <tuple>
@@ -942,5 +945,490 @@ std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dic
         }
     }
     return out;
+}
+
+namespace {
+constexpr std::u32string_view kCorrectionSoundGroups[] = {
+    U"かが", U"きぎ", U"くぐ", U"けげ", U"こご", U"さざ", U"しじ", U"すず", U"せぜ", U"そぞ",
+    U"ただ", U"ちぢじ", U"つづず", U"てで", U"とど", U"はばぱ", U"ひびぴ", U"ふぶぷ",
+    U"へべぺ", U"ほぼぽ", U"やゃ", U"ゆゅ", U"よょ", U"つっ"
+};
+
+bool is_aiueon(char32_t c) {
+    return c == U'a' || c == U'i' || c == U'u' || c == U'e' || c == U'o' || c == U'n';
+}
+
+bool is_aiueoy(char32_t c) {
+    return c == U'a' || c == U'i' || c == U'u' || c == U'e' || c == U'o' || c == U'y';
+}
+
+bool is_correction_digraph(char32_t a, char32_t b) {
+    switch (a) {
+    case U's': case U'c': case U't': case U'd': case U'w': return b == U'h' || (a == U't' && b == U's');
+    case U'k': case U'g': return b == U'w';
+    case U'x': case U'l': return b == U't' || b == U'w';
+    default: return false;
+    }
+}
+
+bool fits_roman_edit(char32_t letter, char32_t prev, char32_t next) {
+    if (prev >= U'a' && prev <= U'z' && !is_aiueon(prev) && !is_aiueoy(letter) &&
+        letter != prev && !is_correction_digraph(prev, letter))
+        return false;
+    if (is_aiueon(letter)) return true;
+    if (!next) return false;
+    return is_aiueoy(next) || next == letter || is_correction_digraph(letter, next);
+}
+
+const std::vector<std::vector<std::pair<char32_t, double>>> &qwerty_2d_neighbors() {
+    static const auto table = [] {
+        std::vector<std::pair<double, double>> pos(26, {-100.0, -100.0});
+        struct Row { int y; std::string_view keys; double inset; };
+        for (auto [y, keys, inset] : std::array<Row, 3>{{{0, "qwertyuiop", 0.0}, {1, "asdfghjkl", 0.5}, {2, "zxcvbnm", 1.4}}}) {
+            for (size_t x = 0; x < keys.size(); ++x)
+                pos[size_t(keys[x] - 'a')] = {double(x) + inset, double(y)};
+        }
+        std::vector<std::vector<std::pair<char32_t, double>>> out(26);
+        for (int a = 0; a < 26; ++a) {
+            for (int b = 0; b < 26; ++b) {
+                if (a == b) continue;
+                const double dist = std::hypot(pos[a].first - pos[b].first, pos[a].second - pos[b].second);
+                if (dist > 0.0 && dist <= 1.25) out[a].emplace_back(char32_t(U'a' + b), dist);
+            }
+            std::sort(out[a].begin(), out[a].end(), [](const auto &lhs, const auto &rhs) {
+                return lhs.second == rhs.second ? lhs.first < rhs.first : lhs.second < rhs.second;
+            });
+        }
+        return out;
+    }();
+    return table;
+}
+
+double correction_sound_cost(char32_t from, char32_t to) {
+    return (from == U'つ' && to == U'ず') ? 0.75 : 1.0;
+}
+
+struct CorrectionVariant {
+    std::u32string kana;
+    std::string reading;
+    double error_cost = 0.0;
+    uint32_t edit_count = 1;
+    double priority = 0.0;
+    size_t order = 0;
+};
+
+struct CorrectionLexicalEntry {
+    std::string text;
+    uint32_t raw_cost;
+    uint32_t boosted_cost;
+    uint32_t left;
+    uint32_t right;
+    bool has_learned_boost;
+};
+
+struct CorrectionDpState {
+    uint32_t raw_cost = 0;
+    uint32_t boosted_cost = 0;
+    uint32_t right = 0;
+    bool has_learned_boost = false;
+    std::string text;
+};
+} // namespace
+
+std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, const KanaInput &input,
+                                                     bool has_exact_lexical, double original_quality,
+                                                     const Personal *store) {
+    std::vector<JapaneseCorrection> results;
+    if (input.kana.size() < 2 || input.kana.size() > 40 || input.keys.size() > 64) return results;
+    if (std::all_of(input.keys.begin(), input.keys.end(), japanese_digit)) return results;
+    for (char32_t c : input.keys) {
+        if ((c >= U'A' && c <= U'Z') || c == U'ü' || c == U'Ü') return results;
+    }
+    for (size_t i = input.kana.size(); i > 0; --i) {
+        const char32_t c = input.kana[i - 1];
+        if (c >= 128) break;
+        if (japanese_digit(c) || (is_ascii_letter(c) && c != U'l')) return results;
+    }
+
+    const std::string original_utf8 = encode(input.kana);
+    const bool has_ascii_in_kana = std::any_of(input.kana.begin(), input.kana.end(),
+                                               [](char32_t c) { return c < 128; });
+
+    std::unordered_map<std::string, uint32_t> min_word_cost;
+    auto best_cost_for = [&](const std::string &reading) -> uint32_t {
+        if (auto it = min_word_cost.find(reading); it != min_word_cost.end()) return it->second;
+        uint32_t best = UINT32_MAX;
+        dict.lookup(VIME_JA, reading, false, false, [&](const Word &w) {
+            if (w.cost < best) best = w.cost;
+            return true;
+        });
+        if (store) {
+            for (const auto &s : store->query(VIME_JA, reading)) {
+                if (s.flags == VIME_LEARNED) {
+                    const uint32_t count = s.cost < 1001 ? 1001u - s.cost : 1u;
+                    const uint32_t boost = std::min<uint32_t>(4200u, 3000u + count * 400u);
+                    const uint32_t effective = best == UINT32_MAX ? UINT32_MAX
+                                                                : std::max<uint32_t>(200u, best > boost ? best - boost : 200u);
+                    if (effective < best) best = effective;
+                } else if (s.flags == VIME_REGISTERED && best > 2200u) {
+                    best = 2200u;
+                }
+            }
+        }
+        min_word_cost.emplace(reading, best);
+        return best;
+    };
+
+    auto score_variant_priority = [&](const std::u32string &var_kana, const std::string &var_utf8,
+                                      double error_cost) -> double {
+        size_t lo = 0;
+        while (lo < var_kana.size() && lo < input.kana.size() && var_kana[lo] == input.kana[lo]) ++lo;
+        size_t hi_v = var_kana.size();
+        size_t hi_o = input.kana.size();
+        while (hi_v > lo && hi_o > lo && var_kana[hi_v - 1] == input.kana[hi_o - 1]) {
+            --hi_v;
+            --hi_o;
+        }
+        bool repairs_ascii = has_ascii_in_kana;
+        if (has_ascii_in_kana) {
+            repairs_ascii = false;
+            for (size_t k = lo; k < hi_o; ++k) {
+                if (is_ascii_letter(input.kana[k])) {
+                    repairs_ascii = true;
+                    break;
+                }
+            }
+        }
+        bool has_whole = false;
+        double gain = -4.0;
+        if (var_kana.size() <= 12) {
+            const uint32_t wc = best_cost_for(var_utf8);
+            if (wc != UINT32_MAX) {
+                has_whole = true;
+                gain = std::max(gain, (-double(wc) / 500.0) - (-10.0));
+            }
+        }
+        const size_t min_start = lo > 3 ? lo - 3 : 0;
+        const size_t max_end = std::min(var_kana.size(), std::max(lo + 1, hi_v) + 3);
+        for (size_t start = min_start; start <= lo && start < var_kana.size(); ++start) {
+            const size_t min_end = std::max(start + 2, hi_v > 0 ? hi_v : lo + 1);
+            for (size_t end = min_end; end <= max_end && end - start <= 10; ++end) {
+                const uint32_t sc = best_cost_for(encode(std::u32string_view(var_kana).substr(start, end - start)));
+                if (sc != UINT32_MAX) gain = std::max(gain, (-double(sc) / 500.0) - (-10.0));
+            }
+        }
+        return error_cost - (repairs_ascii ? 0.5 : 0.0) - gain / 4.0 - (has_whole ? 3.0 : 0.0);
+    };
+
+    std::unordered_set<std::string> seen;
+    seen.insert(original_utf8);
+    std::vector<CorrectionVariant> variants;
+    constexpr size_t max_variants = 768;
+
+    auto push_kana_variant = [&](std::u32string var_kana, double error_cost, uint32_t edit_count) {
+        if (variants.size() >= max_variants || var_kana.size() < 2 || var_kana.size() > 40) return;
+        for (char32_t c : var_kana) {
+            if (c < 128) return;
+        }
+        std::string utf8 = encode(var_kana);
+        if (!seen.insert(utf8).second) return;
+        const double prio = score_variant_priority(var_kana, utf8, error_cost);
+        variants.push_back({std::move(var_kana), std::move(utf8), error_cost, edit_count, prio, variants.size()});
+    };
+
+    auto push_roman_variant = [&](std::u32string edited_keys, double error_cost) {
+        if (variants.size() >= max_variants) return;
+        KanaInput cand;
+        cand.keys = std::move(edited_keys);
+        if (!transcribe(cand, true)) return;
+        push_kana_variant(std::move(cand.kana), error_cost, 1);
+    };
+
+    // 1. Single-kana sound group substitutions (voicing, semi-voicing, small kana).
+    if (!has_ascii_in_kana && input.kana.size() > 2) {
+        std::u32string mutated = input.kana;
+        for (size_t i = 0; i < input.kana.size(); ++i) {
+            const char32_t old = input.kana[i];
+            for (auto group : kCorrectionSoundGroups) {
+                if (group.find(old) == std::u32string_view::npos) continue;
+                for (char32_t next : group) {
+                    if (next == old) continue;
+                    mutated[i] = next;
+                    push_kana_variant(mutated, correction_sound_cost(old, next), 1);
+                }
+            }
+            mutated[i] = old;
+        }
+    }
+
+    // 2. Single-edit Roman variants (stray 'l', deletions, transpositions, 2D QWERTY neighbors, insertions).
+    std::vector<size_t> roman_indices;
+    roman_indices.reserve(input.keys.size());
+    for (size_t i = 0; i < input.keys.size(); ++i) {
+        if (input.keys[i] >= U'a' && input.keys[i] <= U'z') roman_indices.push_back(i);
+    }
+    if (roman_indices.size() >= 4) {
+        std::vector<size_t> stray_l;
+        for (size_t idx : roman_indices) {
+            if (input.keys[idx] == U'l') stray_l.push_back(idx);
+        }
+        if (stray_l.size() > 1) {
+            std::u32string edited = input.keys;
+            for (size_t idx : stray_l) edited[idx] = U'ー';
+            push_roman_variant(std::move(edited), 0.8 * double(stray_l.size()));
+        }
+        if (input.kana.size() > 2) {
+            for (size_t i = 0; i < roman_indices.size(); ++i) {
+                const size_t idx = roman_indices[i];
+                const char32_t c = input.keys[idx];
+                const bool repeated = (i > 0 && input.keys[roman_indices[i - 1]] == c) ||
+                                      (i + 1 < roman_indices.size() && input.keys[roman_indices[i + 1]] == c);
+                std::u32string del = input.keys;
+                del.erase(idx, 1);
+                push_roman_variant(std::move(del), repeated ? 0.7 : 1.5);
+                if (i + 1 < roman_indices.size() && roman_indices[i + 1] == idx + 1 && input.keys[idx + 1] != c) {
+                    std::u32string swapped = input.keys;
+                    std::swap(swapped[idx], swapped[idx + 1]);
+                    push_roman_variant(std::move(swapped), 1.05);
+                }
+            }
+        }
+        auto key_at = [&](size_t pos) -> char32_t {
+            if (pos >= input.keys.size()) return 0;
+            const char32_t c = input.keys[pos];
+            return (c >= U'a' && c <= U'z') ? c : 0;
+        };
+        const auto &neighbors = qwerty_2d_neighbors();
+        for (size_t idx : roman_indices) {
+            const char32_t c = input.keys[idx];
+            if (c == U'l') {
+                std::u32string rep = input.keys;
+                rep[idx] = U'ー';
+                push_roman_variant(std::move(rep), 0.8);
+            }
+            const char32_t prev = idx > 0 ? key_at(idx - 1) : 0;
+            const char32_t next = key_at(idx + 1);
+            const bool c_vowel = is_aiueon(c) && c != U'n';
+            for (auto [alt, dist] : neighbors[size_t(c - U'a')]) {
+                if (!fits_roman_edit(alt, prev, next)) continue;
+                std::u32string rep = input.keys;
+                rep[idx] = alt;
+                const bool both_vowels = c_vowel && is_aiueon(alt) && alt != U'n';
+                push_roman_variant(std::move(rep), dist + (both_vowels ? -0.1 : 0.1));
+            }
+        }
+        if (input.kana.size() > 2) {
+            std::vector<size_t> points = roman_indices;
+            points.push_back(roman_indices.back() + 1);
+            constexpr std::u32string_view alphabet = U"aiueokstnhmyrwgzdbpfvcjqlx";
+            for (char32_t ins : alphabet) {
+                const bool is_vowel = is_aiueon(ins) && ins != U'n';
+                const double cost = is_vowel ? 1.15 : 1.6;
+                for (size_t pt : points) {
+                    const char32_t prev = pt > 0 ? key_at(pt - 1) : 0;
+                    const char32_t next = key_at(pt);
+                    if (!fits_roman_edit(ins, prev, next)) continue;
+                    std::u32string added = input.keys;
+                    added.insert(pt, 1, ins);
+                    push_roman_variant(std::move(added), cost);
+                }
+            }
+        }
+    }
+
+    // 3. Disjoint two-edit phonetic pairs, keeping the top 32 by dictionary priority.
+    if (!has_ascii_in_kana && input.kana.size() >= 3 && input.kana.size() <= 40) {
+        std::vector<std::pair<size_t, std::u32string>> sites;
+        for (size_t i = 0; i < input.kana.size(); ++i) {
+            std::u32string alts;
+            const char32_t old = input.kana[i];
+            for (auto group : kCorrectionSoundGroups) {
+                if (group.find(old) == std::u32string_view::npos) continue;
+                for (char32_t alt : group) {
+                    if (alt != old && alts.find(alt) == std::u32string::npos) alts.push_back(alt);
+                }
+            }
+            if (!alts.empty()) sites.emplace_back(i, std::move(alts));
+        }
+        std::vector<CorrectionVariant> pair_beam;
+        constexpr size_t max_pairs = 32;
+        std::u32string paired = input.kana;
+        for (size_t a = 0; a + 1 < sites.size(); ++a) {
+            const size_t i = sites[a].first;
+            for (size_t b = a + 1; b < sites.size(); ++b) {
+                const size_t j = sites[b].first;
+                if (j - i > 7) break;
+                for (char32_t ca : sites[a].second) {
+                    for (char32_t cb : sites[b].second) {
+                        paired[i] = ca;
+                        paired[j] = cb;
+                        std::string utf8 = encode(paired);
+                        if (seen.contains(utf8)) continue;
+                        const double cost = correction_sound_cost(input.kana[i], ca) +
+                                            correction_sound_cost(input.kana[j], cb) + 0.5;
+                        const double prio = score_variant_priority(paired, utf8, cost);
+                        auto insert_at = std::lower_bound(pair_beam.begin(), pair_beam.end(), prio,
+                                                          [](const CorrectionVariant &v, double p) {
+                            return v.priority < p;
+                        });
+                        if (size_t(insert_at - pair_beam.begin()) < max_pairs) {
+                            pair_beam.insert(insert_at, {paired, std::move(utf8), cost, 2, prio, 0});
+                            if (pair_beam.size() > max_pairs) pair_beam.pop_back();
+                        }
+                    }
+                }
+                paired[i] = input.kana[i];
+                paired[j] = input.kana[j];
+            }
+        }
+        for (auto &pv : pair_beam) {
+            if (!seen.insert(pv.reading).second) continue;
+            pv.order = variants.size();
+            variants.push_back(std::move(pv));
+        }
+    }
+
+    if (variants.empty()) return results;
+    std::sort(variants.begin(), variants.end(), [](const CorrectionVariant &a, const CorrectionVariant &b) {
+        return std::tie(a.priority, a.order) < std::tie(b.priority, b.order);
+    });
+
+    // 4. Mini-Viterbi verification over top ranked variants (no fallback segments allowed).
+    struct Admitted {
+        double score;
+        std::string text;
+        std::string reading;
+        uint32_t cost;
+        bool leads;
+    };
+    std::vector<Admitted> admitted;
+    std::unordered_set<std::string> admitted_readings;
+    size_t remaining_after_admission = 3;
+    const double orig_norm = double(std::max<size_t>(3, input.kana.size()));
+
+    for (size_t q = 0; q < variants.size() && q < 24; ++q) {
+        if (admitted_readings.size() >= 2) break;
+        if (!admitted_readings.empty()) {
+            if (remaining_after_admission == 0) break;
+            --remaining_after_admission;
+        }
+        const auto &v = variants[q];
+        const size_t M = v.kana.size();
+        std::vector<std::vector<CorrectionDpState>> dp(M + 1);
+        dp[0].push_back({0, 0, 0, false, {}});
+        constexpr size_t dp_width = 16;
+
+        for (size_t end = 1; end <= M; ++end) {
+            const size_t min_start = end > 16 ? end - 16 : 0;
+            for (size_t start = end; start > min_start; --start) {
+                const auto &prefixes = dp[start - 1];
+                if (prefixes.empty()) continue;
+                const std::string sub = encode(std::u32string_view(v.kana).substr(start - 1, end - start + 1));
+
+                std::vector<CorrectionLexicalEntry> entries;
+                std::unordered_map<std::string, uint32_t> learned_counts;
+                std::unordered_map<std::string, bool> registered_texts;
+                if (store) {
+                    for (const auto &s : store->query(VIME_JA, sub)) {
+                        if (s.flags == VIME_LEARNED) {
+                            const uint32_t count = s.cost < 1001 ? 1001u - s.cost : 1u;
+                            auto &slot = learned_counts[s.text];
+                            slot = std::max(slot, count);
+                        } else if (s.flags == VIME_REGISTERED) {
+                            registered_texts[s.text] = false;
+                        }
+                    }
+                }
+                dict.lookup(VIME_JA, sub, false, false, [&](const Word &word) {
+                    uint32_t boosted = word.cost;
+                    bool learned_hit = false;
+                    if (auto lit = learned_counts.find(std::string(word.text)); lit != learned_counts.end()) {
+                        const uint32_t boost = std::min<uint32_t>(4200u, 3000u + lit->second * 400u);
+                        boosted = std::max<uint32_t>(200u, word.cost > boost ? word.cost - boost : 200u);
+                        learned_hit = true;
+                    }
+                    if (auto rit = registered_texts.find(std::string(word.text)); rit != registered_texts.end())
+                        rit->second = true;
+                    entries.push_back({std::string(word.text), word.cost, boosted, word.left(), word.right(),
+                                       learned_hit});
+                    return true;
+                });
+                for (const auto &[reg_text, already] : registered_texts) {
+                    if (!already) entries.push_back({reg_text, 2500u, 2500u, 0, 0, false});
+                }
+                for (const auto &e : entries) {
+                    for (const auto &pref : prefixes) {
+                        const uint32_t trans = dict.transition(pref.right, e.left);
+                        const uint32_t raw_cost = pref.raw_cost + e.raw_cost + trans;
+                        const uint32_t boosted_cost = pref.boosted_cost + e.boosted_cost + trans;
+                        auto &states = dp[end];
+                        if (states.size() == dp_width && states.back().boosted_cost < boosted_cost) continue;
+                        CorrectionDpState next{raw_cost, boosted_cost, e.right,
+                                               pref.has_learned_boost || e.has_learned_boost,
+                                               pref.text + e.text};
+                        auto same = std::find_if(states.begin(), states.end(), [&](const CorrectionDpState &s) {
+                            return s.text == next.text && s.right == next.right;
+                        });
+                        if (same != states.end()) {
+                            if (same->boosted_cost <= boosted_cost) continue;
+                            states.erase(same);
+                        }
+                        auto pos = std::lower_bound(states.begin(), states.end(), next,
+                                                    [](const CorrectionDpState &a, const CorrectionDpState &b) {
+                            return std::tie(a.boosted_cost, a.text) < std::tie(b.boosted_cost, b.text);
+                        });
+                        states.insert(pos, std::move(next));
+                        if (states.size() > dp_width) states.pop_back();
+                    }
+                }
+            }
+        }
+        if (dp[M].empty()) continue;
+        std::vector<CorrectionDpState> finished = std::move(dp[M]);
+        for (auto &st : finished) {
+            const uint32_t eos = dict.transition(st.right, 0);
+            st.raw_cost += eos;
+            st.boosted_cost += eos;
+        }
+        std::stable_sort(finished.begin(), finished.end(),
+                         [](const CorrectionDpState &a, const CorrectionDpState &b) {
+            return std::tie(a.boosted_cost, a.text) < std::tie(b.boosted_cost, b.text);
+        });
+
+        const double len_norm = double(std::max<size_t>(3, M));
+        const double margin = ((input.kana.size() == 2 ? 4.0 : 2.0) +
+                               double(v.edit_count - 1) * 2.0) / orig_norm;
+        const size_t check_top = std::min<size_t>(3, finished.size());
+        for (size_t k = 0; k < check_top; ++k) {
+            const auto &cand = finished[k];
+            const double cand_quality = (-double(cand.boosted_cost) / 500.0) / len_norm;
+            const double base_quality = (-double(cand.raw_cost) / 500.0) / len_norm;
+            const double score = cand_quality - v.error_cost * 3.6 / len_norm;
+            if (cand_quality > -5.0 && score > original_quality + margin) {
+                const bool leads = (!has_exact_lexical) ||
+                                   (cand.has_learned_boost && base_quality > original_quality + 1.0 &&
+                                    score > original_quality + 2.0);
+                admitted.push_back({score, cand.text, v.reading, cand.boosted_cost, leads});
+                admitted_readings.insert(v.reading);
+            }
+        }
+    }
+
+    std::sort(admitted.begin(), admitted.end(), [](const Admitted &a, const Admitted &b) {
+        if (a.leads != b.leads) return a.leads > b.leads;
+        if (a.score != b.score) return a.score > b.score;
+        return a.text < b.text;
+    });
+
+    std::unordered_set<std::string> emitted_text;
+    for (auto &a : admitted) {
+        if (results.size() >= 4) break;
+        if (emitted_text.insert(a.text).second)
+            results.push_back({a.text, a.reading, a.cost, a.leads});
+        if (results.size() >= 4) break;
+        if (a.text != a.reading && emitted_text.insert(a.reading).second)
+            results.push_back({a.reading, a.reading, a.cost + 2000u, false});
+    }
+    return results;
 }
 } // namespace vime
