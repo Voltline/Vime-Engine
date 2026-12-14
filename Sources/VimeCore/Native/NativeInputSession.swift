@@ -55,6 +55,9 @@ public final class NativeInputSession: KeyboardInputSession {
     public var onCandidatesChange: (() -> Void)?
     public var onCommittedEdits: ((KeyboardCommitBatch) -> Void)?
     public var leftContextProvider: (() -> String?)?
+    /// The host's selected text, which a reconversion reopens. Without it a
+    /// reconversion types the reading where the layout can.
+    public var selectedTextProvider: (() -> String?)?
     public var learningContextProvider: (() -> KeyboardLearningContext?)?
 
     public init(language: KeyboardInputLanguage, engine: NativeEngine) {
@@ -115,6 +118,7 @@ public final class NativeInputSession: KeyboardInputSession {
     private func scheduleRanking() {
         ranking?.cancel()
         ranking = nil
+        scheduleSuggestions()
         guard ranksWithModel, allowsLearning, let frame, frame.composing, frame.candidates.count > 1,
               let job = try? host.beginRanking(frame, budgetMicroseconds: Int32(NativeModelRanking.deadline * 1_000_000))
         else { return }
@@ -132,12 +136,51 @@ public final class NativeInputSession: KeyboardInputSession {
         }
     }
 
+    /// After a Chinese commit, the model reorders the dictionary's next
+    /// words and adds its own (`ChineseModelSuggestions`). The dictionary's
+    /// list shows at once; the model's replaces it only if it comes within
+    /// the deadline and before the next key.
+    private func scheduleSuggestions() {
+        guard language == .chinese, chineseModelEnabled, allowsLearning, preferences.contains(.phraseSuggestions),
+              let frame, !frame.composing, frame.language == "chinese",
+              let word = Self.insertedText(of: frame), word.unicodeScalars.last.map(Self.isHan) == true
+        else { return }
+        let dictionary = frame.candidates.filter { $0.suggestion == true }.map {
+            RimeContinuation(text: $0.text, genuine: $0.text, code: "")
+        }
+        let context = ChineseInputSession.suggestionContext(left: leftContextProvider?() ?? "", after: word, sent: nil)
+        let traditional = frame.traditional
+        let display: @Sendable (String) -> String = { text in
+            traditional ? text.applyingTransform(StringTransform("Hans-Hant"), reverse: false) ?? text : text
+        }
+        let from = generation
+        ChineseModelSuggestions.rank(word: word, context: context, rime: dictionary,
+                                     limit: ChineseInputSession.suggestionLimit, display: display) { [weak self] ranked in
+            guard let self, let ranked, !ranked.isEmpty, self.generation == from, self.engine.owner === self,
+                  ranked.map(\.text) != dictionary.map(\.text),
+                  // The generation already orders this after the commit; the
+                  // host's own list may have been refreshed from the field since.
+                  let next = try? self.host.send("setSuggestions", text: ranked.map(\.text).joined(separator: "\n"))
+            else { return }
+            _ = self.accept(next)
+            self.onCandidatesChange?()
+        }
+    }
+
+    private static func isHan(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x2FA1F: true
+        default: false
+        }
+    }
+
     private func refreshState() {
         if let state = try? host.send("state") { _ = accept(state) }
     }
 
     /// Points the shared host at this session's language and layout.
     private func activate() {
+        engine.syncSystemLexicon()
         guard engine.owner !== self else { return }
         engine.owner = self
         // Each step stands alone: a scheme the dictionary lacks must not
@@ -215,9 +258,9 @@ public final class NativeInputSession: KeyboardInputSession {
                 comma: frame?.comma ?? "，", period: frame?.period ?? "。",
                 compositionSpaceTitle: nil)
         case .japanese:
-            // The host has no katakana mode, so the あ/ア key stays off.
             return KeyboardInputTraits(language: .japanese, modeLabel: frame?.mode ?? "あ",
-                alternateLanguage: .english, supportsPrimaryVariant: false,
+                alternateLanguage: .english, supportsPrimaryVariant: true,
+                primaryVariantAccessibilityLabel: KeyboardInputTraits.Titles.switchKana,
                 prolongedInput: frame?.prolonged ?? "ー",
                 compositionInputSymbols: Set(frame?.compositionSymbols ?? []).union(["'", "-", "ー", "@"]),
                 convertsNumbers: frame?.convertsNumbers == true,
@@ -279,6 +322,15 @@ public final class NativeInputSession: KeyboardInputSession {
     public func insertLiteral(_ text: String) -> [KeyboardEdit] { run("insertLiteral", text: text) }
     public func dismissSuggestions() { run("dismissSuggestions") }
 
+    /// The kana pad edits the last kana typed: a repeated tap, dakuten or
+    /// small kana. The transform sees hiragana in either kana mode.
+    public func replaceLastKana(_ transform: (Character) -> Character?) -> [KeyboardEdit]? {
+        guard language == .japanese, frame?.language == "japanese", isComposing, selectedIndex == nil,
+              let reading = frame?.range?.replacingOccurrences(of: "｜", with: ""),
+              let last = reading.last, let next = transform(last) else { return nil }
+        return run("replaceLastKana", text: String(next))
+    }
+
     public func acceptsCompositionSymbol(_ text: String) -> Bool {
         isComposing && inputTraits.compositionInputSymbols.contains(text)
     }
@@ -297,7 +349,10 @@ public final class NativeInputSession: KeyboardInputSession {
     }
 
     public func togglePrimaryVariant() -> [KeyboardEdit] {
-        guard language == .chinese, frame?.language != "english" else { return [] }
+        guard frame?.language != "english" else { return [] }
+        // Japanese: hiragana or katakana, kept by the host.
+        if language == .japanese { return run("togglePrimaryVariant") }
+        guard language == .chinese else { return [] }
         let shapes: [ChineseKeyboardLayout] = [.bopomofo, .cangjie, .quick, .jyutping]
         let option: NativePreferences = shapes.contains(chineseLayout)
             ? .traditionalLayouts : .traditionalChinese
@@ -391,6 +446,26 @@ public final class NativeInputSession: KeyboardInputSession {
         return (text, reading)
     }
     public func reconvertCommit() -> [KeyboardEdit] { run("reconvertCommit") }
+
+    /// Reopens the host's selection as a composition. The host reads it
+    /// from its own dictionary, so every Chinese layout can reconvert
+    /// without switching to full pinyin.
+    public func reconvert(_ reading: [String], chineseLayout: ChineseKeyboardLayout,
+                          shuangpin: ShuangpinScheme) -> [KeyboardEdit] {
+        guard !reading.isEmpty, !isComposing, language != .korean else { return [] }
+        if let surface = selectedTextProvider?(), !surface.isEmpty {
+            let edits = run("selectionReading", value: 1, text: surface)
+            if isComposing { return edits }
+        }
+        switch language {
+        case .japanese: return type(reading.joined())
+        case .chinese where self.chineseLayout == .fullPinyin: return type(reading.joined(separator: "'"))
+        default: return []
+        }
+    }
+
+    /// The host's reconversion holds no layout, so there is nothing to return.
+    public func endReconversion() {}
 
     // MARK: Korean 천지인
 

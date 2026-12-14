@@ -1,6 +1,7 @@
 #if canImport(VimeNative)
 import Foundation
 import VimeNative
+import KanaKanjiConverterModule
 
 /// The native engine one keyboard process shares: a single host with the
 /// mapped dictionary, the personal store, and the language it is set to.
@@ -15,6 +16,8 @@ public final class NativeEngine {
     /// host was given a personal store.
     let learns: Bool
     private let eventIDs: () -> UInt64
+    /// The revisions of the system lexicon the host was last given.
+    private var systemLexiconRevision: [Int]?
 
     /// - Parameters:
     ///   - dictionary: `native.vdict`, with the host's tables beside it.
@@ -30,6 +33,25 @@ public final class NativeEngine {
     }
 
     func nextEventID() -> UInt64 { eventIDs() }
+
+    /// Gives the host the system's text replacements and contact names, as
+    /// the keyboard last supplied them to the old engines' stores, when
+    /// they changed. The host keeps them in memory only.
+    func syncSystemLexicon() {
+        let current = [ChineseSystemLexicon.revision, JapaneseSystemShortcuts.revision]
+        guard current != systemLexiconRevision else { return }
+        systemLexiconRevision = current
+        var lines = ""
+        let chinese = ChineseSystemLexicon.snapshot
+        for (code, phrases) in chinese.replacements.sorted(by: { $0.key < $1.key }) {
+            for phrase in phrases { lines += "r\t\(code)\t\(phrase)\n" }
+        }
+        for (code, names) in chinese.contacts.sorted(by: { $0.key < $1.key }) {
+            for name in names { lines += "c\t\(code)\t\(name)\n" }
+        }
+        for entry in JapaneseSystemShortcuts.entries { lines += "j\t\(entry.ruby)\t\(entry.word)\n" }
+        _ = try? host.send("systemLexicon", text: lines)
+    }
 
     /// A counter in the shared defaults; host events use the low 63 bits.
     private static func defaultEventIDs() -> () -> UInt64 {

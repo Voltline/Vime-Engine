@@ -483,4 +483,58 @@ int main(int argc, char **argv) {
     send("type", "kyou");
     send("space");
     CHECK(contains(send("enter"), "\"insert\":\"今日\""));
+
+    // Katakana mode: the preedit, the first candidate and Return are katakana.
+    CHECK(contains(send("togglePrimaryVariant"), "\"mode\":\"ア\""));
+    auto kata = send("type", "kyou");
+    CHECK(contains(kata, "\"preedit\":\"キョウ\"") && contains(kata, "\"candidates\":[{\"text\":\"キョウ\""));
+    CHECK(contains(send("enter"), "\"insert\":\"キョウ\""));
+    send("type", "ka");
+    CHECK(contains(send("replaceLastKana", "が"), "\"preedit\":\"ガ\""));
+    send("clearComposition");
+    CHECK(contains(send("togglePrimaryVariant"), "\"mode\":\"あ\""));
+    send("type", "tu");
+    CHECK(contains(send("replaceLastKana", "っ"), "\"preedit\":\"っ\""));
+    send("clearComposition");
+
+    // The system's text replacements and contact names, for the whole input.
+    send("systemLexicon", "r\tyx\tme@example.com\nc\tnihao\t倪浩\nj\tおつ\tお疲れ様です\n");
+    auto otsu = send("type", "otu");
+    CHECK(contains(otsu, "\"candidates\":[{\"text\":\"お疲れ様です\""));
+    CHECK(contains(send("enter"), "\"insert\":\"おつ\""));
+    send("setMode", "", 0, 0);
+    auto yx = send("type", "yx");
+    CHECK(contains(yx, "\"candidates\":[{\"text\":\"me@example.com\""));
+    CHECK(contains(send("select", "", 0, 0, revision(yx)), "\"insert\":\"me@example.com\""));
+    auto name = send("type", "nihao");
+    CHECK(contains(name, "\"text\":\"倪浩\"") && !contains(name, "\"candidates\":[{\"text\":\"倪浩\""));
+    send("clearComposition");
+    send("setMode", "", 0, 2);
+    send("shuangpinScheme", "flypy");
+    CHECK(contains(send("type", "nihc"), "\"text\":\"倪浩\""));
+    send("clearComposition");
+    send("setMode", "", 0, 0);
+    send("systemLexicon", "");
+    CHECK(!contains(send("type", "yx"), "me@example.com"));
+    send("clearComposition");
+    // A selection reopens in any Chinese layout.
+    send("privateInput", "", 0);
+    for (int layout : {0, 1, 2}) {
+        send("setMode", "", 0, layout);
+        std::string reopened = vime_host_send(host.get(), "selectionReading", 1, 0, "你好", 0);
+        CHECK(contains(reopened, "\"text\":\"你好\""));
+        CHECK(contains(send("space"), "\"insert\":\"你好\""));
+    }
+    send("setMode", "", 0, 0);
+
+    // The client's model may replace the next-word list after a commit.
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    auto nihao = send("type", "nihao");
+    auto committed = send("select", "", 0, 0, revision(nihao));
+    auto replaced = send("setSuggestions", "各地\n朋友\n各地", 0, 0, revision(committed));
+    CHECK(contains(replaced, "\"candidates\":[{\"text\":\"各地\"") && contains(replaced, "\"text\":\"朋友\""));
+    auto again = send("setSuggestions", "朋友\n各地", 0, 0, revision(replaced));
+    send("setSuggestions", "旧的", 0, 0, revision(replaced), VIME_STALE);
+    CHECK(contains(send("select", "", 0, 0, revision(again)), "\"insert\":\"朋友\""));
+    send("clearComposition");
 }
