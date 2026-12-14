@@ -194,8 +194,7 @@ struct Composition {
     }
     void update_korean(const Dictionary &dict, Hangul next, bool pad) {
         std::vector<Path> candidates;
-        for (auto &item : next.compose(dict, pad)) {
-            if ((options & VIME_KOREAN_ONLY) && (item.flags & VIME_MIXED_ENGLISH)) continue;
+        for (auto &item : next.compose(dict, pad, !(options & VIME_KOREAN_ONLY))) {
             candidates.push_back({item.cost, std::move(item.text), std::move(item.reading), item.flags});
         }
         choices = std::move(candidates);
@@ -1096,7 +1095,9 @@ struct vime_session {
         if (range) n = std::min<size_t>(n, range);
         if (!n) return;
         const auto keys = user_keys(uint32_t(n));
-        auto entries = store->query(user_language(), keys);
+        auto entries = composition.hangul
+            ? store->query_prefix(VIME_KOREAN, Hangul::jamo_reading(composition.hangul->display))
+            : store->query(user_language(), keys);
         if (entries.empty()) return;
         // The same key pair can refer to different syllables across schemes.
         // Explicit shortcuts remain literal. Only replay learned readings that
@@ -1115,16 +1116,33 @@ struct vime_session {
                 return previous.text == path.text && previous.reading == path.reading;
             })) personalized.push_back(std::move(path));
         };
+        std::vector<Suggestion> tentative_oov;
         for (auto &word : entries) {
             if (!composition.allows(0, word.reading)) continue;
             if (word.flags == VIME_SHORTCUT && n != composition.input_size()) continue;
+            if (composition.hangul && word.flags == VIME_LEARNED && word.cost >= 1000) {
+                bool in_lexicon = false;
+                dictionary->lookup(VIME_KOREAN, word.reading, false, false, [&](const Word &w) {
+                    if (w.text == word.text) {
+                        in_lexicon = true;
+                        return false;
+                    }
+                    return true;
+                });
+                if (!in_lexicon) {
+                    tentative_oov.push_back(std::move(word));
+                    continue;
+                }
+            }
             add({word.cost, std::move(word.text), std::move(word.reading), word.flags});
         }
-        if (personalized.empty()) return;
+        if (personalized.empty() && tentative_oov.empty()) return;
         base([&](const auto &paths, uint32_t length) {
             if (length == n) for (const auto &path : paths) add(path);
             return true;
         });
+        for (auto &word : tentative_oov)
+            add({word.cost, std::move(word.text), std::move(word.reading), word.flags});
     }
 
     // The decoder keeps eight paths per position, enough for the strip but
@@ -1347,7 +1365,10 @@ vime_status vime::forget_word(vime_session *s, uint64_t revision, uint32_t index
     const auto *path = s->locate(index, consumed);
     if (!path || !(path->flags & VIME_LEARNED)) return VIME_UNSUPPORTED;
     // Use the dictionary form even when the host displays a script conversion.
-    PersonalKey key{s->user_language(), s->user_keys(consumed), path->reading, path->text, VIME_LEARNED};
+    PersonalKey key{s->user_language(),
+                  s->composition.hangul ? path->text : s->user_keys(consumed),
+                  s->composition.hangul ? Hangul::jamo_reading(path->text) : path->reading,
+                  path->text, VIME_LEARNED};
     uint32_t applied = 0;
     auto status = s->store->apply({}, applied, 0, 0, &key);
     if (status == VIME_OK) s->changed(s->range);
@@ -2445,13 +2466,15 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         if (session->store && consumed && !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) &&
             !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT | VIME_REGISTERED)) &&
             (!has_prefix || old.held_word)) {
-            auto reading = has_prefix ? old.held_word->reading + " " + path->reading : path->reading;
             auto word = has_prefix ? old.held_word->text + path->text : path->text;
+            auto reading = old.hangul ? Hangul::jamo_reading(word)
+                         : has_prefix ? old.held_word->reading + " " + path->reading : path->reading;
             if (!text.empty()) {
-                auto keys = old.fixed_keys + session->user_keys(consumed);
+                auto keys = old.hangul ? word : old.fixed_keys + session->user_keys(consumed);
                 std::u32string scalars;
-                if (!has_prefix || (decode(keys, scalars) && scalars.size() <= max_input &&
-                                    reading.size() <= 1024 && word.size() <= 1024))
+                if ((!has_prefix && !old.hangul) ||
+                    (decode(keys, scalars) && scalars.size() <= max_input &&
+                     !reading.empty() && reading.size() <= 1024 && word.size() <= 1024))
                     selection.emplace(PersonalKey{session->user_language(), std::move(keys),
                                                   std::move(reading), std::move(word), VIME_LEARNED});
             } else if (!next.fixed_keys.empty() && !reading.empty() && !word.empty()) {

@@ -270,9 +270,64 @@ static void korean(vime_dictionary *d) {
     CHECK(has("hello", VIME_COMPLETION));
     type(s, "ㅣㅐ");
     CHECK(has("hello", VIME_MIXED_ENGLISH));
+    CHECK(get(s, 0).text == "hello"sv);
+    vime_reset(s);
+    type(s, "ㅎㅐㅐㅇ");
+    CHECK(get(s, 0).text == "good"sv);
     vime_reset(s);
     type(s, "ㅎㅏㄴㄷㅡㄹ");
     CHECK(has("한글", VIME_SPELLING));
+    auto no_spelling = [&] {
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            const auto item = get(s, i);
+            if (vime_candidate_flags(s, item.revision, i) & VIME_SPELLING) return false;
+        }
+        return true;
+    };
+    for (auto typo : {"ㅎㄴㅏㄱㅡㄹ"sv, "ㅎㄴㄱㅡㄹ"sv, "ㅎㅏㅏㄴㄱㅡㄹ"sv, "ㅎㅑㄴㄱㅡㄹ"sv}) {
+        vime_reset(s);
+        type(s, typo);
+        CHECK(has("한글", VIME_SPELLING));
+    }
+    for (auto valid : {"ㅎㅏㄴㄱㅡㄹ"sv, "ㅎㅏㄴㄱㅡㄹㅇㅡㄴ"sv}) {
+        vime_reset(s);
+        type(s, valid);
+        CHECK(no_spelling());
+    }
+    vime_reset(s);
+    type(s, "ㅎㅏㄴㄱㅡㄹ");
+    for (auto particle : {"한글은"sv, "한글이"sv, "한글을"sv, "한글에"sv, "한글에서"sv, "한글로"sv})
+        CHECK(has(particle, VIME_PARTICLE));
+    type(s, "ㅇㅔㅅ");
+    CHECK(has("한글에서", VIME_PARTICLE));
+    vime_reset(s);
+    type(s, "ㅎㅏㄴㄱㅡㄹㅎㅏㄴㅌ");
+    CHECK(has("한글한테", VIME_PARTICLE));
+    vime_reset(s);
+    {
+        vime_store *st = nullptr;
+        CHECK(vime_store_open(nullptr, &st) == VIME_OK);
+        CHECK(vime_session_set_store(s, st) == VIME_OK);
+        type(s, "ㅎㅏㄴㄱㅡㄹㅂㅏㅇㅣㅁㅣ");
+        const auto oov_full = get(s, 0);
+        CHECK(oov_full.text == "한글바이미"sv && select(s, oov_full) == "한글바이미");
+        CHECK(vime_acknowledge(s, oov_full.revision, 1) == VIME_OK);
+        type(s, "ㅎㅏㄴ");
+        CHECK(get(s, 0).text != "한글바이미"sv);
+        CHECK(has("한글바이미", VIME_LEARNED));
+        vime_candidate second{};
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            if (get(s, i).text == "한글바이미"sv) { second = get(s, i); break; }
+        }
+        CHECK(second.text == "한글바이미"sv);
+        CHECK(select(s, second) == "한글바이미");
+        CHECK(vime_acknowledge(s, second.revision, 2) == VIME_OK);
+        type(s, "ㅎㅏㄴ");
+        CHECK(get(s, 0).text == "한글바이미"sv &&
+              (vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_LEARNED));
+        CHECK(vime_session_set_store(s, nullptr) == VIME_OK);
+        vime_store_close(st);
+    }
     vime_session_destroy(s);
 
     CHECK(vime_session_create(d, VIME_CHEONJIIN, &s) == VIME_OK);

@@ -6,6 +6,7 @@
 #include "kana.hpp"
 #include "keyboard.hpp"
 #include "deletion.hpp"
+#include "interchange.hpp"
 #include "management.hpp"
 #include "catalog_data.hpp"
 #include "calculation.hpp"
@@ -231,13 +232,19 @@ struct vime_host {
         }
     }
 
+    bool learning_excluded(std::string_view text) const {
+        return !text.empty() && (preferences & VIME_PREF_REGION_CN) &&
+               learning_exclusions.matches(text);
+    }
+
     bool suggestion_blocked(std::string_view candidate, std::string_view tail_ctx) const {
         if (candidate.empty() || hidden(candidate)) return true;
-        if (prediction_blocked(candidate)) return true;
+        if (prediction_blocked(candidate) || learning_excluded(candidate)) return true;
         if (!tail_ctx.empty()) {
             std::string joined(tail_ctx);
             joined += candidate;
             if (prediction_blocked(joined) && !prediction_blocked(tail_ctx)) return true;
+            if (learning_excluded(joined) && !learning_excluded(tail_ctx)) return true;
         }
         return false;
     }
@@ -310,6 +317,7 @@ struct vime_host {
         std::string combined = active() == 0 ? chinese_tail : context_tail(left_context);
         combined += anchor;
         const auto tail_ctx = context_tail(combined);
+        if (learning_excluded(anchor) || learning_excluded(tail_ctx)) return;
         const uint32_t out_script = active() == 0 ? script(chinese) : uint32_t(VIME_ORIGINAL);
         struct Collect {
             const vime_host *host;
@@ -623,8 +631,22 @@ struct vime_host {
                     continue;
                 }
             }
-            if ((flags & (VIME_COMPLETION | VIME_SPELLING | VIME_PARTICLE)) && prediction_blocked(c.text))
+            if ((flags & (VIME_COMPLETION | VIME_SPELLING | VIME_PARTICLE)) &&
+                (prediction_blocked(c.text) || learning_excluded(c.text)))
                 continue;
+            if ((flags & VIME_LEARNED) && !(flags & VIME_LITERAL) && learning_excluded(c.text) &&
+                std::string_view(c.text) != vime_preedit(s)) {
+                bool static_entry = false;
+                if (active() == 0 || active() == 2) {
+                    vime_lookup(dict.get(), active() == 2 ? uint32_t(VIME_KOREAN) : uint32_t(VIME_ZH),
+                                c.text, 0, 1,
+                                [](void *ctx, const char *, const char *, uint32_t) {
+                                    *static_cast<bool *>(ctx) = true;
+                                },
+                                &static_entry);
+                }
+                if (!static_entry) continue;
+            }
             std::string text(c.text);
             if ((flags & (VIME_REGISTERED | VIME_SHORTCUT)) && phrase_template::contains_variable(text))
                 text = phrase_template::expand(text, tm, is_ja);
@@ -2517,7 +2539,9 @@ std::string vime::learned_words(vime_host *host, const LearnedRequest &request,
                                 bool ja_ready, bool zh_ready) {
     Personal snapshot(management(host).path);
     if (snapshot.open() != VIME_OK) throw VIME_CORRUPT_STORE;
-    auto reply = request.run(snapshot, host->dict.get(), ja_ready, zh_ready);
+    const ExclusionList *exclusions = (host->preferences & VIME_PREF_REGION_CN)
+        ? &host->learning_exclusions : nullptr;
+    auto reply = request.run(snapshot, host->dict.get(), ja_ready, zh_ready, exclusions);
     if (request.operation == "clear" && request.language == "all") {
         host->calibration = {};
         host->calibration_loaded = false;
@@ -2528,6 +2552,12 @@ std::string vime::learned_words(vime_host *host, const LearnedRequest &request,
         vime_session_set_store(host->session.get(), host->store.get());
     }
     return reply;
+}
+
+std::string vime::import_scel(vime_host *host, Personal &store, std::string_view bytes) {
+    const ExclusionList *exclusions = (host->preferences & VIME_PREF_REGION_CN)
+        ? &host->learning_exclusions : nullptr;
+    return CellDictionary{bytes}.merge(store, host->dict.get(), exclusions);
 }
 
 std::string vime::resolve_tap(vime_host *host, double x, double y, unsigned bucket, char32_t touched,
