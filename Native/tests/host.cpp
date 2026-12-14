@@ -842,4 +842,41 @@ int main(int argc, char **argv) {
     send("cheonjiin", "ㄱ");
     send("cheonjiin", "ㆍ");
     CHECK(contains(send("insertLiteral", "."), "\"edits\":[{\"insert\":\"한ㄱ\"},{\"insert\":\".\"}]"));
+
+    // Stage 2: Shuangpin initials/mixed-English, Wubi z-reverse, Quick non-sentence, Full-Pinyin r/l fuzzy & zhg.
+    send("startInput");
+    send("setMode", "", 0, 2);
+    send("shuangpinScheme", "flypy");
+    auto sp_abbr = send("type", "nih");
+    CHECK(contains(sp_abbr, "\"preedit\":\"ni h\"") && contains(sp_abbr, "\"text\":\"你好\""));
+    send("clearComposition");
+    auto sp_en = send("type", "swift");
+    CHECK(contains(sp_en, "\"preedit\":\"swift\"") && contains(sp_en, "\"candidates\":[{\"text\":\"Swift\""));
+
+    send("startInput");
+    send("setMode", "", 0, 6);
+    auto wb_z = send("type", "z");
+    CHECK(contains(wb_z, "\"candidates\":[]"));
+    CHECK(contains(send("space"), "\"edits\":[]") && contains(send("space"), "\"composing\":true"));
+    auto wb_zni = send("type", "ni");
+    CHECK(contains(wb_zni, "\"preedit\":\"zni\"") && contains(wb_zni, "\"text\":\"你\"") &&
+          contains(wb_zni, "\"note\":\"wqi\""));
+    CHECK(contains(send("space"), "\"insert\":\"你\""));
+
+    send("startInput");
+    send("setMode", "", 0, 5);
+    auto qk_ns = send("type", "ofof");
+    CHECK(contains(qk_ns, "\"candidates\":[]"));
+    CHECK(contains(send("space"), "\"edits\":[]") && contains(send("space"), "\"composing\":true"));
+    CHECK(contains(send("enter"), "\"insert\":\"ofof\""));
+
+    send("startInput");
+    send("setMode", "", 0, 0);
+    auto py_zhg = send("type", "zhg");
+    CHECK(contains(py_zhg, "\"text\":\"中国\""));
+    send("clearComposition");
+    send("configure", "", 128); // VIME_PREF_INITIALS (includes r/l)
+    auto py_rl = send("type", "rifa");
+    CHECK(contains(py_rl, "\"text\":\"理发\""));
+    send("configure", "", 8);
 }

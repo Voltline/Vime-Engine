@@ -10,44 +10,80 @@ void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64
                            const Dictionary::Visitor &visit) {
     // Prefer a whole syllable to a shorter split. An explicit apostrophe is
     // a hard boundary, recorded from the right in the input key mask.
-    constexpr size_t limit = 6;
+    constexpr size_t limit = 8;
+    const std::string_view original_keys = keys;
     std::string_view parts[limit];
     char initials_key[limit];
     size_t count = 0;
-    size_t full = 0, abbreviated = 0;
-    const auto &valid = pinyin::mandarin_syllables();
+    size_t full = 0, abbreviated = 0, last_abbr = limit;
+    bool has_multi = false;
+    const auto &valid = pinyin::mandarin_input_syllables();
+    auto is_opening = [&](std::string_view p) {
+        if (p == "zh" || p == "ch" || p == "sh") return true;
+        for (auto s : valid) if (s.size() > p.size() && s.starts_with(p)) return true;
+        return false;
+    };
     while (!keys.empty()) {
         if (count == limit) return;
-        size_t width = 1;
-        while (width < keys.size() && width < 6 && !(required & (uint64_t{1} << (keys.size() - width))))
-            ++width;
+        size_t max_w = 1;
+        while (max_w < keys.size() && max_w < 6 && !(required & (uint64_t{1} << (keys.size() - max_w))))
+            ++max_w;
+        size_t width = max_w;
         while (width > 1 && !valid.contains(keys.substr(0, width))) --width;
-        if (width > 1) ++full;
-        else if (!valid.contains(keys.substr(0, 1))) ++abbreviated;
+        if (width > 1) {
+            ++full;
+        } else {
+            size_t pref = std::min<size_t>(max_w, 5);
+            while (pref > 1 && !is_opening(keys.substr(0, pref))) --pref;
+            if (pref > 1) {
+                width = pref;
+                has_multi = true;
+                last_abbr = count;
+                ++abbreviated;
+            } else {
+                if (!valid.contains(keys.substr(0, 1))) {
+                    last_abbr = count;
+                    ++abbreviated;
+                }
+            }
+        }
         parts[count] = keys.substr(0, width);
         initials_key[count++] = keys.front();
         keys.remove_prefix(width);
     }
-    if (!full || !abbreviated) return;
-    // Bound work for common two-letter codes. Verify every full syllable:
+    if (!abbreviated || (!full && (!has_multi || count < 2))) return;
+    // Bound work for common initial codes. Verify every syllable prefix:
     // the initials alone would also match unrelated readings.
     unsigned scanned = 0;
-    dict.lookup(initials, {initials_key, count}, false, false, [&](const Word &word) {
-        if (++scanned > 128) return false;
+    auto check_word = [&](const Word &word, unsigned cap) -> bool {
+        if (++scanned > cap) return false;
         auto reading = word.reading;
         for (size_t i = 0; i < count; ++i) {
             const auto end = reading.find(' ');
             if ((end == reading.npos) != (i + 1 == count)) return true;
             const auto part = parts[i];
-            if (!reading.starts_with(part)) return true;
-            if ((part.size() > 1 || valid.contains(part)) && reading.substr(0, end) != part) return true;
+            const auto syl = reading.substr(0, end);
+            if (!syl.starts_with(part)) return true;
+            if (part.size() > 1 && valid.contains(part) && syl != part) return true;
+            if (part.size() == 1 && (part[0] == 'z' || part[0] == 'c' || part[0] == 's') &&
+                !valid.contains(part) && syl.size() > 1 && syl[1] == 'h' && !full)
+                return true;
             if (end != reading.npos) reading.remove_prefix(end + 1);
         }
         // Two or more fully typed syllables identify a phrase more reliably
         // than a new split into a short word and a two-letter abbreviation.
         auto match = word;
-        match.cost += full >= 2 && abbreviated == 1 ? 1000 : 4000;
+        match.cost += full >= 2 && abbreviated == 1 ? 1000 : full ? 4000 : 3000;
         return visit(match);
+    };
+    if (!required && abbreviated == 1 && count >= 2 && last_abbr == count - 1) {
+        dict.lookup(VIME_ZH, original_keys, false, true, [&](const Word &word) {
+            return check_word(word, 1024);
+        });
+        scanned = 0;
+    }
+    dict.lookup(initials, {initials_key, count}, false, false, [&](const Word &word) {
+        return check_word(word, 2048);
     });
 }
 
@@ -180,7 +216,7 @@ std::vector<Correction> fuzzy(const Dictionary &dict, std::string_view input, ui
     struct Pair { std::string_view a, b; uint32_t group; };
     static constexpr Pair pairs[] = {
         {"z", "zh", VIME_FUZZY_RETROFLEX}, {"s", "sh", VIME_FUZZY_RETROFLEX}, {"c", "ch", VIME_FUZZY_RETROFLEX},
-        {"l", "n", VIME_FUZZY_INITIALS}, {"f", "h", VIME_FUZZY_INITIALS},
+        {"l", "n", VIME_FUZZY_INITIALS}, {"r", "l", VIME_FUZZY_INITIALS}, {"f", "h", VIME_FUZZY_INITIALS},
         {"an", "ang", VIME_FUZZY_NASAL}, {"en", "eng", VIME_FUZZY_NASAL}, {"in", "ing", VIME_FUZZY_NASAL}
     };
     std::vector<Correction> result;

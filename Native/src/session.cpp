@@ -102,7 +102,7 @@ struct Frame {
 static const std::unordered_set<std::string> &pinyin_openings() {
     static const auto found = [] {
         std::unordered_set<std::string> all;
-        for (auto syllable : pinyin::mandarin_syllables())
+        for (auto syllable : pinyin::mandarin_input_syllables())
             for (size_t n = 1; n <= syllable.size(); ++n) all.emplace(syllable.substr(0, n));
         return all;
     }();
@@ -130,7 +130,7 @@ static std::vector<size_t> lay_reading(std::string_view typed, std::string_view 
             while (taken < syllable.size() && pos + taken < typed.size() && typed[pos + taken] == syllable[taken])
                 ++taken;
             // Short of the syllable, or a piece that is none (go in go n).
-            if (inner_abbreviation && (taken < syllable.size() || !pinyin::mandarin_syllables().contains(syllable)))
+            if (inner_abbreviation && (taken < syllable.size() || !pinyin::mandarin_input_syllables().contains(syllable)))
                 *inner_abbreviation = true;
         }
         pos += taken;
@@ -142,7 +142,7 @@ static std::vector<size_t> lay_reading(std::string_view typed, std::string_view 
 // Typed letters cut into the fewest full syllables, the last possibly
 // unfinished; nothing when they do not read so.
 static std::vector<size_t> pinyin_pieces(std::string_view typed) {
-    const auto &syllables = pinyin::mandarin_syllables();
+    const auto &syllables = pinyin::mandarin_input_syllables();
     constexpr size_t none = SIZE_MAX;
     std::vector<size_t> count(typed.size() + 1, none), from(typed.size() + 1, 0);
     count[0] = 0;
@@ -300,6 +300,13 @@ struct Composition {
                     piece = rest.substr(0, rest.find(' '));
                     if (piece.empty() || piece.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != piece.npos) break;
                     rest.remove_prefix(std::min(rest.size(), piece.size() + 1));
+                    if (language == VIME_SHUANGPIN && width == 1) {
+                        auto raw_piece = span(index, index + 1);
+                        if (!raw_piece.empty()) {
+                            auto ini = dict.scheme_initial(raw_piece[0]);
+                            piece = ini.empty() ? raw_piece : ini;
+                        }
+                    }
                     if (index && !frames[index].separator) next.separate();
                 }
                 next.syllable(piece, width, letters);
@@ -310,6 +317,20 @@ struct Composition {
             if (letters || frames[index + 1].separator) {
                 literal();
                 continue;
+            }
+            const bool mixed_tail = end > 0 && (frames[end].paths.front().flags & VIME_MIXED_ENGLISH) &&
+                                    frames[end].paths.front().widths.empty();
+            if (reading && language == VIME_SHUANGPIN && position == size() &&
+                (mixed_tail || (size() - index >= 2 && !dict.scheme_valid_pairs(span(index, size()))))) {
+                if (index && !frames[index].separator) next.separate();
+                while (index < size()) {
+                    if (frames[index + 1].separator) literal();
+                    else {
+                        next.syllable(span(index, index + 1), 1, false);
+                        ++index;
+                    }
+                }
+                break;
             }
             // An incomplete code on the left must never take a key from
             // the next syllable on the right. Flypy uses pairs on each side.
@@ -323,13 +344,18 @@ struct Composition {
                 index = stop;
                 continue;
             }
-            if (reading && position < size()) {
+            if (reading && (position < size() ||
+                            (language == VIME_SHUANGPIN && index > 0 && (options & VIME_INITIALS) &&
+                             stop - index == 1))) {
                 if (index && !frames[index].separator) next.separate();
                 if (stop - index == 2) {
                     dict.lookup_keys(language, piece, [&](const Word &word) {
                         piece = word.reading;
                         return false;
                     });
+                } else if (language == VIME_SHUANGPIN && stop - index == 1 && !piece.empty()) {
+                    auto ini = dict.scheme_initial(piece[0]);
+                    if (!ini.empty()) piece = ini;
                 }
             }
             next.syllable(piece, stop - index, false);
@@ -468,7 +494,7 @@ struct Composition {
                 auto abbreviation = [&](const Word &word) {
                     auto &paths = frames.back().paths;
                     if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
-                        return false;
+                        return true;
                     for (const auto &prefix : prefixes)
                         frames.back().offer(prefix, word, VIME_INITIALS);
                     return true;
@@ -476,6 +502,9 @@ struct Composition {
                 if (letters <= 8) {
                     dictionary.lookup(initials, query, false, false, [&](Word word) {
                         word.cost += 4000;
+                        auto &paths = frames.back().paths;
+                        if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
+                            return false;
                         return (required & word.breaks) != required || abbreviation(word);
                     });
                 }
@@ -506,7 +535,7 @@ struct Composition {
                 if ((required & word.breaks) == required)
                     for (const auto &prefix : prefixes) frames.back().offer(prefix, word);
                 return true;
-            });
+            }, (options & VIME_INITIALS) != 0);
         }
         const auto typed = std::string_view(raw).substr(0, frames.back().byte_end);
         const bool capitals = std::any_of(typed.begin(), typed.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
@@ -525,6 +554,9 @@ struct Composition {
                 // Room for the corrections until they are placed; the list
                 // is cut back to the beam below.
                 for (auto correction : corrections(dictionary, typed)) {
+                    if (std::any_of(paths.begin(), paths.end(), [&](const Path &p) {
+                            return !(p.flags & VIME_SPELLING) && p.text == correction.word.text;
+                        })) continue;
                     correction.word.cost += correction.penalty;
                     frames.back().offer(frames.front().paths.front(), correction.word, VIME_SPELLING, beam + 16);
                 }
@@ -554,7 +586,7 @@ struct Composition {
     // Whether letters read as full pinyin syllables, the last one possibly
     // unfinished when `open_end`.
     static bool reads_as_pinyin(std::string_view text, bool open_end) {
-        const auto &syllables = pinyin::mandarin_syllables();
+        const auto &syllables = pinyin::mandarin_input_syllables();
         const auto &openings = pinyin_openings();
         std::vector<bool> reach(text.size() + 1);
         reach[0] = true;
@@ -616,7 +648,7 @@ struct Composition {
             auto &paths = frames.back().paths;
             const auto same = std::find_if(paths.begin(), paths.end(), [&](const Path &p) { return p.text == path.text; });
             if (same != paths.end()) {
-                if (same->cost <= path.cost) continue;
+                if (!(same->flags & VIME_SPELLING) || same->cost <= path.cost) continue;
                 paths.erase(same);
             }
             paths.insert(std::lower_bound(paths.begin(), paths.end(), path), std::move(path));
@@ -1036,7 +1068,7 @@ struct vime_session {
                     return p.text == word.text && p.reading == word.reading; }))
                 scratch.offer(empty, word, 0, limit);
             return ++visited < 4096;
-        });
+        }, (c.options & VIME_INITIALS) != 0);
         *slot = std::move(scratch.paths);
         return *slot;
     }
@@ -1088,9 +1120,12 @@ struct vime_session {
             if (!scratch.paths.empty()) {
                 auto &merged = *completion_cache;
                 merged = c.frames[i].paths;
-                for (auto &path : scratch.paths)
-                    if (std::none_of(merged.begin(), merged.end(), [&](const Path &p) { return p.text == path.text; }))
-                        merged.push_back(std::move(path));
+                for (auto &path : scratch.paths) {
+                    auto same = std::find_if(merged.begin(), merged.end(),
+                                             [&](const Path &p) { return p.text == path.text; });
+                    if (same == merged.end()) merged.push_back(std::move(path));
+                    else if (path.cost < same->cost) *same = std::move(path);
+                }
                 std::stable_sort(merged.begin(), merged.end());
                 if (merged.size() > beam) merged.resize(beam);
             }
@@ -1715,8 +1750,17 @@ vime_status vime_set_shuangpin(vime_session *s, const char *scheme) {
 
 vime_status vime_set_options(vime_session *s, uint32_t flags) {
     if (!s || !s->composition.display().empty()) return VIME_INVALID_ARGUMENT;
-    if (s->language == VIME_NINE_KEY || s->language == VIME_SHUANGPIN || s->language == VIME_JYUTPING) {
-        if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX)) return VIME_INVALID_ARGUMENT;
+    if (s->language == VIME_NINE_KEY) {
+        if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX | VIME_INITIALS))
+            return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_JYUTPING) {
+        if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX))
+            return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_SHUANGPIN) {
+        if (flags & ~(VIME_DISPLAY_READING | VIME_HOLD_PREFIX | VIME_INITIALS | VIME_MIXED_ENGLISH))
+            return VIME_INVALID_ARGUMENT;
+    } else if (s->language == VIME_BOPOMOFO) {
+        if (flags & ~(VIME_HOLD_PREFIX | VIME_INITIALS)) return VIME_INVALID_ARGUMENT;
     } else if (s->language == VIME_ZH) {
         if (flags & ~(VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS | fuzzy_mask | VIME_HOLD_PREFIX))
             return VIME_INVALID_ARGUMENT;

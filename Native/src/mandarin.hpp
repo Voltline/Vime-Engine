@@ -36,4 +36,17 @@ inline const std::unordered_set<std::string_view> &mandarin_syllables() {
     };
     return table;
 }
+
+inline const std::unordered_set<std::string_view> &mandarin_input_syllables() {
+    static const auto table = [] {
+        auto merged = mandarin_syllables();
+        for (std::string_view extra : {
+                 "lue", "nue", "jv", "jvan", "jve", "jvn", "qv", "qvan", "qve", "qvn",
+                 "xv", "xvan", "xve", "xvn", "yv", "yvan", "yve", "yvn"
+             })
+            merged.insert(extra);
+        return merged;
+    }();
+    return table;
+}
 } // namespace vime::pinyin

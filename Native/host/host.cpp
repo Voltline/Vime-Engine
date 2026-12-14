@@ -107,6 +107,7 @@ struct vime_host {
     uint32_t script(int code) const {
         if (!(preferences & script_bit(code))) return explicit_script ? VIME_SIMPLIFIED : VIME_ORIGINAL;
         if (code == 7) return VIME_HONG_KONG;
+        if (code == 3) return VIME_TAIWAN;
         return preferences & VIME_PREF_TAIWAN ? VIME_TAIWAN : VIME_TRADITIONAL;
     }
 
@@ -121,6 +122,9 @@ struct vime_host {
             flags |= VIME_HOLD_PREFIX;
             if (target == VIME_NINE_KEY || target == VIME_SHUANGPIN || target == VIME_JYUTPING)
                 flags |= VIME_DISPLAY_READING;
+            if (target == VIME_NINE_KEY || target == VIME_BOPOMOFO || target == VIME_SHUANGPIN)
+                flags |= VIME_INITIALS;
+            if (target == VIME_SHUANGPIN) flags |= VIME_MIXED_ENGLISH;
             if (target == VIME_ZH) {
                 flags |= VIME_INITIALS | VIME_MIXED_ENGLISH;
                 if (preferences & VIME_PREF_RETROFLEX) flags |= VIME_FUZZY_RETROFLEX;
@@ -533,7 +537,37 @@ struct vime_host {
             if (items.size() > max_items) items.resize(max_items);
             return items;
         }
+        if (std::string wubi_py; is_wubi_reverse_lookup(wubi_py)) {
+            revision = candidate_revision(s);
+            if (!wubi_py.empty()) {
+                vime_session *raw_py = nullptr;
+                if (vime_session_create(dict.get(), VIME_ZH, &raw_py) == VIME_OK) {
+                    Session py(raw_py, vime_session_destroy);
+                    vime_set_options(py.get(), options(VIME_ZH) & ~(VIME_MIXED_ENGLISH | VIME_HOLD_PREFIX | VIME_SPELLING));
+                    vime_set_script(py.get(), script(chinese));
+                    if (vime_type(py.get(), wubi_py.data(), wubi_py.size()) == VIME_OK) {
+                        const uint32_t py_total = vime_candidate_count(py.get());
+                        for (uint32_t i = 0; i < py_total && items.size() < max_items; ++i) {
+                            vime_candidate c{};
+                            if (vime_candidate_at(py.get(), i, &c) != VIME_OK) break;
+                            std::string wubi_code;
+                            auto pick_wubi = [](void *ctx, const char *, const char *reading, uint32_t) {
+                                auto &best = *static_cast<std::string *>(ctx);
+                                if (!reading || !*reading) return;
+                                std::string_view r(reading);
+                                if (best.empty() || r.size() > best.size()) best.assign(r);
+                            };
+                            vime_lookup(dict.get(), VIME_WUBI, c.text, 0, 8, pick_wubi, &wubi_code);
+                            items.push_back({true, 0, c.text, wubi_code, uint32_t(wubi_py.size() + 1),
+                                             VIME_LITERAL, wubi_code, wubi_code, ""});
+                        }
+                    }
+                }
+            }
+            return items;
+        }
         const uint32_t native_total = vime_candidate_count(s);
+        const uint32_t quick_open = layout == VIME_QUICK && active() == 0 ? uint32_t(chinese_open_keys(s)) : 0u;
         const auto tm = special::current_tm(special_options);
         const bool is_ja = active() == 1;
         const bool use_hints = is_ja && (preferences & VIME_PREF_KATAKANA) && !katakana_english.empty();
@@ -543,6 +577,15 @@ struct vime_host {
             if (vime_candidate_at(s, index, &c) != VIME_OK) break;
             revision = c.revision;
             auto flags = vime_candidate_flags(s, revision, index);
+            if (layout == VIME_QUICK && active() == 0 && quick_open >= 2 && caret_at_end(s)) {
+                const bool multi_word = c.reading && std::string_view(c.reading).find(' ') != std::string_view::npos;
+                const bool user_entry = (flags & (VIME_LEARNED | VIME_REGISTERED | VIME_SHORTCUT)) != 0;
+                if (quick_open > 2) {
+                    if (!user_entry && (c.consumed != quick_open || multi_word)) continue;
+                } else if (c.consumed == 2 && multi_word && !user_entry) {
+                    continue;
+                }
+            }
             if ((flags & (VIME_COMPLETION | VIME_SPELLING | VIME_PARTICLE)) && prediction_blocked(c.text))
                 continue;
             std::string text(c.text);
@@ -1098,6 +1141,62 @@ struct vime_host {
         return VIME_OK;
     }
 
+    bool is_wubi_reverse_lookup(std::string &query) const {
+        query.clear();
+        auto *s = session.get();
+        if (layout != VIME_WUBI || !composing() || tail.active() || !caret_at_end(s)) return false;
+        std::string chosen = chinese_chosen(s);
+        if (!chosen.empty()) return false;
+        const char *keys = vime_chinese_keys(s);
+        std::string_view raw(keys ? keys : vime_preedit(s));
+        if (raw.empty() || raw[0] != 'z') return false;
+        for (char c : raw) if (c < 'a' || c > 'z') return false;
+        query.assign(raw.substr(1));
+        return true;
+    }
+
+    static bool is_exact_shape_code(uint32_t target_layout, std::string_view open_keys) {
+        if (target_layout == VIME_CANGJIE) {
+            if (open_keys.size() != 5) return false;
+            for (char c : open_keys) if (c < 'a' || c > 'z') return false;
+            return true;
+        }
+        if (target_layout == VIME_WUBI) {
+            if (open_keys.size() != 4) return false;
+            for (char c : open_keys) if (c < 'a' || c > 'y') return false;
+            return true;
+        }
+        return false;
+    }
+
+    std::pair<std::vector<std::string>, uint32_t> exact_shape_surfaces(uint32_t &first_display_index) const {
+        first_display_index = 0;
+        std::vector<std::string> surfaces;
+        auto *s = session.get();
+        if (active() != 0 || !composing() || tail.active() || !caret_at_end(s) || !chinese_chosen(s).empty())
+            return {surfaces, 0};
+        const char *raw_keys = vime_chinese_keys(s);
+        const std::string_view open_keys(raw_keys ? raw_keys : "");
+        if (!is_exact_shape_code(layout, open_keys)) return {surfaces, 0};
+        const uint32_t len = uint32_t(open_keys.size());
+        uint64_t rev = 0;
+        const auto items = build_display(60u, rev);
+        bool have_first = false;
+        for (uint32_t i = 0; i < items.size(); ++i) {
+            const auto &item = items[i];
+            if (item.overlay || item.consumed != len) continue;
+            if (item.reading.find(' ') != std::string::npos) continue;
+            if (item.flags & (VIME_COMPLETION | VIME_SPELLING | VIME_MIXED_ENGLISH | VIME_INITIALS)) continue;
+            if (!have_first) {
+                first_display_index = i;
+                have_first = true;
+            }
+            if (std::find(surfaces.begin(), surfaces.end(), item.text) == surfaces.end())
+                surfaces.push_back(item.text);
+        }
+        return {surfaces, len};
+    }
+
     vime_status type(std::string_view text, Edits &edits) {
         auto *s = session.get();
         if (active() == 3 && suppress_english) {
@@ -1124,6 +1223,29 @@ struct vime_host {
                 edits.insert(text);
                 return VIME_OK;
             }
+        }
+        if (active() == 0 && (layout == VIME_CANGJIE || layout == VIME_WUBI) && !tail.active() &&
+            !text.empty() && text.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == text.npos) {
+            auto status = prepare();
+            if (status != VIME_OK) return status;
+            for (char ch : text) {
+                uint32_t first_idx = 0;
+                if (exact_shape_surfaces(first_idx).first.size() >= 1) {
+                    status = select(first_idx, 0, edits);
+                    if (status != VIME_OK) return status;
+                    s = session.get();
+                    status = prepare();
+                    if (status != VIME_OK) return status;
+                }
+                status = vime_type(s, &ch, 1);
+                if (status != VIME_OK) return status;
+                if (exact_shape_surfaces(first_idx).first.size() == 1) {
+                    status = select(first_idx, 0, edits);
+                    if (status != VIME_OK) return status;
+                    s = session.get();
+                }
+            }
+            return VIME_OK;
         }
         auto status = prepare();
         if (status != VIME_OK) return status;
