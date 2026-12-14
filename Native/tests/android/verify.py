@@ -27,10 +27,32 @@ def version(digests):
     return hashlib.sha256("".join(f"{k} {v}\n" for k, v in sorted(digests.items())).encode()).hexdigest()
 
 
-def prepare(assets, dictionary, models=None):
+AUXILIARY = ("KatakanaEnglish.tsv", "PinyinFalseFriends.tsv", "LearningExclusions.bin",
+             "PredictionBlocklist.bin", "PredictionBlocklistJapanese.bin", "PredictionBlocklistKorean.bin")
+RADICAL = ("vime_radical.dict.yaml", "radical_pinyin.dict.yaml")
+
+
+def resources(dictionary, models):
+    # A pack can provide its own tables without requiring the neural models.
+    # Only package files the native host consumes, never the legacy engines.
     sources = {"native.vdict": dictionary}
     if models:
         sources.update({name: models / name for name in MODELS})
+    for root in (dictionary.parent, models):
+        if root is None:
+            continue
+        for name in AUXILIARY:
+            if (root / name).is_file():
+                sources.setdefault(name, root / name)
+        for name in RADICAL:
+            if (root / name).is_file():
+                sources.setdefault(RADICAL[0], root / name)
+                break
+    return sources
+
+
+def prepare(assets, dictionary, models=None):
+    sources = resources(dictionary, models)
     digests = {}
     for name, src in sources.items():
         dst = assets / name
@@ -49,23 +71,16 @@ def verify(apk, declaration, dictionary, models=None):
         if len(names) != len(set(names)):
             raise ValueError("duplicate archive members")
         files = {name for name in names if name.startswith("assets/engine/")}
-        expected = {"assets/engine/VERSION", "assets/engine/native.vdict"}
-        if models:
-            expected.update("assets/engine/" + name for name in MODELS)
+        sources = resources(dictionary, models)
+        expected = {"assets/engine/VERSION"} | {"assets/engine/" + name for name in sources}
         if files != expected:
-            raise ValueError(f"unexpected engine assets: {files}")
-        with archive.open("assets/engine/native.vdict") as stream:
-            digest = sha256(stream)
-        with dictionary.open("rb") as stream:
-            if digest != sha256(stream):
-                raise ValueError("pack differs from the input")
-        digests = {"native.vdict": digest}
-        if models:
-            for name in MODELS:
-                with archive.open("assets/engine/" + name) as stream, (models / name).open("rb") as original:
-                    digests[name] = sha256(stream)
-                    if digests[name] != sha256(original):
-                        raise ValueError("model mismatch " + name)
+            raise ValueError(f"engine asset mismatch: {files ^ expected}")
+        digests = {}
+        for name, src in sources.items():
+            with archive.open("assets/engine/" + name) as stream, src.open("rb") as original:
+                digests[name] = sha256(stream)
+                if digests[name] != sha256(original):
+                    raise ValueError("engine resource mismatch: " + name)
         if version(digests) != archive.read("assets/engine/VERSION").decode().strip():
             raise ValueError("engine version does not match resource digests")
         for name in names:
@@ -81,7 +96,7 @@ def verify(apk, declaration, dictionary, models=None):
         methods = set(re.findall(r"\bJava_com_voltline_vime_engine_NativeEngine_(\w+)", output))
         if not required or required != methods:
             raise ValueError(f"JNI mismatch: {required ^ methods}")
-        print(f"APK verified: {digest}, {len(required)} JNI methods, {sorted(dependencies)}")
+        print(f"APK verified: {len(digests)} resources, {digests['native.vdict']}, {len(required)} JNI methods, {sorted(dependencies)}")
 
 
 if __name__ == "__main__":

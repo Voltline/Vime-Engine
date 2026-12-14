@@ -247,8 +247,16 @@ std::string dictionary_request(JNIEnv *env, vime_host *host, jstring argument) {
 #if defined(VIME_MODEL) && defined(__ANDROID__)
 vime::AndroidRanker ranker;
 std::string model_root;
-bool zh_model_enabled = true;
-bool ja_model_enabled = true;
+struct ModelState {
+    bool installed = false;
+    bool enabled = true;
+    bool automatic() const { return installed && enabled; }
+};
+ModelState zh_model, ja_model;
+
+bool model_installed(uint32_t lang) {
+    return (lang == VIME_ZH && zh_model.installed) || (lang == VIME_JA && ja_model.installed);
+}
 
 jstring publish(JNIEnv *env, uint64_t generation, uint64_t revision, std::span<const int32_t> costs) {
     std::lock_guard lock(owner);
@@ -266,11 +274,11 @@ jstring schedule(JNIEnv *env, jint budget, std::string_view input) {
     auto parsed = std::from_chars(token.data(), end, revision);
     vime_status status = VIME_INVALID_ARGUMENT;
     if (budget > 0 && parsed.ec == std::errc{} && parsed.ptr == end && revision && context.size() <= 1024) {
-        vime::RankInput job;
-        status = vime::rank_input(current.get(), revision, uint32_t(budget), job);
-        if (status == VIME_OK) {
-            if (ranker.open(env, publish)) ranker.enqueue(std::move(job), model_root, std::string(context));
-            else status = VIME_UNSUPPORTED;
+        status = VIME_UNSUPPORTED;
+        if (model_installed(vime::ranking_language(current.get())) && ranker.open(env, publish)) {
+            vime::RankInput job;
+            status = vime::rank_input(current.get(), revision, uint32_t(budget), job);
+            if (status == VIME_OK) ranker.enqueue(std::move(job), model_root, std::string(context));
         }
     }
     return env->ExceptionCheck() ? nullptr :
@@ -278,14 +286,16 @@ jstring schedule(JNIEnv *env, jint budget, std::string_view input) {
 }
 
 void auto_schedule(JNIEnv *env, vime_host *host) {
-    if (model_root.empty()) return;
     const auto lang = vime::ranking_language(host);
-    if (!((lang == VIME_ZH && zh_model_enabled) || (lang == VIME_JA && ja_model_enabled))) return;
+    if (!((lang == VIME_ZH && zh_model.automatic()) || (lang == VIME_JA && ja_model.automatic()))) return;
+    // rank_input reserves this revision. Leave it free for a synchronous
+    // rankBegin if this thread cannot deliver asynchronous results.
+    if (!ranker.open(env, publish)) return;
     vime::RankInput job;
     if (vime::rank_input(host, 0, 500000, job) != VIME_OK) return;
     auto ctx = vime::ranking_context(host);
     if (ctx.size() > 1024) ctx = ctx.substr(ctx.size() - 1024);
-    if (ranker.open(env, publish)) ranker.enqueue(std::move(job), model_root, std::string(ctx));
+    ranker.enqueue(std::move(job), model_root, std::string(ctx));
 }
 #endif
 
@@ -337,7 +347,7 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
             auto frame = vime_host_send(host, "startInput", 0, 0, "", 0);
             if (allow && frame) frame = vime_host_send(host, "privateInput", 0, 0, "", 0);
 #if defined(VIME_MODEL) && defined(__ANDROID__)
-            if (allow) ranker.preload(env, publish, model_root, zh_model_enabled, ja_model_enabled);
+            if (allow) ranker.preload(env, publish, model_root, zh_model.automatic(), ja_model.automatic());
 #endif
             return result(env, frame);
         }
@@ -360,9 +370,9 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
                                       offset.has_value(), offset.value_or(0));
 #if defined(VIME_MODEL) && defined(__ANDROID__)
             auto [want_zh, want_ja] = json.model_preferences(text);
-            zh_model_enabled = want_zh;
-            ja_model_enabled = want_ja;
-            ranker.preload(env, publish, model_root, zh_model_enabled, ja_model_enabled);
+            zh_model.enabled = want_zh;
+            ja_model.enabled = want_ja;
+            ranker.preload(env, publish, model_root, zh_model.automatic(), ja_model.automatic());
 #endif
             return result(env, vime_host_send(host, "configure", bits, 0, scheme ? scheme->c_str() : "", 0));
         }
@@ -430,8 +440,8 @@ JNIEXPORT jboolean JNICALL ENGINE(start)(JNIEnv *env, jclass, jstring data, jstr
 #if defined(VIME_MODEL) && defined(__ANDROID__)
         ranker.invalidate(true);
         model_root = directory;
-        zh_model_enabled = true;
-        ja_model_enabled = true;
+        zh_model = {vime::HostScorer::installed(directory, VIME_ZH)};
+        ja_model = {vime::HostScorer::installed(directory, VIME_JA)};
 #endif
         current.swap(host);
         return JNI_TRUE;

@@ -255,7 +255,9 @@ let chosen = try session.select(0, in: corrected)
 
 Android 使用 `-DVIME_JNI=ON -DANDROID_STL=c++_shared` 构建 `VimeEngine`。将完整词库以 `native.vdict` 放入 `NativeEngine.start` 指定的资源目录。返回的 JSON 延用 `edits`、`composing`、`preedit`、`candidates` 和 `syllables` 等字段，并携带 `status`、`revision`、`caret`。JNI 兼容现有同步索引选词。宿主通过 `call("setCaret", offset, "")` 移动光标，使用引擎返回的 UTF-16 位置。接口尚未接入正式键盘。现阶段覆盖核心键入、候选选择、布局切换、假名操作和英文直输。宿主可传入输入偏好，未实现的命令返回 `VIME_UNSUPPORTED`。
 
-Android 同时启用 `VIME_JNI` 和 `VIME_MODEL` 后，可以在主线程调用 `NativeEngine.call("rankAsync", budget, revision.toString())`。`budget` 是正整数微秒，`revision` 来自当前帧。可在版本号后加冒号和最长 1024 字节的 UTF-8 上下文。返回的 `status` 为 0 表示已排队。后台线程只保留最新待处理的快照，最多取八个消费范围相同的候选。结果经主线程的 `NativeEngine.onUpdate` 返回，`edits` 为空。切换输入框、修改上下文、冻结排序或过期时丢弃结果。私密输入框不排队。正式控制器尚未主动请求评分。
+Android 同时启用 `VIME_JNI` 和 `VIME_MODEL` 后，启动时分别检查中文和日语的权重与分词器。默认自动评分。非私密输入更新后，JNI 先返回词典结果，再经主线程 `NativeEngine.onUpdate` 发送排序结果，`edits` 为空。自动评分预算为 500,000 微秒。没有安装对应语言的模型或无法投递主线程回调时，仍可使用同步的 `rankBegin` 和 `rankFinish`。
+
+宿主需要指定预算或上下文时，通过 `setPreferences` 把中文的 `bool["vime.chineseLanguageModel"]` 设为 `false`，或把日语的 `string["vime.candidateRanking"]` 设为 `"engine"`。再在主线程调用 `NativeEngine.call("rankAsync", budget, revision.toString())`。`budget` 是正整数微秒，版本号后可追加冒号和最长 1024 字节的 UTF-8 上下文。状态 0 表示已排队。同一版本只接受一个批次，自动评分已排队时重复请求返回 `VIME_STALE`。后台只保留最新快照，最多取八个消费范围相同的候选。切换输入框、修改上下文、冻结排序或过期时丢弃结果。私密输入框不排队。
 
 按[跨平台评测](evaluation/README.md#原生跨平台评测)准备完整语言包与两个构建目录。Android 构建目录需额外启用 JNI 和共享 C++ 运行时。测试读取实际客户端的 Kotlin 声明，使用 JDK 17 以上、Kotlin 2.2、Android SDK 36 与构建工具 36.1.0。
 
@@ -413,7 +415,7 @@ ANDROID_SERIAL=emulator-5556 bash Native/tests/android/run.sh "$dir/probe"
 
 要运行原版 Android 回归套件，在 `build.sh` 和 `run.sh` 的第一个参数位置都加上 `--parity`。构建脚本从同一提交导出完整的 `app/src/androidTest`，使用客户端的 `-PparityDevice=true` 和 `com.voltline.vime.parity` 包名。只有设备上没有同名包时才会安装。首次运行失败时保留日志并直接退出。该套件会重置测试包内的数据。
 
-测试后台排序时，使用启用 `VIME_MODEL` 的构建目录，并在 `build.sh` 的第五个参数后追加模型目录。脚本校验词典与四份模型和分词资源的摘要。测试在同一轮主线程操作中提交旧输入框的任务、切入密码框并开始新会话，检查密码框拒绝评分、新会话只收到自己的中日文结果，并在回调中再次查询 JNI。测试的五秒预算包含模型首次载入时间，正式预算需按真机测量确定。
+测试后台排序时，使用启用 `VIME_MODEL` 的构建目录，并在 `build.sh` 的第五个参数后追加模型目录。脚本从词库所在目录和模型目录依次寻找外来语表、日语同形词注释、学习排除表、中日韩联想过滤表和拆字表。这些文件和模型一起参与版本计算。测试覆盖自动与手动评分两种模式，检查同一版本重复请求、密码框取消、主线程回调与 JNI 重入。手动测试的五秒预算包含模型首次载入时间。
 
 构建后核对 APK 内词库 SHA-256、资源版本、JNI 导出和引擎动态库依赖。测试包使用调试签名，仅用于仪器回归。运行时保留当前系统输入法，分别在首次安装和重启进程后测试。退出时卸载本次安装的两个测试包。用例包括前置补充平面字符的中文光标编辑、分段选词、九宫格、双拼、日语、韩语、英文、密码输入和连续切换输入框。JNI 也兼容控制器在 `startInput` 前声明下一输入框隐私状态的顺序。当前控制器尚未发送学习确认。仪器测试不覆盖正式包升级与回退。
 

@@ -9,6 +9,8 @@
 #define CHECK(x) do { if (!(x)) { std::cerr << __LINE__ << ": " #x "\n"; std::exit(1); } } while (false)
 
 static void exercise(const std::string &root, uint32_t language) {
+    CHECK(vime::HostScorer::installed(root, language));
+    CHECK(!vime::HostScorer::installed(root + "/missing", language));
     const bool ja = language == VIME_JA;
     auto weights = root + (ja ? "/TinyJapaneseV6" : "/TinyChineseV2") + "KVBatchV4FP32KVINT8.mlmodelc/model.vimeml";
     auto tokenizer = root + (ja ? "/VimeJapaneseTokenizerV6.model" : "/VimeChineseTokenizerV1.model");

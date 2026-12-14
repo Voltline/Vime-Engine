@@ -3,6 +3,7 @@
 #include <vime/scorer.h>
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <memory>
 
 namespace vime {
@@ -16,7 +17,22 @@ class HostScorer {
     Handle &slot(uint32_t language) { return language == VIME_JA ? ja : zh; }
     const Handle &slot(uint32_t language) const { return language == VIME_JA ? ja : zh; }
 
+    static std::pair<std::string, std::string> paths(const std::string &directory, uint32_t language) {
+        const bool japanese = language == VIME_JA;
+        auto file = directory + (japanese ? "/TinyJapaneseV6" : "/TinyChineseV2")
+            + "KVBatchV4FP32KVINT8.mlmodelc/model.vimeml";
+        auto tokens = directory + (japanese ? "/VimeJapaneseTokenizerV6.model" : "/VimeChineseTokenizerV1.model");
+        return {std::move(file), std::move(tokens)};
+    }
+
 public:
+    // Check once at installation/open, never on the keystroke path.
+    static bool installed(const std::string &directory, uint32_t language) {
+        if (directory.empty() || (language != VIME_ZH && language != VIME_JA)) return false;
+        const auto [file, tokens] = paths(directory, language);
+        std::error_code ec;
+        return std::filesystem::is_regular_file(file, ec) && std::filesystem::is_regular_file(tokens, ec);
+    }
     void release() {
         zh.reset();
         ja.reset();
@@ -35,10 +51,7 @@ public:
         if (directory.empty() || (language != VIME_ZH && language != VIME_JA)) return false;
         auto &target = slot(language);
         if (target) return true;
-        const bool japanese = language == VIME_JA;
-        auto file = directory + (japanese ? "/TinyJapaneseV6" : "/TinyChineseV2")
-            + "KVBatchV4FP32KVINT8.mlmodelc/model.vimeml";
-        auto tokens = directory + (japanese ? "/VimeJapaneseTokenizerV6.model" : "/VimeChineseTokenizerV1.model");
+        const auto [file, tokens] = paths(directory, language);
         vime_scorer *raw = nullptr;
         if (vime_scorer_open(language, file.c_str(), tokens.c_str(), &raw) != VIME_OK) return false;
         target.reset(raw);

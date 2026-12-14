@@ -198,9 +198,9 @@ class NativeInstrumentation : Instrumentation() {
         expect("你好")
         report.appendLine("Cantonese mixed tone keys OK")
 
+        keyboard.prefs.japaneseNumberForms = true
         field(1)
         check(keyboard.state.convertsNumbers)
-        keyboard.prefs.japaneseNumberForms = true
         "123".forEach { keyboard.numberKey(it.toString()) }
         check(keyboard.state.numberForms == listOf("百二十三", "一二三", "壱百弐拾参"))
         keyboard.chooseNumberForm("壱百弐拾参")
@@ -210,8 +210,9 @@ class NativeInstrumentation : Instrumentation() {
         type("kiro")
         choose("5kg")
         expect("5kg")
-        field(1)
         keyboard.prefs.japaneseNumberForms = false
+        field(1)
+        check(!keyboard.state.convertsNumbers)
         keyboard.numberKey("7")
         check(!keyboard.state.composing)
         expect("7")
@@ -259,8 +260,38 @@ class NativeInstrumentation : Instrumentation() {
         report.appendLine("Repeated input fields and trim OK")
     }
 
-    private fun ranking() {
+    private fun resources() {
+        val files = targetContext.assets.list("engine").orEmpty()
+        if ("vime_radical.dict.yaml" in files) {
+            field(0)
+            type("urener")
+            choose("你")
+            expect("你")
+            report.appendLine("Chinese component lookup OK")
+        }
+        if ("KatakanaEnglish.tsv" in files) {
+            field(1)
+            type("computer")
+            choose("コンピュータ")
+            expect("コンピュータ")
+            report.appendLine("Katakana English lookup OK")
+        }
+        if ("PinyinFalseFriends.tsv" in files) {
+            field(1)
+            type("shouzhi")
+            check(keyboard.state.candidates.any { it.text == "手紙" && it.note == "信件" })
+            report.appendLine("Japanese false friend note OK")
+        }
+    }
+
+    private fun ranking(automatic: Boolean) {
         if (targetContext.assets.list("engine")?.contains("VimeJapaneseTokenizerV6.model") != true) return
+        // Both paths use the same batch. Only the first request can reserve it.
+        val expected = if (automatic) 5 /* VIME_STALE */ else 0
+        ui {
+            keyboard.prefs.chineseLanguageModel = automatic
+            keyboard.prefs.japaneseRanking = automatic
+        }
         fun revision() = org.json.JSONObject(NativeEngine.call("state", 0, "")).getLong("revision")
         fun request(revision: Long = revision()): Int {
             return org.json.JSONObject(NativeEngine.call("rankAsync", 5_000_000, revision.toString())).getInt("status")
@@ -277,7 +308,7 @@ class NativeInstrumentation : Instrumentation() {
                     field(0)
                     type("ni")
                     val old = revision()
-                    check(request(old) == 0)
+                    check(request(old) == expected)
                     field(0, password = true)
                     check(request(old) == 7)
                     keyboard.trimMemory()
@@ -300,13 +331,13 @@ class NativeInstrumentation : Instrumentation() {
                         } catch (cause: Throwable) { error = cause }
                         finally { done.countDown() }
                     }
-                    check(request() == 0)
+                    check(request() == expected)
                 }
                 check(done.await(8, java.util.concurrent.TimeUnit.SECONDS)) { "No model update for $keys" }
                 error?.let { throw it }
             } finally { ui { NativeEngine.listener = original } }
         }
-        report.appendLine("Private-field cancellation, main-thread model delivery and JNI reentry OK")
+        report.appendLine("Automatic=$automatic: private-field cancellation, main-thread model delivery and JNI reentry OK")
     }
 
     override fun onStart() {
@@ -327,7 +358,9 @@ class NativeInstrumentation : Instrumentation() {
                 ui { ready = keyboard.ready }
             }
             ui { exercise() }
-            ranking()
+            ui { resources() }
+            ranking(automatic = false)
+            ranking(automatic = true)
             selection(0, "你好", "nihao")
             selection(1, "日本語", "にほんご")
             report.appendLine("NATIVE PROBE PASSED")

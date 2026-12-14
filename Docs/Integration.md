@@ -17,7 +17,7 @@ UIKit 测试覆盖同进程 `UITextView` 和键盘连接层。Android 测试使�
 
 数字栏读取日语会话的 `convertsNumbers` 和 `numberForms`。中文逐键输入可进入[金额与混输](../Native/README.md#中文金额与字母数字混输)，在金额输入期间按 `compositionSymbols` 判断小数点能否继续组字。
 
-后台排序按需启用。Swift 在主线程会话上调用 `rerank` 并提供评分闭包。Android 启用模型构建后在主线程发送 `rankAsync`，预算单位为微秒，携带当前帧的版本号。先展示词典结果，再接收 `onUpdate`。用户开始触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。正式控制器仍需接入请求和学习确认，测试入口见[宿主接口](../Native/README.md#持续输入的宿主接口)。
+Swift 在主线程会话上调用 `rerank` 并提供评分闭包。Android 启用模型构建并安装对应语言的权重与分词器后，JNI 默认自动评分。先展示词典结果，再接收 `onUpdate`。如需自定预算，先关闭对应语言的自动评分，再在主线程发送 `rankAsync`。同一版本重复请求会返回 `VIME_STALE`。触摸候选时调用 `freezeRanking` 或发送 `rankFreeze`，保持当前顺序。切换输入框后旧任务失效。接入步骤见[宿主接口](../Native/README.md#持续输入的宿主接口)。
 
 ## 准备开发环境
 
