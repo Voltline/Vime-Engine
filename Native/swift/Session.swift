@@ -29,6 +29,7 @@ public struct NativePreferences: OptionSet, Sendable {
     public static let undoConversion = Self(rawValue: Int32(VIME_PREF_UNDO_CONVERSION))
     public static let phraseSuggestions = Self(rawValue: Int32(VIME_PREF_SUGGESTIONS))
     public static let disableJapaneseNumberForms = Self(rawValue: Int32(VIME_PREF_NO_JA_NUMBERS))
+    public static let disableChineseRadicalLookup = Self(rawValue: Int32(VIME_PREF_NO_RADICAL))
 }
 
 /// Immutable copies for an off-session scorer. Costs are signed deltas in

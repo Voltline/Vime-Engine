@@ -3,6 +3,8 @@
 #include "exclusions.hpp"
 #include "false_friends.hpp"
 #include "katakana_english.hpp"
+#include "radical.hpp"
+#include "sent_message.hpp"
 #include "template.hpp"
 #include <cstdlib>
 #include <filesystem>
@@ -81,6 +83,10 @@ static void test_host_integration(const char *demo_vdict) {
     {
         std::ofstream out(tmp / "PinyinFalseFriends.tsv", std::ios::binary);
         out << "# test false friend\n図書館\t图书馆示例\t本屋\tほんや\n";
+    }
+    {
+        std::ofstream out(tmp / "vime_radical.dict.yaml", std::ios::binary);
+        out << "---\nname: vime_radical\n...\n你\tren er\n好\tnv zi\n";
     }
     {
         auto bytes = vime::ExclusionList::encode_table({"尼"}, {});
@@ -234,6 +240,30 @@ static void test_host_integration(const char *demo_vdict) {
     CHECK(contains(undone, "\"delete\":2") && contains(undone, "\"preedit\":\"にほn\"") &&
           contains(undone, "\"composing\":true"));
     send("clearComposition");
+
+    // 10. Chinese u-mode radical lookup with reading note and VIME_PREF_NO_RADICAL toggle.
+    send("setMode", "", 0, 0);
+    send("configure", "", 0);
+    auto rad = send("type", "urener");
+    CHECK(contains(rad, "\"text\":\"你\"") && contains(rad, "\"note\":\"ni\"") &&
+          contains(rad, "\"text\":\"urener\"") && contains(rad, "\"syllables\":[]"));
+    CHECK(contains(send("select", "", 0), "\"insert\":\"你\""));
+    send("configure", "", VIME_PREF_NO_RADICAL);
+    auto rad_off = send("type", "urener");
+    CHECK(!contains(rad_off, "\"text\":\"你\"") && contains(rad_off, "\"text\":\"urener\""));
+    send("clearComposition");
+
+    // 11. SentMessage tracks last sent chat message and clears on ownDeletion or doc change.
+    vime::SentMessage sent;
+    auto t0 = std::chrono::steady_clock::now();
+    sent.observe("chat1", "第一句。今天去哪儿？", "", false, t0);
+    sent.observe("chat1", "", "", false, t0 + std::chrono::seconds(1));
+    CHECK(sent.generation_context(t0 + std::chrono::seconds(2)) == "今天去哪儿，");
+    CHECK(sent.generation_context(t0 + std::chrono::seconds(700)).empty());
+    sent.observe("chat2", "另一条", "", false, t0 + std::chrono::seconds(3));
+    CHECK(sent.generation_context(t0 + std::chrono::seconds(4)).empty());
+    sent.observe("chat2", "", "", true, t0 + std::chrono::seconds(5)); // ownDeletion must not count as sent
+    CHECK(sent.generation_context(t0 + std::chrono::seconds(6)).empty());
 }
 
 int main(int argc, char **argv) {

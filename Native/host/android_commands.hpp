@@ -5,7 +5,8 @@
 #include "calibration.hpp"
 
 namespace vime {
-void observe_document(vime_host *host, std::string id, std::string before, std::string after);
+void observe_document(vime_host *host, std::string id, std::string before, std::string after,
+                      bool own_deletion = false);
 std::string_view document_before(const vime_host *host);
 std::string_view ranking_context(const vime_host *host);
 uint32_t ranking_language(const vime_host *host);

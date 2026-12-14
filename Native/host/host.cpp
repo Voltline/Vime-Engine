@@ -18,6 +18,8 @@
 #include "katakana_english.hpp"
 #include "false_friends.hpp"
 #include "exclusions.hpp"
+#include "radical.hpp"
+#include "sent_message.hpp"
 #include <charconv>
 #include <optional>
 
@@ -139,7 +141,7 @@ struct vime_host {
     }
 
     vime_status configure(int bits) {
-        if (bits < 0 || bits >= (VIME_PREF_NO_JA_NUMBERS << 1)) return VIME_INVALID_ARGUMENT;
+        if (bits < 0 || bits >= (VIME_PREF_NO_RADICAL << 1)) return VIME_INVALID_ARGUMENT;
         preferences = bits;
         if (!(bits & VIME_PREF_SUGGESTIONS)) next_suggestions.clear();
         explicit_script = true;
@@ -166,6 +168,8 @@ struct vime_host {
     std::string left_context;
     KatakanaEnglishTable katakana_english;
     PinyinFalseFriendsTable false_friends;
+    RadicalTable radical_table;
+    SentMessage sent_message;
     ExclusionList learning_exclusions;
     ExclusionList prediction_blocklist_zh;
     ExclusionList prediction_blocklist_ja;
@@ -185,6 +189,8 @@ struct vime_host {
         std::string dir(dict_path.substr(0, slash));
         katakana_english.load_file(dir + "/KatakanaEnglish.tsv");
         false_friends.load_file(dir + "/PinyinFalseFriends.tsv");
+        if (!radical_table.load_file(dir + "/vime_radical.dict.yaml"))
+            radical_table.load_file(dir + "/radical_pinyin.dict.yaml");
         learning_exclusions.load_file(dir + "/LearningExclusions.bin");
         prediction_blocklist_zh.load_file(dir + "/PredictionBlocklist.bin");
         prediction_blocklist_ja.load_file(dir + "/PredictionBlocklistJapanese.bin");
@@ -269,9 +275,21 @@ struct vime_host {
         return vime_caret(s) == utf16_length(vime_preedit(s));
     }
 
+    bool is_radical_lookup(std::string &raw_u) const {
+        raw_u.clear();
+        auto *s = session.get();
+        if (layout != VIME_ZH || !composing() || tail.active() || !caret_at_end(s)) return false;
+        std::string chosen, open_ascii;
+        if (!open_chinese_pinyin(s, chosen, open_ascii) || !chosen.empty() || open_ascii.empty() || open_ascii[0] != 'u')
+            return false;
+        raw_u = std::move(open_ascii);
+        return true;
+    }
+
     void refresh_leading() {
         auto *s = session.get();
-        if (layout != VIME_ZH || !composing() || tail.active() || !caret_at_end(s)) {
+        std::string raw_u;
+        if (layout != VIME_ZH || !composing() || tail.active() || !caret_at_end(s) || is_radical_lookup(raw_u)) {
             leading.clear();
             return;
         }
@@ -324,6 +342,22 @@ struct vime_host {
         std::vector<DisplayItem> items;
         if (tail.active() || !max_items) return items;
         auto *s = session.get();
+        std::string raw_u;
+        if (is_radical_lookup(raw_u)) {
+            revision = refresh_candidates(s);
+            if (!(preferences & VIME_PREF_NO_RADICAL) && raw_u.size() >= 2 && !radical_table.empty()) {
+                for (auto &hanzi : radical_table.lookup(std::string_view(raw_u).substr(1), std::min<size_t>(32, max_items))) {
+                    auto [_, rd] = selection_reading(s, hanzi);
+                    items.push_back({true, 0, std::move(hanzi), rd, 0, VIME_LITERAL, "", std::move(rd), ""});
+                }
+            }
+            std::string literal;
+            for (char ch : raw_u) if (ch != '\'') literal.push_back(ch);
+            if (!literal.empty() && items.size() < max_items)
+                items.push_back({true, 0, std::move(literal), "", 0, VIME_LITERAL, "", "", ""});
+            if (items.size() > max_items) items.resize(max_items);
+            return items;
+        }
         const uint32_t native_total = vime_candidate_count(s);
         const auto tm = special::current_tm(special_options);
         const bool is_ja = active() == 1;
@@ -461,6 +495,7 @@ struct vime_host {
     vime_status privacy(bool enabled) {
         if (private_input == enabled) return VIME_OK;
         calibration.clear();
+        if (enabled) sent_message.forget();
         reset();
         if (!enabled && !store) {
             vime_store *opened = nullptr;
@@ -913,6 +948,7 @@ struct vime_host {
         if (cmd == "privateInput") return privacy(value != 0);
         if (cmd == "acknowledge") return acknowledge(text, revision);
         if (cmd == "handleMemoryPressure" || cmd == "releaseInactiveResources") {
+            sent_message.forget();
             vime_trim(s);
             return VIME_OK;
         }
@@ -1257,12 +1293,15 @@ const char *vime::apply_rank(vime_host *host, uint64_t revision, std::span<const
     return host->state({}, VIME_OK, 0);
 }
 
-void vime::observe_document(vime_host *host, std::string id, std::string before, std::string after) {
+void vime::observe_document(vime_host *host, std::string id, std::string before, std::string after,
+                            bool own_deletion) {
     if (!host) return;
     if (host->private_input || before.size() > 1024 || after.size() > 1024 || id.size() > 1024) {
         host->deletion = {};
+        host->sent_message.forget();
         return;
     }
+    host->sent_message.observe(id, before, after, own_deletion);
     host->deletion.observe(std::move(id), std::move(before), std::move(after));
 }
 
@@ -1273,12 +1312,15 @@ std::string_view vime::document_before(const vime_host *host) {
 
 std::string_view vime::ranking_context(const vime_host *host) {
     if (!host || host->private_input) return {};
-    return host->left_context;
+    if (!host->left_context.empty()) return host->left_context;
+    return host->sent_message.generation_context();
 }
 
 uint32_t vime::ranking_language(const vime_host *host) {
     if (!host || host->tail.active() || host->private_input || host->expanded || host->grid_count ||
         host->highlighted || !host->composing()) return 0;
+    std::string raw_u;
+    if (host->is_radical_lookup(raw_u)) return 0;
     const auto layout = host->layout;
     if (layout == VIME_ROMAJI || layout == VIME_JA) return VIME_JA;
     if (layout == VIME_ZH || layout == VIME_NINE_KEY || layout == VIME_SHUANGPIN || layout == VIME_BOPOMOFO)

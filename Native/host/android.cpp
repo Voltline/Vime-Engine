@@ -379,7 +379,8 @@ jstring request(JNIEnv *env, const char *command, jint value = 0, jint extra = 0
                 vime::AndroidJSON json(env, argument);
                 auto before = text(env, json.string("before"));
                 vime::observe_document(host, json.optional_string(json.root, "doc", text).value_or(""), before,
-                                       json.optional_string(json.root, "after", text).value_or(""));
+                                       json.optional_string(json.root, "after", text).value_or(""),
+                                       json.boolean(json.root, "ownDeletion", false));
                 return result(env, vime_host_send(host, "setLeftContext", 0, 0, before.c_str(), 0));
             } catch (...) {
                 vime::observe_document(host, {}, {}, {});
