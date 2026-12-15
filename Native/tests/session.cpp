@@ -562,6 +562,31 @@ static void chinese_layouts(vime_dictionary *d) {
     CHECK(get(s).text == "你好"sv && get(s).consumed == 8);
     vime_session_destroy(s);
 
+    // DIFF-053: Korean 1-jamo prefix completion.
+    CHECK(vime_session_create(d, VIME_KOREAN, &s) == VIME_OK);
+    type(s, "ㅎ");
+    CHECK(get(s).text == "한글"sv);
+    vime_session_destroy(s);
+
+    // DIFF-054: English mixed-case completion and URL/mention/quote glide spacing.
+    CHECK(vime_session_create(d, VIME_ENGLISH, &s) == VIME_OK);
+    type(s, "swi");
+    CHECK(get(s).text == "Swift"sv);
+    for (auto before : {"http://", "user@", "「", "—"}) CHECK(!vime_glide_needs_space(before));
+    CHECK(vime_glide_needs_space("hello") == 1);
+    vime_session_destroy(s);
+
+    // DIFF-050: Shuangpin 1st-key initial display & scheme-aware initial abbreviations.
+    CHECK(vime_session_create(d, VIME_SHUANGPIN, &s) == VIME_OK);
+    CHECK(vime_set_options(s, VIME_INITIALS | VIME_DISPLAY_READING) == VIME_OK);
+    type(s, "u");
+    CHECK(vime_preedit(s) == "sh"sv);
+    vime_reset(s);
+    type(s, "vg");
+    CHECK(get(s).text == "中国"sv && vime_preedit(s) == "zh g"sv &&
+          (vime_candidate_flags(s, get(s).revision, 0) & VIME_INITIALS));
+    vime_session_destroy(s);
+
     // DIFF-021: Nine-Key prefix completions, abbreviation rail, and reading layout with options enabled.
     CHECK(vime_session_create(d, VIME_NINE_KEY, &s) == VIME_OK);
     CHECK(vime_set_options(s, VIME_INITIALS | VIME_DISPLAY_READING) == VIME_OK);

@@ -190,6 +190,23 @@ static std::vector<size_t> pinyin_pieces(std::string_view typed) {
     return ends;
 }
 
+// Whether letters read as full pinyin syllables, the last one possibly
+// unfinished when `open_end`.
+static bool reads_as_pinyin(std::string_view text, bool open_end) {
+    const auto &syllables = pinyin::mandarin_input_syllables();
+    const auto &openings = pinyin_openings();
+    std::vector<bool> reach(text.size() + 1);
+    reach[0] = true;
+    for (size_t end = 1; end <= text.size(); ++end)
+        for (size_t n = 1; n <= 6 && n <= end && !reach[end]; ++n)
+            reach[end] = reach[end - n] && syllables.contains(text.substr(end - n, n));
+    if (reach[text.size()]) return true;
+    if (!open_end) return false;
+    for (size_t n = 1; n <= 5 && n <= text.size(); ++n)
+        if (reach[text.size() - n] && openings.contains(std::string(text.substr(text.size() - n)))) return true;
+    return false;
+}
+
 struct Composition {
     uint32_t options = 0;
     std::optional<Caret> caret;
@@ -386,7 +403,7 @@ struct Composition {
                 continue;
             }
             if (reading && (position < size() ||
-                            (language == VIME_SHUANGPIN && index > 0 && (options & VIME_INITIALS) &&
+                            (language == VIME_SHUANGPIN && (options & VIME_INITIALS) &&
                              stop - index == 1))) {
                 if (index && !frames[index].separator) next.separate();
                 if (stop - index == 2) {
@@ -610,16 +627,85 @@ struct Composition {
                     }
                     return true;
                 };
-                if (letters <= 8) {
-                    dictionary.lookup(initials, query, false, false, [&](Word word) {
-                        word.cost += 4000;
-                        auto &paths = frames.back().paths;
-                        if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
-                            return false;
-                        return (required & word.breaks) != required || abbreviation(word);
-                    });
+                if (language == VIME_SHUANGPIN) {
+                    if (dictionary.uses_scheme() && letters <= 4 && query.size() == letters &&
+                        query.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == query.npos) {
+                        std::vector<std::string> init_keys(1);
+                        bool possible = true;
+                        for (char ch : query) {
+                            const auto ini = dictionary.scheme_initial(ch);
+                            std::vector<char> opts;
+                            if (!ini.empty()) {
+                                opts.push_back(ini[0]);
+                                if (dictionary.scheme_initial('a') == "zh" && (ch == 'a' || ch == 'e'))
+                                    opts.push_back(ch);
+                            } else if (ch != 'i' && ch != 'u' && ch != 'v') {
+                                opts.push_back(ch);
+                            }
+                            if (opts.empty()) {
+                                possible = false;
+                                break;
+                            }
+                            if (opts.size() == 1) {
+                                for (auto &ik : init_keys) ik.push_back(opts[0]);
+                            } else {
+                                std::vector<std::string> expanded;
+                                for (const auto &ik : init_keys)
+                                    for (char o : opts) expanded.push_back(ik + o);
+                                init_keys = std::move(expanded);
+                            }
+                        }
+                        const uint64_t expected_breaks = (uint64_t{1} << query.size()) - 2;
+                        if (possible && (required & expected_breaks) == required) {
+                            auto matches_scheme = [&](std::string_view rdg) {
+                                for (size_t k = 0; k < query.size(); ++k) {
+                                    const auto sp = rdg.find(' ');
+                                    const auto syl = rdg.substr(0, sp);
+                                    if (syl.empty()) return false;
+                                    const char ch = query[k];
+                                    const auto ini = dictionary.scheme_initial(ch);
+                                    bool ok = false;
+                                    if (!ini.empty()) {
+                                        ok = syl.starts_with(ini) ||
+                                             (dictionary.scheme_initial('a') == "zh" && (ch == 'a' || ch == 'e') &&
+                                              syl[0] == ch);
+                                    } else {
+                                        ok = syl[0] == ch && !((ch == 'z' || ch == 'c' || ch == 's') &&
+                                                               syl.size() > 1 && syl[1] == 'h');
+                                    }
+                                    if (!ok) return false;
+                                    if (sp == rdg.npos) return k + 1 == query.size();
+                                    rdg.remove_prefix(sp + 1);
+                                }
+                                return rdg.empty();
+                            };
+                            for (const auto &ik : init_keys) {
+                                dictionary.lookup(initials, ik, false, false, [&](Word word) {
+                                    word.cost += 6000;
+                                    auto &paths = frames.back().paths;
+                                    if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
+                                        return false;
+                                    if (!matches_scheme(word.reading)) return true;
+                                    word.language = VIME_SHUANGPIN;
+                                    word.key = query;
+                                    word.breaks = expected_breaks;
+                                    return abbreviation(word);
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    if (letters <= 8) {
+                        dictionary.lookup(initials, query, false, false, [&](Word word) {
+                            word.cost += 4000;
+                            auto &paths = frames.back().paths;
+                            if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
+                                return false;
+                            return (required & word.breaks) != required || abbreviation(word);
+                        });
+                    }
+                    if (letters >= 3) lookup_mixed_initials(dictionary, query, required, abbreviation);
                 }
-                if (letters >= 3) lookup_mixed_initials(dictionary, query, required, abbreviation);
             }
             if ((options & fuzzy_mask) && free && letters <= 18) {
                 for (auto alternative : fuzzy(dictionary, query, options)) {
@@ -671,23 +757,6 @@ struct Composition {
                 return true;
             }, (options & VIME_INITIALS) != 0);
         }
-    }
-
-    // Whether letters read as full pinyin syllables, the last one possibly
-    // unfinished when `open_end`.
-    static bool reads_as_pinyin(std::string_view text, bool open_end) {
-        const auto &syllables = pinyin::mandarin_input_syllables();
-        const auto &openings = pinyin_openings();
-        std::vector<bool> reach(text.size() + 1);
-        reach[0] = true;
-        for (size_t end = 1; end <= text.size(); ++end)
-            for (size_t n = 1; n <= 6 && n <= end && !reach[end]; ++n)
-                reach[end] = reach[end - n] && syllables.contains(text.substr(end - n, n));
-        if (reach[text.size()]) return true;
-        if (!open_end) return false;
-        for (size_t n = 1; n <= 5 && n <= text.size(); ++n)
-            if (reach[text.size() - n] && openings.contains(std::string(text.substr(text.size() - n)))) return true;
-        return false;
     }
 
     // Whole readings one edit from a typo inside a sentence (beiwozhaodoa),
@@ -1324,7 +1393,8 @@ struct vime_session {
         personalized_keys = uint32_t(n);
         auto add = [&](Path path) {
             if (std::none_of(personalized.begin(), personalized.end(), [&](const auto &previous) {
-                return previous.text == path.text && previous.reading == path.reading;
+                return previous.text == path.text &&
+                       (composition.hangul || previous.reading == path.reading);
             })) personalized.push_back(std::move(path));
         };
         std::vector<Suggestion> tentative_oov;
@@ -1581,8 +1651,8 @@ struct vime_session {
             if ((c.options & VIME_SPELLING) && c.size() <= 14 && c.locked.empty() &&
                 typed.size() >= 4 && !capitals) {
                 const auto &non_spelling = merged.empty() ? c.frames[i].paths : merged;
-                const bool open_py = Composition::reads_as_pinyin(typed, true);
-                const bool full_syl = Composition::reads_as_pinyin(typed, false);
+                const bool open_py = reads_as_pinyin(typed, true);
+                const bool full_syl = reads_as_pinyin(typed, false);
                 const auto &frames_top = c.frames[i].paths;
                 const bool all_oov = !frames_top.empty() && std::all_of(frames_top.begin(), frames_top.end(),
                                                                         [](const Path &p) { return p.oov; });
@@ -1702,7 +1772,9 @@ std::vector<std::pair<char, std::string>> vime::shuangpin_hints(const vime_dicti
                     bool retroflex = syllable.starts_with("zh") || syllable.starts_with("ch") || syllable.starts_with("sh");
                     if (retroflex) labels.emplace_back(first, false, 2, syllable.substr(0, 2));
                     const bool vowel = std::string_view("aeo").find(syllable.front()) != std::string_view::npos;
-                    if (!vowel) {
+                    if (syllable == "er") {
+                        if (first == 'o' || last != 'r') labels.emplace_back(last, true, 2, syllable);
+                    } else if (!vowel) {
                         auto final = syllable.substr(retroflex ? 2 : 1);
                         if (final.size() > 1 && final.front() != 'v')
                             labels.emplace_back(last, true, final.size(), final);
@@ -1819,12 +1891,16 @@ std::string vime::delete_keys(vime_session *s, DeleteHistory &history, int count
     for (; count < 0 && removed.size() < max_input * 2; ++count) {
         auto &c = s->composition;
         std::string caption;
+        std::u32string multi_before;
+        bool check_hangul = false, check_ja = false;
         if (c.hangul) {
             if (c.hangul->strokes.empty()) break;
-            caption = encode({&c.hangul->strokes.back().key, 1});
-        } else if (c.japanese) {
+            for (const auto &stroke : c.hangul->strokes) multi_before += stroke.key;
+            check_hangul = true;
+        } else if (c.japanese && !c.caret) {
             if (c.japanese->keys.empty()) break;
-            caption = encode({&c.japanese->keys.back(), 1});
+            multi_before = c.japanese->keys;
+            check_ja = true;
         } else if (!c.locks.empty() && c.cursor() == c.locks.back().undo_at) {
             // A lock release consumes a step without deleting a key.
         } else {
@@ -1833,6 +1909,15 @@ std::string vime::delete_keys(vime_session *s, DeleteHistory &history, int count
             caption = encode({&raw[c.cursor() - 1], 1});
         }
         if (vime_backspace(s) != VIME_OK) break;
+        if (check_hangul) {
+            const size_t after = c.hangul ? c.hangul->strokes.size() : 0;
+            if (after < multi_before.size())
+                caption = encode(std::u32string_view(multi_before).substr(after));
+        } else if (check_ja) {
+            const size_t after = c.japanese ? c.japanese->keys.size() : 0;
+            if (after < multi_before.size())
+                caption = encode(std::u32string_view(multi_before).substr(after));
+        }
         removed.push_back(std::move(caption));
     }
     std::string taken;
@@ -1887,11 +1972,11 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
         return found;
     };
     const auto &c = s->composition;
-    if (s->language == VIME_KOREAN && c.hangul && !c.hangul->strokes.empty()) {
+    if (s->language == VIME_KOREAN) {
         std::u32string jamo;
-        for (auto &stroke : c.hangul->strokes) jamo += stroke.key;
+        if (c.hangul) for (auto &stroke : c.hangul->strokes) jamo += stroke.key;
         for (char letter : held) jamo += korean_plain[qwerty.find(letter)];
-        if (!matches(VIME_KOREAN, encode(jamo))) return true;
+        if (jamo.empty() || !matches(VIME_KOREAN, encode(jamo))) return true;
         jamo += korean_plain[qwerty.find(char(key))];
         return matches(VIME_KOREAN, encode(jamo));
     }
@@ -1972,7 +2057,10 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
     for (auto &ch : prefix) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
     if (prefix.empty() || prefix.size() > 32 || prefix.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != prefix.npos)
         return true;
-    auto possible = [&] { return matches(latin, prefix) || (s->language == VIME_ZH && matches(VIME_ZH, prefix)); };
+    auto possible = [&] {
+        return matches(latin, prefix) ||
+               (s->language == VIME_ZH && (matches(VIME_ZH, prefix) || reads_as_pinyin(prefix, true)));
+    };
     if (!possible()) return true;
     prefix += char(key);
     return possible();
@@ -2133,6 +2221,12 @@ std::string vime::japanese_settled_live_prefix(const vime_session *s) {
 std::string vime::session_raw_keys(const vime_session *s) {
     if (!s || !*vime_preedit(s)) return {};
     const auto &c = s->composition;
+    if (c.hangul) {
+        std::u32string strokes;
+        strokes.reserve(c.hangul->strokes.size());
+        for (const auto &stroke : c.hangul->strokes) strokes += stroke.key;
+        return encode(strokes);
+    }
     if (c.japanese) return encode(c.japanese->keys);
     if (s->language == VIME_NINE_KEY && !c.locks.empty()) {
         std::string out = c.fixed_keys;
@@ -2246,20 +2340,36 @@ vime_status vime_emoji_search(const vime_dictionary *dictionary, const char *que
         std::erase(input.keys, U' ');
         if (input.keys.empty()) return VIME_INVALID_INPUT;
         for (auto &c : input.keys) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        std::vector<std::string> keys{encode(input.keys)};
-        if (transcribe(input, true) && keys.front() != input.display) keys.push_back(input.display);
+        const std::string ascii = encode(input.keys);
+        std::vector<std::string> keys;
+        if (transcribe(input, true) && input.display != ascii) keys.push_back(input.display);
+        keys.push_back(ascii);
         std::vector<Word> best;
         const auto &data = *dictionary->data;
-        // Finish exact matches in both scripts before filling the remaining
-        // slots with longer keyword prefixes.
-        for (bool partial : {false, true}) {
+        // Finish exact matches (Hiragana before ASCII) before sorting prefix matches by cost.
+        for (const auto &key : keys) {
+            if (best.size() >= limit) break;
+            data.lookup(emoji, key, false, false, [&](const Word &word) {
+                if (std::none_of(best.begin(), best.end(), [&](const Word &w) { return w.text == word.text; }))
+                    best.push_back(word);
+                return best.size() < limit;
+            });
+        }
+        if (best.size() < limit) {
+            std::vector<Word> pool;
             for (const auto &key : keys) {
-                if (best.size() >= limit) break;
-                data.lookup(emoji, key, false, partial, [&](const Word &word) {
-                    if (std::none_of(best.begin(), best.end(), [&](const Word &w) { return w.text == word.text; }))
-                        best.push_back(word);
-                    return best.size() < limit;
+                data.lookup(emoji, key, false, true, [&](const Word &word) {
+                    if (word.key != key) pool.push_back(word);
+                    return pool.size() < 2048;
                 });
+            }
+            std::stable_sort(pool.begin(), pool.end(), [](const Word &a, const Word &b) {
+                return std::tuple{a.cost, a.key.size(), a.text} < std::tuple{b.cost, b.key.size(), b.text};
+            });
+            for (const auto &word : pool) {
+                if (best.size() >= limit) break;
+                if (std::none_of(best.begin(), best.end(), [&](const Word &w) { return w.text == word.text; }))
+                    best.push_back(word);
             }
         }
         for (const auto &item : best)
@@ -2991,9 +3101,13 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                 auto learn_reading = (old.japanese && (path->flags & VIME_SPELLING)) ? keys : reading;
                 if (old.japanese) std::erase(learn_reading, ' ');
                 std::u32string scalars;
-                if ((!has_prefix && !old.hangul) ||
-                    (decode(keys, scalars) && scalars.size() <= max_input &&
-                     !learn_reading.empty() && learn_reading.size() <= 1024 && word.size() <= 1024))
+                const bool valid_hangul = !old.hangul ||
+                    (decode(word, scalars) && !scalars.empty() && scalars.size() <= 20 &&
+                     std::all_of(scalars.begin(), scalars.end(), [](char32_t c) { return c >= U'가' && c <= U'힣'; }));
+                if (valid_hangul &&
+                    ((!has_prefix && !old.hangul) ||
+                     (decode(keys, scalars) && scalars.size() <= max_input &&
+                      !learn_reading.empty() && learn_reading.size() <= 1024 && word.size() <= 1024)))
                     selection.emplace(PersonalKey{session->user_language(), std::move(keys),
                                                   std::move(learn_reading), std::move(word), VIME_LEARNED});
             } else if (!next.fixed_keys.empty() && !reading.empty() && !word.empty()) {

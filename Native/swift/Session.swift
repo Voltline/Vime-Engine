@@ -60,6 +60,8 @@ public struct NativeFrame: Decodable, Sendable {
         public let selected: Bool?
         public let correction: Bool?
         public let suggestion: Bool?
+        public let emoji: Bool?
+        public let special: Bool?
         public let note: String?
         public let ruby: String?
         public let hint: String?

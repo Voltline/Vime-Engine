@@ -1,6 +1,8 @@
 #include <vime/vime.h>
 #include <vime/host.h>
 #include "exclusions.hpp"
+#include "android_commands.hpp"
+#include "presentation.hpp"
 #include "special.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -21,6 +23,7 @@ static void test_parity_groups(const char *demo_dict_path, const std::string &di
 static void test_cross_layer_seams(const std::string &dictc_path);
 static void test_wave1_p0(const std::string &dictc_path);
 static void test_wave2_a(const std::string &dictc_path);
+static void test_wave2_b(const std::string &dictc_path);
 
 static uint64_t revision(const std::string &json) {
     constexpr std::string_view token = "\"revision\":";
@@ -965,6 +968,7 @@ int main(int argc, char **argv) {
     test_cross_layer_seams(dictc);
     test_wave1_p0(dictc);
     test_wave2_a(dictc);
+    test_wave2_b(dictc);
 }
 
 static uint64_t json_u64(const std::string &json, std::string_view key) {
@@ -1989,4 +1993,164 @@ static void test_wave2_a(const std::string &dictc_path) {
     send("clearComposition");
     CHECK(contains(send("type", "ee"), "\"text\":\"Aぇ!\""));
     send("clearComposition");
+}
+
+static void test_wave2_b(const std::string &dictc_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_wave2b_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{dir};
+
+    const fs::path tsv = dir / "wave2b.tsv";
+    const fs::path vdict = dir / "wave2b.vdict";
+    const fs::path store_path = dir / "personal.vusr";
+    {
+        std::ofstream out(tsv);
+        out << "zh\tni\t你\t1\n"
+            << "zh\tlun\t论\t1\n"
+            << "zh\tnve\t虐\t1\n"
+            << "zh\tju xing\t举行\t1\n"
+            << "zh\tni hao\t你好\t1\n"
+            << "zh\tzao an\t早安\t10\n"
+            << "bopomofo\tba\t八\t1\tㄅㄚ\n"
+            << "bopomofo\tni hao\t你好\t1\tㄋㄧ ㄏㄠ\n"
+            << "initials\tzhong guo\t中国\t1\tz g\n"
+            << "spCode\tni\tni\t0\tflypy\n"
+            << "spCode\thao\thc\t0\tflypy\n"
+            << "spCode\tshi\tui\t0\tflypy\n"
+            << "spCode\tni\tni\t0\tmspy\n"
+            << "spCode\ter\tor\t0\tmspy\n"
+            << "ja\tかし\t貸し\t1\n"
+            << "korean\t한\t한\t10\tㅎㅏㄴ\n"
+            << "korean\t한글\t한글\t1\tㅎㅏㄴㄱㅡㄹ\n"
+            << "latin\tiphone\tiPhone\t10\n"
+            << "latin\twave\twave\t10\n"
+            << "emoji\twave\t👋\t1\n"
+            << "emoji\t你\t👋\t1\n"
+            << "emoji\tne\t🅰️\t1\n"
+            << "emoji\tね\t🅱️\t1\n";
+    }
+    const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
+    CHECK(std::system(cmd.c_str()) == 0);
+    {
+        vime_store *raw = nullptr;
+        CHECK(vime_store_open(store_path.c_str(), &raw) == VIME_OK);
+        vime_user_event ev[] = {
+            {1, VIME_ZH, VIME_REGISTERED, "zaoan", "zao an", "早安{date:yyyy}", 1}
+        };
+        uint32_t applied = 0;
+        CHECK(vime_store_apply(raw, ev, 1, &applied) == VIME_OK && applied == 1);
+        vime_store_close(raw);
+    }
+
+    // B-11: shuangpin_hints includes "er" on mspy ("or").
+    {
+        vime_dictionary *raw_dict = nullptr;
+        CHECK(vime_dictionary_map(vdict.string().c_str(), &raw_dict) == VIME_OK);
+        auto hints = vime::shuangpin_hints(raw_dict, "mspy");
+        bool has_er = false;
+        for (const auto &[k, label] : hints)
+            if (k == 'r' && label.find("er") != std::string::npos) has_er = true;
+        CHECK(has_er);
+        vime_dictionary_close(raw_dict);
+    }
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open_with_store(vdict.string().c_str(), nullptr, store_path.c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, 0);
+        CHECK(raw);
+        std::string json(raw);
+        for (size_t at; (at = json.find("\xE2\x80\x86")) != json.npos;) json.erase(at, 3);
+        if (!json.starts_with("{\"status\":0,"))
+            std::cerr << action << " " << arg << " -> " << json.substr(0, 300) << '\n';
+        CHECK(json.starts_with("{\"status\":0,"));
+        return json;
+    };
+    auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+
+    // B-05: releaseInactiveResources clears in_field so management() unblocks after private startInput.
+    send("startInput");
+    bool mgmt_blocked = false;
+    try { (void)vime::management(host.get()); }
+    catch (vime_status st) { mgmt_blocked = (st == VIME_UNSUPPORTED); }
+    CHECK(mgmt_blocked);
+    send("releaseInactiveResources");
+    CHECK(vime::management(host.get()).path == store_path.string());
+
+    send("startInput");
+    send("privateInput", "", 0);
+    send("setDate", "", 20261215);
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_TRADITIONAL_LAYOUTS);
+
+    // B-09 & B-10: emojiTones applies to both emojiSearch and englishWord; Hiragana precedes ASCII in emojiSearch.
+    send("emojiTones", "👋\t👋🏽\n");
+    auto es_wave = send("emojiSearch", "wave");
+    CHECK(contains(es_wave, "\"results\":[\"👋🏽\"]"));
+    auto es_ne = send("emojiSearch", "ne");
+    CHECK(es_ne.find("🅱️") < es_ne.find("🅰️"));
+    auto ew_wave = send("englishWord", "wave");
+    CHECK(contains(ew_wave, "\"emoji\":[\"👋🏽\"]"));
+
+    // DIFF-052 & B-12: inline emoji emits "emoji":true, v123.45 emits "special":true,
+    // and held registered phrase template expands across partial selection + suffix selection.
+    send("setMode", "", 0, 0);
+    auto em_ni = send("type", "ni");
+    CHECK(contains(em_ni, "\"text\":\"👋🏽\"") && contains(em_ni, "\"emoji\":true"));
+    send("clearComposition");
+    auto v_amt = send("type", "v123.45");
+    CHECK(contains(v_amt, "\"text\":\"壹佰贰拾叁元肆角伍分\"") && contains(v_amt, "\"special\":true"));
+    send("clearComposition");
+    send("type", "zaoanni");
+    send("setRange", "", 5);
+    auto part_tpl = send("select", "", 0);
+    CHECK(contains(part_tpl, "\"preedit\":\"早安2026ni\""));
+    auto done_tpl = send("select", "", 0);
+    CHECK(contains(done_tpl, "\"insert\":\"早安2026你\""));
+
+    // DIFF-062 & B-07: luen/nue/jvx, Bopomofo 1-symbol & separator, and toned selectionFallback.
+    CHECK(contains(send("type", "luen"), "\"text\":\"论\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "nue"), "\"text\":\"虐\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "jvx"), "\"text\":\"举行\""));
+    send("clearComposition");
+    send("selectionFallback", "陌词\tnǐ hǎo");
+    auto sr = send("selectionReading", "陌词", 1);
+    CHECK(contains(sr, "\"reading\":\"ni hao\"") && contains(sr, "\"text\":\"你好\""));
+    send("clearComposition");
+    send("setMode", "", 0, 3);
+    CHECK(contains(send("type", "ㄅ"), "\"text\":\"八\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "ㄋ'ㄏㄠ"), "\"text\":\"你好\""));
+    send("clearComposition");
+
+    // DIFF-050: Flypy 1st-key display "sh" and scheme-aware "vg" -> "中国".
+    send("setMode", "", 0, 2);
+    send("shuangpinScheme", "flypy");
+    CHECK(contains(send("type", "u"), "\"preedit\":\"sh\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "vg"), "\"text\":\"中国\""));
+    send("clearComposition");
+
+    // DIFF-043: Korean raw jamo strokes and multi-char Japanese deleteStep.
+    send("setMode", "", 2, 0);
+    CHECK(contains(send("type", "ㅎㅏㄴ"), "\"raw\":\"ㅎㅏㄴ\""));
+    send("clearComposition");
+    send("setMode", "", 1, 0);
+    send("type", "kashi");
+    send("deleteStepsBegin");
+    CHECK(contains(send("deleteStep", "", -1), "\"deleteTaken\":\"shi\""));
+    send("clearComposition");
+
+    // DIFF-054: English mixed-case "iph" -> "iPhone".
+    send("setMode", "", 0, 0);
+    send("toggleEnglish");
+    send("type", "iph");
+    CHECK(contains(send("state"), "\"text\":\"iPhone\""));
+    send("toggleEnglish");
 }

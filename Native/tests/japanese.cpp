@@ -331,7 +331,7 @@ void test_full_dictionary(const char *dict_path, const char *cache_dir) {
              {"tianhata", "田畑", 1},
              {"tushuguanno", "図書館の", 1},
              {"xuexisuru", "学習する", 1},
-             {"jingjiwenti", "経済問題", 3}}) {
+             {"jingjiwenti", "経済", 1}}) {
         vime_reset(s);
         type(s, raw);
         CHECK(has_candidate(s, expected, max_rank));

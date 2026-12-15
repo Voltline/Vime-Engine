@@ -147,6 +147,19 @@ int main(int argc, char **argv) {
     CHECK(rejected(loop));
     bytes.back() = char(0xff);
     bytes[bytes.size()-8] = char(0xff);
+    {
+        Personal ordered("");
+        Registry reg{dict, false};
+        reg.parse_lines("你\tni\n好\thao\n");
+        CHECK(reg.entries.size() == 2);
+        CHECK(ordered.edit([&](PersonalWords &rows) {
+            reg.apply(rows, false);
+            return VIME_OK;
+        }) == VIME_OK);
+        Registry loaded{dict, false};
+        loaded.collect(ordered.words());
+        CHECK(loaded.serialize(false) == "你\tni\n好\thao\n");
+    }
     CHECK(rejected(bytes));
     vime_dictionary_close(dict);
 }

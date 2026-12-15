@@ -20,9 +20,18 @@ void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64
     size_t full = 0, abbreviated = 0, last_abbr = limit;
     bool has_multi = false;
     const auto &valid = pinyin::mandarin_input_syllables();
+    auto norm_part = [](std::string_view p) {
+        std::string s(p);
+        if (s.size() >= 2 && (s[0] == 'j' || s[0] == 'q' || s[0] == 'x' || s[0] == 'y') && s[1] == 'v')
+            s[1] = 'u';
+        else if (s == "lue") s = "lve";
+        else if (s == "nue") s = "nve";
+        return s;
+    };
     auto is_opening = [&](std::string_view p) {
         if (p == "zh" || p == "ch" || p == "sh") return true;
-        for (auto s : valid) if (s.size() > p.size() && s.starts_with(p)) return true;
+        const auto np = norm_part(p);
+        for (auto s : valid) if (s.size() > np.size() && s.starts_with(np)) return true;
         return false;
     };
     while (!keys.empty()) {
@@ -31,7 +40,7 @@ void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64
         while (max_w < keys.size() && max_w < 6 && !(required & (uint64_t{1} << (keys.size() - max_w))))
             ++max_w;
         size_t width = max_w;
-        while (width > 1 && !valid.contains(keys.substr(0, width))) --width;
+        while (width > 1 && !valid.contains(norm_part(keys.substr(0, width)))) --width;
         if (width > 1) {
             ++full;
         } else {
@@ -63,7 +72,7 @@ void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64
         for (size_t i = 0; i < count; ++i) {
             const auto end = reading.find(' ');
             if ((end == reading.npos) != (i + 1 == count)) return true;
-            const auto part = parts[i];
+            const auto part = norm_part(parts[i]);
             const auto syl = reading.substr(0, end);
             if (!syl.starts_with(part)) return true;
             if (part.size() > 1 && valid.contains(part) && syl != part) return true;

@@ -37,13 +37,20 @@ class Calibration {
     struct Model {
         unsigned n = 0;
         double x = 0, y = 0;
-        void learn(double dx, double dy, bool fix) {
-            double alpha = std::max(fix ? 0.14 : 0.05, 1.0 / (n + 1));
+        void learn(double dx, double dy, bool fix, bool pad = false) {
+            const double alpha = pad
+                ? std::max(fix ? 0.08 : 0.025, 0.5 / (n + 4))
+                : std::max(fix ? 0.14 : 0.05, 1.0 / (n + 1));
+            const double mx = pad ? 0.14 : 0.28;
+            const double my = pad ? 0.12 : 0.22;
             n = std::min(65535u, n + 1);
-            x = std::clamp(x + alpha * (dx - x), -0.28, 0.28);
-            y = std::clamp(y + alpha * (dy - y), -0.22, 0.22);
+            x = std::clamp(x + alpha * (dx - x), -mx, mx);
+            y = std::clamp(y + alpha * (dy - y), -my, my);
         }
-        double weight() const { return n < 3 ? 0 : n / (n + 8.0); }
+        double weight(bool pad = false) const {
+            if (pad) return n < 10 ? 0 : 0.5 * n / (n + 24.0);
+            return n < 3 ? 0 : n / (n + 8.0);
+        }
     };
     using Id = std::pair<unsigned, char32_t>;
     static constexpr size_t limit = 2048;
@@ -57,7 +64,7 @@ class Calibration {
         if (std::abs(x) > 1.10 || std::abs(y) > 1.00) return;
         Id id{tap.bucket, target.letter};
         if (models.size() == limit && !models.contains(id)) return;
-        models[id].learn(x, y, fix);
+        models[id].learn(x, y, fix, (tap.bucket & 8) != 0);
         dirty = true;
     }
 
@@ -92,11 +99,14 @@ public:
     KeyHit resolve(double x, double y, unsigned bucket, const KeyBody &raw, std::span<const KeyBody> keys,
                    int interval, Prior prior) const {
         if (raw.anchored(x, y)) return {raw};
+        const bool pad = (bucket & 8) != 0;
+        const double scale = interval >= 500 ? 0.78 : 1.0;
         auto likelihood = [&](const KeyBody &key) {
             auto it = models.find({bucket, key.letter});
             Model m = it == models.end() ? Model{} : it->second;
-            auto dx = key.dx(x) - m.x * m.weight();
-            auto dy = key.dy(y) - m.y * m.weight();
+            const double w = m.weight(pad) * scale;
+            auto dx = key.dx(x) - m.x * w;
+            auto dy = key.dy(y) - m.y * w;
             return -0.5 * (dx * dx / 0.044 + dy * dy / 0.032);
         };
         auto nearby = [&](const KeyBody &key) {
@@ -109,7 +119,7 @@ public:
         for (auto &key : keys) {
             if (!nearby(key)) continue;
             auto it = models.find({bucket, key.letter});
-            if (it != models.end() && it->second.weight()) trained = true;
+            if (it != models.end() && it->second.weight(pad)) trained = true;
             auto score = likelihood(key);
             if (score > best) { best = score; hit.body = key; }
         }
