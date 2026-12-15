@@ -219,7 +219,7 @@ void Dictionary::lookup_nine_key(std::string_view keys, const Visitor &visit, bo
         "", "", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"
     };
     for (char c : keys) if (c < '2' || c > '9') return;
-    if (keys.size() >= 2 && keys.size() <= 4 && !stopped) {
+    if (keys.size() >= 2 && keys.size() <= 4) {
         std::vector<Word> abbr;
         std::string prefix;
         prefix.reserve(keys.size());
@@ -249,7 +249,7 @@ void Dictionary::lookup_nine_key(std::string_view keys, const Visitor &visit, bo
         std::sort(abbr.begin(), abbr.end(), [](const Word &a, const Word &b) {
             return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
         });
-        for (const auto &w : abbr) if (!visit(w)) { stopped = true; break; }
+        for (const auto &w : abbr) if (!visit(w)) break;
     }
     if (!stopped && (keys.size() == 1 || min_exact == UINT32_MAX)) {
         std::vector<Word> completions;

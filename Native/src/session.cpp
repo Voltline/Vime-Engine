@@ -849,7 +849,10 @@ struct Composition {
                 !visible.empty() && visible[0].cost < 12000) {
                 rank = 1;
             }
-            visible.insert(visible.begin() + std::min(rank, visible.size()),
+            size_t pos = std::min(rank, visible.size());
+            if ((extra.flags & VIME_PINYIN_KANJI) && extra.rank >= 3 && !visible.empty())
+                pos = std::max<size_t>(1u, pos);
+            visible.insert(visible.begin() + pos,
                            Path{extra.cost, std::move(extra.text), std::move(extra.reading), extra.flags});
         }
         if (end == input.kana.size() && !pinyin_context &&

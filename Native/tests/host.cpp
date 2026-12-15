@@ -1326,6 +1326,11 @@ static void test_parity_groups(const char *demo_dict_path, const std::string &di
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
+    {
+        std::ofstream rad(dir / "vime_radical.dict.yaml");
+        rad << "明\triyue\n"
+            << "林\tmumu\n";
+    }
 
     std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
         vime_host_open(vdict.string().c_str()), vime_host_close);
@@ -1578,6 +1583,11 @@ static void test_cross_layer_seams(const std::string &dictc_path) {
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
+    {
+        std::ofstream rad(dir / "vime_radical.dict.yaml");
+        rad << "明\triyue\n"
+            << "林\tmumu\n";
+    }
 
     auto write_bin = [&](const char *name, const std::vector<std::string> &blocked) {
         auto bytes = vime::ExclusionList::encode_table(blocked, {});
@@ -1778,6 +1788,11 @@ static void test_wave1_p0(const std::string &dictc_path) {
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
+    {
+        std::ofstream rad(dir / "vime_radical.dict.yaml");
+        rad << "明\triyue\n"
+            << "林\tmumu\n";
+    }
 
     std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
         vime_host_open(vdict.string().c_str()), vime_host_close);
@@ -1875,6 +1890,11 @@ static void test_wave2_a(const std::string &dictc_path) {
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
+    {
+        std::ofstream rad(dir / "vime_radical.dict.yaml");
+        rad << "明\triyue\n"
+            << "林\tmumu\n";
+    }
 
     // DIFF-047 special.hpp unit checks: "いま" unpadded hour, Era <-> Seireki, M/D weekday.
     {
@@ -1951,18 +1971,20 @@ static void test_wave2_a(const std::string &dictc_path) {
     CHECK(contains(send("state"), "\"text\":\"📅\""));
     send("clearComposition");
 
-    // DIFF-048: Unattested jpinyin compound is dropped in Stage E so "経済" prefix leads & shows "経済wenti";
-    // attested compound "中国経済" stays intact; live VIME_PREF_PINYIN_KANJI toggle freezes when highlighted.
-    auto jj = send("type", "jingjiwenti");
-    CHECK(!contains(jj, "\"text\":\"経済問題\"") && contains(jj, "\"text\":\"経済\""));
+    // Stage E keeps multi-word jpinyin compounds ("経済問題", "中国経済"); unfinished tail "jingjiwen"
+    // leads with "経済" prefix & shows "経済wen", and live VIME_PREF_PINYIN_KANJI toggle freezes when highlighted.
+    auto jjwt = send("type", "jingjiwenti");
+    CHECK(contains(jjwt, "\"text\":\"経済問題\""));
+    send("clearComposition");
+    auto jj = send("type", "jingjiwen");
+    CHECK(contains(jj, "\"text\":\"経済\""));
     auto jj_sp = send("space");
-    CHECK(contains(jj_sp, "\"preedit\":\"経済wenti\""));
-    // Freezing while highlighted: toggling VIME_PREF_PINYIN_KANJI off during selection keeps list frozen.
+    CHECK(contains(jj_sp, "\"preedit\":\"経済wen\""));
     send("configure", "", VIME_PREF_SUGGESTIONS);
     CHECK(contains(send("state"), "\"selected\":true") && contains(send("state"), "\"text\":\"経済\""));
     send("clearComposition");
     send("configure", "", VIME_PREF_SUGGESTIONS);
-    send("type", "jingjiwenti");
+    send("type", "jingjiwen");
     CHECK(!contains(send("state"), "\"text\":\"経済\""));
     send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI);
     CHECK(contains(send("state"), "\"text\":\"経済\""));
@@ -2179,8 +2201,17 @@ static void test_wave2_c(const std::string &dictc_path) {
         out << "zh\txue\t学\t1\n"
             << "zh\txue\t穴\t2\n"
             << "zh\tguo\t国\t1\n"
+            << "zh\te\t鹅\t1\n"
+            << "zh\tei\t诶\t1\n"
+            << "zh\tli\t理\t1\n"
+            << "zh\tli fa\t理发\t1\n"
+            << "cangjie\tonf\t理\t1\n"
+            << "cangjie\tonf\t你\t2\n"
             << "s2t\t学\t學\t0\n"
             << "s2t\t国\t國\t0\n"
+            << "s2t\t发\t發\t0\n"
+            << "s2t\t理发\t理髮\t0\n"
+            << "tw\t理髮\t理髪\t0\n"
             << "t2s\t學\t学\t0\n"
             << "t2s\t國\t国\t0\n"
             << "ja\tにほんご\t日本語\t1\n"
@@ -2205,6 +2236,11 @@ static void test_wave2_c(const std::string &dictc_path) {
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
+    {
+        std::ofstream rad(dir / "vime_radical.dict.yaml");
+        rad << "明\triyue\n"
+            << "林\tmumu\n";
+    }
 
     std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
         vime_host_open(vdict.string().c_str()), vime_host_close);
@@ -2256,7 +2292,7 @@ static void test_wave2_c(const std::string &dictc_path) {
     send("togglePrimaryVariant"); // あ
 
     // J5 & J6: Tier-A jpinyin prefix leads at index 0; narrowed range hides pinyin lookup; backspace clears range then drops 1 letter.
-    auto jj = send("type", "jingjiwenti");
+    auto jj = send("type", "jingjiwen");
     CHECK(contains(jj, "\"candidates\":[{\"text\":\"経済\",\"reading\":\"けいざい\",\"consumed\":6"));
     auto jj_rng = send("setRange", "", 4);
     CHECK(!contains(jj_rng, "\"text\":\"経済\""));
@@ -2321,5 +2357,49 @@ static void test_wave2_c(const std::string &dictc_path) {
     send("setLeftContext", "タクシー");
     auto tx_rc = send("reconvertCommit");
     CHECK(contains(tx_rc, "\"edits\":[{\"delete\":4}]") && contains(tx_rc, "\"composing\":true"));
+    send("clearComposition");
+
+    // Wave 3 + Golden P0/P1: uppercase mixed-English does not latch shows_pinyin_letters;
+    // B-22 lone-vowel syllable split ("ei" -> ["ei","e"]); B-23 radical lookup stays active when
+    // caret moves left; B-25 Shuangpin holds vowel tones; A1-11 contextual Traditional suggestions
+    // and Cangjie suggestion_script ignoring Taiwan preference.
+    send("configure", "", VIME_PREF_LIVE | VIME_PREF_PINYIN_KANJI | VIME_PREF_SUGGESTIONS);
+    send("setMode", "", 1, 0);
+    auto u_ja = send("type", "AIka");
+    CHECK(contains(u_ja, "\"preedit\":\"AIか\""));
+    send("clearComposition");
+
+    send("setMode", "", 0, 0);
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    auto ei_syl = send("type", "ei");
+    CHECK(contains(ei_syl, "\"syllables\":[\"ei\",\"e\""));
+    send("clearComposition");
+
+    send("type", "umumu");
+    CHECK(contains(send("setCaret", "", 2), "\"text\":\"林\""));
+    send("clearComposition");
+
+    send("setMode", "", 0, 2);
+    CHECK(contains(send("keyInfo"), "\"holds\":{\"a\":"));
+
+    send("setMode", "", 0, 0);
+    send("privateInput", "", 0);
+    send("setLeftContext", "");
+    send("configure", "", VIME_PREF_TRADITIONAL | VIME_PREF_SUGGESTIONS);
+    send("type", "li");
+    CHECK(contains(send("select", "", 0), "\"text\":\"髮\""));
+    send("clearComposition");
+
+    send("setMode", "", 0, 4);
+    send("setLeftContext", "");
+    send("configure", "", VIME_PREF_TRADITIONAL_LAYOUTS | VIME_PREF_TAIWAN | VIME_PREF_SUGGESTIONS);
+    send("type", "onf");
+    auto cj_sugg = send("select", "", 0);
+    CHECK(contains(cj_sugg, "\"text\":\"髮\"") && !contains(cj_sugg, "\"text\":\"髪\""));
+    send("clearComposition");
+
+    send("setMode", "", 1, 0);
+    send("configure", "", VIME_PREF_PINYIN_KANJI | VIME_PREF_SUGGESTIONS);
+    CHECK(contains(send("type", "momism"), "\"preedit\":\"もみsm\""));
     send("clearComposition");
 }

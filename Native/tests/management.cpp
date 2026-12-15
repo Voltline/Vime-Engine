@@ -160,6 +160,25 @@ int main(int argc, char **argv) {
         loaded.collect(ordered.words());
         CHECK(loaded.serialize(false) == "你\tni\n好\thao\n");
     }
+    // B-28 / B-29 / P2-004a: UTF-16LE BOM import, c=N / c=0 / swapped columns, and separate kind count.
+    {
+        Personal p("");
+        std::string utf16_tsv("\xff\xfe", 2);
+        std::u16string body = u"ni hao\t\u4f60\u597d\tc=3\n\u9519\tni\t0\n";
+        for (char16_t ch : body) {
+            utf16_tsv.push_back(char(ch & 0xff));
+            utf16_tsv.push_back(char(ch >> 8));
+        }
+        const auto imp_res = LearnedRequest{"import", "zh", "", "", base64(utf16_tsv)}.run(p, dict);
+        CHECK(imp_res == "{\"added\":1,\"skipped\":1}");
+        CHECK(p.edit([](PersonalWords &rows) {
+            rows[{VIME_JA, "かな", "かな", "仮名", VIME_REGISTERED}] = {1, 0};
+            rows[{VIME_JA, "かな", "かな", "仮名", VIME_SHORTCUT}] = {1, 0};
+            return VIME_OK;
+        }) == VIME_OK);
+        const auto sum_res = LearnedRequest{"summary", "all", "", "", ""}.run(p, dict);
+        CHECK(sum_res.starts_with("{\"dictionary\":2,\"learned\":1,"));
+    }
     CHECK(rejected(bytes));
     vime_dictionary_close(dict);
 }

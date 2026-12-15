@@ -133,6 +133,7 @@ struct vime_host {
         if (!(preferences & script_bit(code))) return code == 7 ? VIME_SIMPLIFIED : VIME_ORIGINAL;
         if (code == 7) return VIME_HONG_KONG;
         if (code == 3) return VIME_TAIWAN;
+        if (code == 4 || code == 5) return VIME_TRADITIONAL;
         return (preferences & VIME_PREF_TAIWAN) ? VIME_TAIWAN : VIME_TRADITIONAL;
     }
 
@@ -396,25 +397,41 @@ struct vime_host {
             return;
         }
         const uint32_t out_script = active() == 0 ? suggestion_script(chinese) : uint32_t(VIME_ORIGINAL);
+        std::string key = active() == 0 && layout == VIME_JYUTPING
+            ? convert_script(dict.get(), anchor, VIME_TRADITIONAL)
+            : (out_script != VIME_ORIGINAL ? convert_script(dict.get(), anchor, VIME_SIMPLIFIED)
+                                           : std::string(anchor));
+        std::u32string key_u;
+        const size_t ctx_prefix_len = (active() == 0 && layout != VIME_JYUTPING && out_script != VIME_ORIGINAL &&
+                                       decode(key, key_u)) ? key_u.size() : 0;
         struct Collect {
             const vime_host *host;
             std::string_view tail_ctx;
             std::vector<std::string> &out;
             uint32_t out_script;
-        } ctx{this, tail_ctx, next_suggestions, out_script};
+            const std::string &ctx_key;
+            size_t ctx_prefix_len;
+        } ctx{this, tail_ctx, next_suggestions, out_script, key, ctx_prefix_len};
         auto accept = [](void *raw, const char *word, const char *, uint32_t) {
             auto &c = *static_cast<Collect *>(raw);
             if (!word || !*word || c.out.size() >= 8) return;
-            std::string converted = c.out_script != VIME_ORIGINAL
-                ? convert_script(c.host->dict.get(), word, c.out_script)
-                : std::string(word);
+            std::string converted;
+            if (c.out_script != VIME_ORIGINAL) {
+                if (c.ctx_prefix_len > 0) {
+                    std::u32string word_u, pair_u;
+                    const auto pair_conv = convert_script(c.host->dict.get(), (c.ctx_key + word).c_str(), c.out_script);
+                    if (decode(word, word_u) && decode(pair_conv, pair_u) &&
+                        pair_u.size() == c.ctx_prefix_len + word_u.size()) {
+                        converted = encode(std::u32string_view(pair_u).substr(c.ctx_prefix_len));
+                    }
+                }
+                if (converted.empty()) converted = convert_script(c.host->dict.get(), word, c.out_script);
+            } else {
+                converted.assign(word);
+            }
             if (converted.empty() || c.host->suggestion_blocked(converted, c.tail_ctx)) return;
             if (std::find(c.out.begin(), c.out.end(), converted) == c.out.end()) c.out.emplace_back(std::move(converted));
         };
-        std::string key = active() == 0 && layout == VIME_JYUTPING
-            ? convert_script(dict.get(), anchor, VIME_TRADITIONAL)
-            : (out_script != VIME_ORIGINAL ? convert_script(dict.get(), anchor, VIME_SIMPLIFIED)
-                                           : std::string(anchor));
         if (active() == 1) {
             vime_japanese_next(dict.get(), key.c_str(), 16, accept, &ctx);
         } else if (active() == 0) {
@@ -496,7 +513,7 @@ struct vime_host {
     bool is_radical_lookup(std::string &raw_u) const {
         raw_u.clear();
         auto *s = session.get();
-        if (layout != VIME_ZH || !composing() || tail.active() || !caret_at_end(s)) return false;
+        if (layout != VIME_ZH || !composing() || tail.active()) return false;
         std::string chosen, open_ascii;
         if (!open_chinese_pinyin(s, chosen, open_ascii) || !chosen.empty() || open_ascii.empty() || open_ascii[0] != 'u')
             return false;
@@ -702,15 +719,17 @@ struct vime_host {
                     }
                     return true;
                 };
+                const size_t scan_cap = max_items > 60 ? 320 : 48;
+                const size_t out_cap = max_items > 60 ? 256 : 32;
                 for (auto &hanzi : radical_table.lookup(std::string_view(raw_u).substr(1),
-                                                         std::min<size_t>(48, size_t(max_items) * 2))) {
+                                                         std::min<size_t>(scan_cap, size_t(max_items) * 2))) {
                     if (out_script != VIME_ORIGINAL) hanzi = convert_script(dict.get(), hanzi, out_script);
                     if (!drawable(hanzi) ||
                         std::any_of(items.begin(), items.end(), [&](const DisplayItem &it) { return it.text == hanzi; }))
                         continue;
                     auto [_, rd] = selection_reading(s, hanzi);
                     items.push_back({true, 0, std::move(hanzi), rd, 0, VIME_LITERAL, "", std::move(rd), ""});
-                    if (items.size() >= std::min<size_t>(32, max_items)) break;
+                    if (items.size() >= std::min<size_t>(out_cap, max_items)) break;
                 }
                 std::stable_partition(items.begin(), items.end(),
                                       [](const DisplayItem &it) { return !it.reading.empty(); });
@@ -1135,7 +1154,7 @@ struct vime_host {
         while (end && ((u[end - 1] >= U'a' && u[end - 1] <= U'z') || (u[end - 1] >= U'A' && u[end - 1] <= U'Z')))
             --end;
         for (size_t i = 0; i < end; ++i)
-            if ((u[i] >= U'a' && u[i] <= U'z') || (u[i] >= U'A' && u[i] <= U'Z')) return true;
+            if (u[i] >= U'a' && u[i] <= U'z') return true;
         return false;
     }
 
@@ -1147,7 +1166,7 @@ struct vime_host {
         std::u32string raw_chars;
         if (all_raw.empty() || !decode(all_raw, raw_chars)) return false;
         for (char32_t c : raw_chars) {
-            const bool ok = (c >= U'a' && c <= U'z') || (c >= U'A' && c <= U'Z') || c == U'ü' || c == U'Ü';
+            const bool ok = (c >= U'a' && c <= U'z') || c == U'ü';
             if (!ok) return false;
         }
         if (pinyin_letters_latched || raw_has_internal_latin(vime_preedit(s))) return true;

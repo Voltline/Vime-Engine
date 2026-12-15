@@ -92,7 +92,7 @@ bool leaves_letters_in_kana(std::u32string_view kana) {
     size_t end = kana.size();
     while (end > 0 && is_ascii_letter(kana[end - 1])) --end;
     for (size_t i = 0; i < end; ++i)
-        if (is_ascii_letter(kana[i])) return true;
+        if (kana[i] >= U'a' && kana[i] <= U'z') return true;
     return false;
 }
 
@@ -478,6 +478,7 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
     };
 
     bool has_high_pinyin = false;
+    std::vector<JapaneseChoice> deferred_low_pinyin;
     if (options & VIME_PINYIN_KANJI) {
         std::string normalized;
         normalized.reserve(input.keys.size());
@@ -503,22 +504,34 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
             const bool pinyin_medial = !whole && has_pinyin_medial(normalized);
             const bool high_tier = strong || pinyin_final || pinyin_medial;
             const size_t pinyin_start = result.size();
-            auto pinyin_added = [&]() { return result.size() - pinyin_start; };
+            auto push_pinyin = [&](std::string text, std::string rdg, uint32_t flags, uint32_t cost,
+                                   size_t rank, bool defer_low) -> bool {
+                if (defer_low) {
+                    auto dup = [&](const std::vector<JapaneseChoice> &v) {
+                        return std::any_of(v.begin(), v.end(), [&](const auto &item) { return item.text == text; });
+                    };
+                    if (dup(result) || dup(deferred_low_pinyin)) return false;
+                    deferred_low_pinyin.push_back({std::move(text), std::move(rdg), flags, cost, rank});
+                    return true;
+                }
+                return push_unique(std::move(text), std::move(rdg), flags, cost, rank);
+            };
+            auto pinyin_added = [&]() { return (result.size() - pinyin_start) + deferred_low_pinyin.size(); };
 
             // Stage A: exact whole-string jpinyin match.
             if (high_tier || normalized.size() >= 6) {
                 const size_t limit = high_tier ? 5u : 2u;
                 dict.lookup(jpinyin, normalized, false, false, [&](const Word &word) {
                     if (!high_tier && (word.text.size() < 6 || word.cost > 5600)) return true;
-                    push_unique(std::string(word.text), std::string(word.reading),
-                                VIME_PINYIN_KANJI, word.cost, (high_tier ? 0u : 3u) + pinyin_added());
+                    push_pinyin(std::string(word.text), std::string(word.reading),
+                                VIME_PINYIN_KANJI, word.cost, (high_tier ? 0u : 3u) + pinyin_added(), !high_tier);
                     return pinyin_added() < limit;
                 });
                 if (high_tier && pinyin_added() > 0) has_high_pinyin = true;
             }
 
             // Stage B: incomplete last-syllable prefix lookup (e.g. jianch -> 検査 / 検察).
-            if (pinyin_added() == 0 && high_tier && normalized.size() >= 4) {
+            if (pinyin_added() == 0 && (strong || pinyin_final) && normalized.size() >= 4) {
                 struct Entry { uint32_t cost; std::string text; std::string rdg; };
                 std::vector<Entry> pool;
                 size_t scanned = 0;
@@ -604,8 +617,8 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
                         const size_t limit = tier_high ? 5u : 2u;
                         for (auto &c : candidates) {
                             if (pinyin_added() >= limit) break;
-                            push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
-                                        c.cost, (tier_high ? 0u : 3u) + pinyin_added());
+                            push_pinyin(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
+                                        c.cost, (tier_high ? 0u : 3u) + pinyin_added(), !tier_high);
                         }
                         if (tier_high && pinyin_added() > 0) has_high_pinyin = true;
                     }
@@ -660,8 +673,8 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
                     for (auto &c : candidates) {
                         const size_t limit = c.high ? 5u : 2u;
                         if (pinyin_added() >= limit) break;
-                        push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
-                                    c.cost, (c.high ? 0u : 3u) + pinyin_added());
+                        push_pinyin(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
+                                    c.cost, (c.high ? 0u : 3u) + pinyin_added(), !c.high);
                         if (c.high) has_high_pinyin = true;
                     }
                 }
@@ -708,12 +721,6 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
                     for (auto &c : dp.back()) {
                         if (pinyin_added() >= 5u) break;
                         if (c.words >= 2) {
-                            bool real_compound = false;
-                            dict.lookup(VIME_JA, c.text, true, false, [&](const Word &) {
-                                real_compound = true;
-                                return false;
-                            });
-                            if (!real_compound) continue;
                             push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
                                         c.cost, pinyin_added());
                         }
@@ -879,16 +886,19 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
             result.push_back({std::move(unit), reading, VIME_CALENDAR, 5000, rank++});
         std::u32string katakana(input.kana);
         for (auto &c : katakana) if (c >= U'ぁ' && c <= U'ゖ') c += 0x60;
-        if (std::all_of(input.kana.begin(), input.kana.end(), [](auto c) { return c >= 128; })) {
-            result.push_back({reading, reading, VIME_LITERAL, 14000, 6});
-            result.push_back({encode(katakana), reading, VIME_LITERAL, 15000, 7});
-        }
-        if (auto half = to_halfwidth_katakana(input.kana); !half.empty())
-            result.push_back({std::move(half), reading, VIME_LITERAL, 16000, 8});
         const bool unspellable = !has_high_pinyin && input.keys.size() >= 2 &&
                                  std::all_of(input.keys.begin(), input.keys.end(),
                                              [](char32_t c) { return is_ascii_lower(c) || japanese_digit(c); }) &&
                                  romaji_cannot_spell(input.kana);
+        if (!leaves_letters_in_kana(input.kana) && !unspellable &&
+            std::any_of(input.kana.begin(), input.kana.end(), [](char32_t c) { return c >= 128; })) {
+            push_unique(reading, reading, VIME_LITERAL, 14000, 6);
+            push_unique(encode(katakana), reading, VIME_LITERAL, 15000, 7);
+        }
+        if (auto half = to_halfwidth_katakana(input.kana); !half.empty())
+            result.push_back({std::move(half), reading, VIME_LITERAL, 16000, 8});
+        for (auto &lp : deferred_low_pinyin)
+            push_unique(std::move(lp.text), std::move(lp.reading), lp.flags, lp.cost, lp.rank);
         if (unspellable) {
             check_primary();
             const size_t base_rank = primary_whole ? 1u : 0u;
@@ -936,11 +946,13 @@ std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dic
         else if (c == U'ü' || c == U'Ü') { normalized += 'v'; has_umlaut = true; }
         else return out;
     }
-    const bool not_romaji = pinyin_context || has_umlaut || has_strong_pinyin_clue(normalized) ||
-                            romaji_cannot_spell(input.kana);
-    if (!not_romaji) return out;
+    const bool strong_non_romaji = pinyin_context || has_umlaut || has_strong_pinyin_clue(normalized) ||
+                                   leaves_letters_in_kana(input.kana);
+    if (!strong_non_romaji && !romaji_cannot_spell(input.kana)) return out;
     for (size_t len = std::min(normalized.size() - 1, max_reading); len >= 2; --len) {
         auto prefix = std::string_view(normalized).substr(0, len);
+        if (!strong_non_romaji && !has_pinyin_medial(prefix) && prefix.find("ian") == prefix.npos)
+            continue;
         std::vector<JapaneseChoice> matches;
         dict.lookup(jpinyin, prefix, false, false, [&](const Word &word) {
             if (word.text.size() < 6) return true;
@@ -1061,8 +1073,13 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
     if (input.kana.size() < 2 || input.kana.size() > 40 || input.keys.size() > 64) return results;
     if (std::all_of(input.keys.begin(), input.keys.end(), japanese_digit)) return results;
     for (char32_t c : input.keys) {
-        if ((c >= U'A' && c <= U'Z') || c == U'ü' || c == U'Ü') return results;
+        if (c == U'ü' || c == U'Ü') return results;
     }
+    size_t kana_count = 0;
+    for (char32_t c : input.kana) {
+        if (is_key(VIME_JA, c)) ++kana_count;
+    }
+    if (kana_count < 2) return results;
     for (size_t i = input.kana.size(); i > 0; --i) {
         const char32_t c = input.kana[i - 1];
         if (c >= 128) break;
@@ -1071,7 +1088,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
 
     const std::string original_utf8 = encode(input.kana);
     const bool has_ascii_in_kana = std::any_of(input.kana.begin(), input.kana.end(),
-                                               [](char32_t c) { return c < 128; });
+                                               [](char32_t c) { return is_ascii_lower(c); });
 
     std::unordered_map<std::string, uint32_t> min_word_cost;
     auto best_cost_for = [&](const std::string &reading) -> uint32_t {
@@ -1113,7 +1130,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         if (has_ascii_in_kana) {
             repairs_ascii = false;
             for (size_t k = lo; k < hi_o; ++k) {
-                if (is_ascii_letter(input.kana[k])) {
+                if (is_ascii_lower(input.kana[k])) {
                     repairs_ascii = true;
                     break;
                 }
@@ -1165,7 +1182,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                                  bool roman_unit = false) {
         if (variants.size() >= max_variants || var_kana.size() < 2 || var_kana.size() > 40) return;
         for (char32_t c : var_kana) {
-            if (c < 128) return;
+            if (is_ascii_lower(c) || c < 32 || c == 127) return;
         }
         std::string utf8 = encode(var_kana);
         if (!seen.insert(utf8).second) return;
@@ -1338,28 +1355,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         return std::tie(a.priority, a.order) < std::tie(b.priority, b.order);
     });
 
-    // 4. Mini-Viterbi verification over top ranked variants (no fallback segments allowed).
-    struct Admitted {
-        double score;
-        std::string text;
-        std::string reading;
-        uint32_t cost;
-        bool leads;
-        JapaneseCorrectionMeta meta;
-    };
-    std::vector<Admitted> admitted;
-    std::unordered_set<std::string> admitted_readings;
-    size_t remaining_after_admission = 3;
-    const double orig_norm = double(std::max<size_t>(3, input.kana.size()));
-
-    for (size_t q = 0; q < variants.size() && q < 24; ++q) {
-        if (admitted_readings.size() >= 2) break;
-        if (!admitted_readings.empty()) {
-            if (remaining_after_admission == 0) break;
-            --remaining_after_admission;
-        }
-        const auto &v = variants[q];
-        const size_t M = v.kana.size();
+    auto run_mini_viterbi = [&](const std::u32string &seq) -> std::vector<CorrectionDpState> {
+        const size_t M = seq.size();
         std::vector<std::vector<CorrectionDpState>> dp(M + 1);
         dp[0].push_back({0, 0, 0, false, {}});
         constexpr size_t dp_width = 16;
@@ -1369,7 +1366,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
             for (size_t start = end; start > min_start; --start) {
                 const auto &prefixes = dp[start - 1];
                 if (prefixes.empty()) continue;
-                const std::string sub = encode(std::u32string_view(v.kana).substr(start - 1, end - start + 1));
+                const auto span = std::u32string_view(seq).substr(start - 1, end - start + 1);
+                const std::string sub = encode(span);
 
                 std::vector<CorrectionLexicalEntry> entries;
                 std::unordered_map<std::string, std::pair<uint32_t, bool>> learned_counts;
@@ -1409,9 +1407,14 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 for (const auto &[reg_text, already] : registered_texts) {
                     if (!already) entries.push_back({reg_text, 2500u, 2500u, 0, 0, false});
                 }
-                if (end == start && entries.empty() &&
-                    (japanese_symbol(v.kana[start - 1]) || japanese_digit(v.kana[start - 1]))) {
-                    entries.push_back({sub, 500u, 500u, 0, 0, false});
+                if (entries.empty()) {
+                    const bool single_bridge = end == start &&
+                        (japanese_symbol(seq[start - 1]) || japanese_digit(seq[start - 1]) ||
+                         (seq[start - 1] >= U'A' && seq[start - 1] <= U'Z'));
+                    const bool upper_run = end > start && std::all_of(span.begin(), span.end(), [](char32_t ch) {
+                        return ch >= U'A' && ch <= U'Z';
+                    });
+                    if (single_bridge || upper_run) entries.push_back({sub, 500u, 500u, 0, 0, false});
                 }
                 for (const auto &e : entries) {
                     for (const auto &pref : prefixes) {
@@ -1440,7 +1443,6 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 }
             }
         }
-        if (dp[M].empty()) continue;
         std::vector<CorrectionDpState> finished = std::move(dp[M]);
         for (auto &st : finished) {
             const uint32_t eos = dict.transition(st.right, 0);
@@ -1451,6 +1453,44 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                          [](const CorrectionDpState &a, const CorrectionDpState &b) {
             return std::tie(a.boosted_cost, a.text) < std::tie(b.boosted_cost, b.text);
         });
+        return finished;
+    };
+
+    const double orig_norm = double(std::max<size_t>(3, input.kana.size()));
+    if (!has_ascii_in_kana && std::any_of(input.kana.begin(), input.kana.end(), [](char32_t c) {
+            return japanese_digit(c) || japanese_symbol(c) || (c >= U'A' && c <= U'Z');
+        })) {
+        auto orig_fin = run_mini_viterbi(input.kana);
+        if (!orig_fin.empty()) {
+            const double orig_dp_q = (-double(orig_fin.front().raw_cost) / 500.0) / orig_norm;
+            original_quality = std::max(original_quality, orig_dp_q);
+            if (orig_dp_q > -4.5) has_exact_lexical = true;
+        }
+    }
+
+    // 4. Mini-Viterbi verification over top ranked variants (no fallback segments allowed).
+    struct Admitted {
+        double score;
+        std::string text;
+        std::string reading;
+        uint32_t cost;
+        bool leads;
+        JapaneseCorrectionMeta meta;
+    };
+    std::vector<Admitted> admitted;
+    std::unordered_set<std::string> admitted_readings;
+    size_t remaining_after_admission = 3;
+
+    for (size_t q = 0; q < variants.size() && q < 24; ++q) {
+        if (admitted_readings.size() >= 2) break;
+        if (!admitted_readings.empty()) {
+            if (remaining_after_admission == 0) break;
+            --remaining_after_admission;
+        }
+        const auto &v = variants[q];
+        const size_t M = v.kana.size();
+        auto finished = run_mini_viterbi(v.kana);
+        if (finished.empty()) continue;
 
         const double len_norm = double(std::max<size_t>(3, M));
         const double margin = ((input.kana.size() == 2 ? 4.0 : 2.0) +
