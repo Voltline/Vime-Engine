@@ -1241,9 +1241,9 @@ static void test_parity_groups(const char *demo_dict_path, const std::string &di
             << "zh\tgong\t共\t3\n"
             << "zh\tzou\t走\t5\n"
             << "zh\tgong zuo\t工作\t2\n"
-            << "zh\tmao\t毛\t5\n"
-            << "zh\tai\t爱\t5\n"
-            << "zh\tmao si\t貌似\t3\n"
+            << "zh\tmao\t毛\t6000\n"
+            << "zh\tai\t爱\t6000\n"
+            << "zh\tmao si\t貌似\t10073\n"
             << "zh\tshen\t深\t5\n"
             << "zh\te\t额\t5\n"
             << "zh\tshen e\t深恶\t6\n"
@@ -1438,7 +1438,7 @@ static void test_parity_groups(const char *demo_dict_path, const std::string &di
 
     // Group 6: Spelling correction dedup, rank 1..2, full/open gating, and held-prefix post-selection typo.
     for (auto [typed, expected] : std::vector<std::pair<const char *, const char *>>{
-             {"shenem", "什么"}, {"keiy", "可以"}, {"gongzo", "工作"}}) {
+             {"shenem", "什么"}, {"keiy", "可以"}, {"gongzo", "工作"}, {"maoai", "貌似"}}) {
         auto frame = send("type", typed);
         const int idx = candidate_index(frame, expected);
         if (!(idx >= 1 && idx <= 2 && candidate_count_of(frame, expected) == 1)) {

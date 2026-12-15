@@ -1534,8 +1534,6 @@ struct vime_session {
                                 return !p.oov && p.text == candidate.text;
                             }))
                             return;
-                        if (full_syl && best_plain && (candidate.text.size() <= 3 || candidate.cost >= 13000))
-                            return;
                         auto same = std::find_if(corrs.begin(), corrs.end(), [&](const Path &p) {
                             return p.text == candidate.text;
                         });
