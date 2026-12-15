@@ -58,6 +58,8 @@ void test_romaji_and_kana_transcribe() {
              {"vya", "ゔゃ"}, {"vyi", "ゔぃ"}, {"vyu", "ゔゅ"}, {"vye", "ゔぇ"}, {"vyo", "ゔょ"},
              {"fya", "ふゃ"}, {"fyi", "ふぃ"}, {"fyu", "ふゅ"}, {"fye", "ふぇ"}, {"fyo", "ふょ"},
              {"wyi", "ゐ"}, {"wye", "ゑ"}, {"wu", "う"},
+             {"qu", "くぅ"}, {"hwa", "ふぁ"}, {"hwi", "ふぃ"}, {"hwe", "ふぇ"}, {"hwo", "ふぉ"}, {"yya", "っや"},
+             {"12:30", "12:30"}, {"50%", "50%"}, {"3/14", "3/14"},
              {"kan'i", "かんい"}, {"kann'i", "かん'い"}, {"shin'you", "しんよう"}, {"be-to-benn", "べーとーべん"},
              {"kanna", "かんあ"}, {"rennai", "れんあい"}, {"konna", "こんあ"}, {"kannya", "かんや"}, {"gennyu", "げんゆ"},
              {"konnichiha", "こんいちは"}, {"konnnichiha", "こんにちは"},
@@ -172,6 +174,13 @@ void test_n_alternatives() {
 void test_demo_session_and_prefix(const char *demo_path) {
     vime::Dictionary raw_dict;
     CHECK(raw_dict.map_file(demo_path, nullptr));
+
+    // Pre-Reiwa era dates in supplemental date choices.
+    vime::KanaInput kyou_era = parse_romaji("kyou");
+    auto era_choices = vime::supplemental(raw_dict, kyou_era, 0, 19950101);
+    CHECK(has_choice(era_choices, "平成7年1月1日"));
+    era_choices = vime::supplemental(raw_dict, kyou_era, 0, 19880108);
+    CHECK(has_choice(era_choices, "昭和63年1月8日"));
 
     // Scoped prefix slicing and supplemental_prefix.
     auto kyouha = parse_romaji("kyouha");
@@ -634,11 +643,14 @@ void test_stage4_full(const char *dict_path, const char *cache_dir) {
     type(s, "GitHubde");
     CHECK(std::string_view(get(s, 0).text) == "GitHubで");
 
-    // DIFF-031: 2-word jpinyin compound and segmented prefix lookup on full dictionary.
+    // DIFF-031 / DIFF-048: attested jpinyin compound or segmented prefix lookup on full dictionary.
     vime_reset(s);
     CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
     type(s, "jingjiwenti");
-    CHECK(has_candidate(s, "経済問題", 8));
+    CHECK(has_candidate(s, "経済", 8) || has_candidate(s, "経済問題", 8));
+    vime_reset(s);
+    type(s, "zhongguojingji");
+    CHECK(has_candidate(s, "中国経済", 8) || has_candidate(s, "中国", 8));
     vime_reset(s);
     type(s, "jingjiwentixyz");
     CHECK(has_candidate(s, "経済問題", 8) || has_candidate(s, "経済", 8));

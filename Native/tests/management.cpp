@@ -26,7 +26,18 @@ int main(int argc, char **argv) {
     CHECK(run("import", "zh", incoming) == "{\"added\":1,\"skipped\":1}");
     CHECK(run("import", "zh", incoming) == "{\"added\":0,\"skipped\":2}");
     CHECK(run("list", "zh").find("\"count\":22") != std::string::npos);
+    CHECK(run("list", "ja").find("\"reading\":\"カナ\"") != std::string::npos);
     CHECK(run("export", "ja").find(base64("仮名\tかな\t2\n")) != std::string::npos);
+    {
+        Personal ja_space("");
+        CHECK(ja_space.edit([](PersonalWords &rows) {
+            rows[{VIME_JA, "かなへんかん", "かなへんかん", "仮名変換", VIME_LEARNED}] = {3, 0};
+            return VIME_OK;
+        }) == VIME_OK);
+        CHECK((LearnedRequest{"list", "ja", "", "", ""}.run(ja_space, dict)).find("\"reading\":\"カナヘンカン\"") != std::string::npos);
+        CHECK((LearnedRequest{"forget", "ja", "仮名変換", "かな へんかん", ""}.run(ja_space, dict)) == "{\"ok\":true}");
+        CHECK(ja_space.words().empty());
+    }
     CHECK(run("export", "ko").find(base64("한국\t4\n")) != std::string::npos);
     CHECK(run("summary", "all").starts_with("{\"dictionary\":1,\"learned\":3,"));
     CHECK(run("clear", "ja") == "{\"ok\":true}");

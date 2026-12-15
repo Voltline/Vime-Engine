@@ -34,7 +34,8 @@ inline bool japanese_symbol(char32_t c) {
     case U'、': case U'，': case U'。': case U'．': case U'・':
     case U'「': case U'」': case U'〜': case U'ー': case U'！':
     case U'？': case U'…': case U'@': case U'+': case U'.':
-    case U'\'': case U',':
+    case U'\'': case U',': case U':': case U'%': case U'/':
+    case U'：': case U'％': case U'／':
         return true;
     default:
         return false;

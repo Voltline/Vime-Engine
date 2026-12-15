@@ -58,7 +58,8 @@ Map spellings() {
     result[U"wi"] = U"うぃ"; result[U"we"] = U"うぇ"; result[U"ye"] = U"いぇ";
     result[U"yi"] = U"い";
     result[U"wyi"] = U"ゐ"; result[U"wye"] = U"ゑ"; result[U"wu"] = U"う";
-    group(U"q", U'く', U"ぁぃ ぇぉ"); group(U"qy", U'く'); group(U"qw", U'く', U"ぁぃぅぇぉ");
+    group(U"q", U'く', U"ぁぃぅぇぉ"); group(U"qy", U'く'); group(U"qw", U'く', U"ぁぃぅぇぉ");
+    group(U"hw", U'ふ', U"ぁぃ ぇぉ");
     group(U"fw", U'ふ', U"ぁぃぅぇぉ"); group(U"sw", U'す', U"ぁぃぅぇぉ"); group(U"zw", U'ず', U"ぁぃぅぇぉ");
     for (std::u32string prefix : {U"x", U"l"}) {
         group(prefix + U"w", U'ぅ', U" ぃ ぇぉ");
@@ -179,7 +180,7 @@ bool transcribe(KanaInput &input, bool romaji) {
             emit(U"ん", ++i);
             continue;
         }
-        if ((c == next && c != U'-' && vowels.find(c) == vowels.npos) ||
+        if ((c == next && c != U'-' && std::u32string_view(U"aiueon").find(c) == std::u32string_view::npos) ||
             (c == U't' && keys.substr(i, 3) == U"tch")) {
             emit(U"っ", ++i);
             continue;
@@ -375,10 +376,13 @@ static std::vector<std::string> date_texts(uint32_t date, int delta) {
                             std::string(jp_wdays[size_t(weekday_index(year, month, day) % 7)]) + ")";
     std::vector<std::string> out{jp, slash, mdw};
     const int ymd = year * 10000 + month * 100 + day;
-    if (ymd >= 20190501) {
-        const std::string reiwa = year == 2019 ? "元年" : std::to_string(year - 2018) + "年";
-        out.push_back("令和" + reiwa + std::to_string(month) + "月" + std::to_string(day) + "日");
-    }
+    auto push_era = [&](std::string_view era, int base_year) {
+        const std::string yr = year == base_year ? "元年" : std::to_string(year - base_year + 1) + "年";
+        out.push_back(std::string(era) + yr + std::to_string(month) + "月" + std::to_string(day) + "日");
+    };
+    if (ymd >= 20190501) push_era("令和", 2019);
+    else if (ymd >= 19890108) push_era("平成", 1989);
+    else if (ymd >= 19261225) push_era("昭和", 1926);
     return out;
 }
 
@@ -703,9 +707,16 @@ std::vector<JapaneseChoice> supplemental_impl(const Dictionary &dict, const Kana
                     });
                     for (auto &c : dp.back()) {
                         if (pinyin_added() >= 5u) break;
-                        if (c.words >= 2)
+                        if (c.words >= 2) {
+                            bool real_compound = false;
+                            dict.lookup(VIME_JA, c.text, true, false, [&](const Word &) {
+                                real_compound = true;
+                                return false;
+                            });
+                            if (!real_compound) continue;
                             push_unique(std::move(c.text), std::move(c.rdg), VIME_PINYIN_KANJI,
                                         c.cost, pinyin_added());
+                        }
                     }
                     if (pinyin_added() > 0) has_high_pinyin = true;
                 }

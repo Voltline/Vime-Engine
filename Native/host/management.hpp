@@ -124,11 +124,21 @@ struct LearnedRequest {
         if (language != "zh" && language != "ja" && language != "ko" &&
             !(language == "all" && (operation == "summary" || operation == "clear"))) throw VIME_INVALID_INPUT;
         if (operation == "clear" || operation == "forget") {
+            auto ja_norm_reading = [](std::string_view raw_rdg) {
+                std::u32string chars;
+                if (!decode(raw_rdg, chars)) return std::string(raw_rdg);
+                std::erase(chars, U' ');
+                for (auto &c : chars) if (c >= U'ァ' && c <= U'ヶ') c -= 0x60;
+                return encode(chars);
+            };
+            const std::string want_ja_reading = language == "ja" ? ja_norm_reading(reading) : std::string{};
             auto status = store.edit([&](PersonalWords &words) -> vime_status {
                 auto n = std::erase_if(words, [&](const auto &item) {
                     auto &k = item.first;
                     return matches(k) && (operation == "clear" ||
-                        (k.text == text && (language == "ko" ? (reading.empty() || k.reading == reading) : k.reading == reading)));
+                        (k.text == text && (language == "ko" ? (reading.empty() || k.reading == reading)
+                                                             : language == "ja" ? ja_norm_reading(k.reading) == want_ja_reading
+                                                                                : k.reading == reading)));
                 });
                 return n || operation == "clear" ? VIME_OK : VIME_STALE;
             });
@@ -160,7 +170,16 @@ struct LearnedRequest {
         for (auto it : order) {
             auto &[lang, word, pronunciation] = it->first;
             if (operation == "list") {
-                add(output, "{\"text\":" + quote(word) + ",\"reading\":" + quote(pronunciation)
+                std::string shown_reading(pronunciation);
+                if (lang == VIME_JA) {
+                    std::u32string kana;
+                    if (decode(pronunciation, kana)) {
+                        std::erase(kana, U' ');
+                        for (auto &c : kana) if (c >= U'ぁ' && c <= U'ゖ') c += 0x60;
+                        shown_reading = encode(kana);
+                    }
+                }
+                add(output, "{\"text\":" + quote(word) + ",\"reading\":" + quote(shown_reading)
                             + ",\"count\":" + std::to_string(it->second) + "}");
             } else {
                 output += word;

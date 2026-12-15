@@ -22,7 +22,7 @@ public final class NativeInputSession: KeyboardInputSession {
 
     private(set) var frame: NativeFrame?
     private var preferences: NativePreferences = {
-        var initial: NativePreferences = [.phraseSuggestions, .disableJapaneseNumberForms]
+        var initial: NativePreferences = [.phraseSuggestions]
         if LearningExclusionPolicy.isActive() { initial.insert(.regionCN) }
         return initial
     }()
@@ -158,11 +158,7 @@ public final class NativeInputSession: KeyboardInputSession {
         stateRevision += 1
         stripGeneration += 1
         rankedFrom = nil
-        presentations = next.candidates.enumerated().map { index, candidate in
-            Self.presentation(candidate, token: CandidateSelectionToken(
-                sessionID: sessionID, generation: stripGeneration, index: index,
-                kind: next.composing ? .composition : .suggestion))
-        }
+        presentations = Self.stripPresentations(for: next, sessionID: sessionID, generation: stripGeneration)
         if isPanelExpanded {
             if next.composing, let list = try? host.send("expandedCandidates", value: 512) {
                 expandedGeneration += 1
@@ -263,7 +259,7 @@ public final class NativeInputSession: KeyboardInputSession {
         let context = String((leftContextProvider?() ?? "").suffix(64))
         let fromState = stateRevision
         let fromGen = stripGeneration
-        let before = presentations.map(\.text)
+        let before = frame.candidates.map(\.text)
         ranking = Task { [weak self] in
             guard let costs = await NativeModelRanking.costs(for: job, japanese: japanese, context: context),
                   !Task.isCancelled, let self, self.allowsLearning, !self.isPanelExpanded,
@@ -297,7 +293,7 @@ public final class NativeInputSession: KeyboardInputSession {
             guard !prompt.isEmpty else { return }
             let fromState = stateRevision
             let fromGen = stripGeneration
-            let before = presentations.map(\.text)
+            let before = frame.candidates.map(\.text)
             let req = ChineseCandidateRanking.Request(
                 deadline: ProcessInfo.processInfo.systemUptime + ChineseModelSuggestions.deadline)
             suggestionRequest = req
@@ -310,10 +306,11 @@ public final class NativeInputSession: KeyboardInputSession {
                       let scored = try? v6.scoredNextWords(prompt: prompt, history: baseWords,
                                                            cancelled: { req.isCancelled || storage.isSuspended }),
                       !req.isCancelled else { return }
-                var ordered = (scored.generated + scored.history)
+                var ordered = baseWords
+                let rankedV6 = (scored.generated + scored.history)
                     .sorted { $0.logProbabilitySum > $1.logProbabilitySum }
                     .map(\.text)
-                for item in baseWords where !ordered.contains(item) { ordered.append(item) }
+                for item in rankedV6 where !ordered.contains(item) { ordered.append(item) }
                 var deduped: [String] = []
                 for cand in ordered {
                     if cand.isEmpty || cand == word || deduped.contains(cand) { continue }
@@ -370,7 +367,7 @@ public final class NativeInputSession: KeyboardInputSession {
         }
         let fromState = stateRevision
         let fromGen = stripGeneration
-        let before = presentations.map(\.text)
+        let before = frame.candidates.map(\.text)
         ChineseModelSuggestions.rank(word: wordSimp, context: context, rime: dictionary,
                                      limit: ChineseInputSession.suggestionLimit, display: display) { [weak self] ranked in
             guard let self, self.allowsLearning, self.preferences.contains(.phraseSuggestions),
@@ -498,6 +495,19 @@ public final class NativeInputSession: KeyboardInputSession {
                                      detailAnnotation: candidate.note ?? candidate.hint, rubyReading: candidate.ruby)
     }
 
+    private static func stripPresentations(for frame: NativeFrame, sessionID: UUID,
+                                           generation: Int) -> [CandidatePresentation] {
+        frame.candidates.enumerated().compactMap { index, candidate in
+            if frame.composing, let note = candidate.note,
+               note.hasPrefix("半角片假名") || note.hasPrefix("全角英数字") {
+                return nil
+            }
+            return presentation(candidate, token: CandidateSelectionToken(
+                sessionID: sessionID, generation: generation, index: index,
+                kind: frame.composing ? .composition : .suggestion))
+        }
+    }
+
     // MARK: State
 
     public var inputTraits: KeyboardInputTraits {
@@ -515,6 +525,7 @@ public final class NativeInputSession: KeyboardInputSession {
                 compositionSpaceTitle: nil)
         case .japanese:
             var symbols = Set(frame?.compositionSymbols ?? []).union(["'", "-", "ー", "@"])
+            if composing { symbols.formUnion([":", "%", "/"]) }
             let rawLower = (frame?.raw ?? "").lowercased()
             if rawLower.hasPrefix("u") { symbols.insert("+") }
             if rawLower.contains("@") { symbols.insert(".") }
@@ -676,7 +687,8 @@ public final class NativeInputSession: KeyboardInputSession {
         var index = token.index
         // Tapped on the list just before the model reordered it.
         if let rankedFrom, token.generation == rankedFrom.generation, rankedFrom.texts.indices.contains(index),
-           let moved = presentations.firstIndex(where: { $0.text == rankedFrom.texts[index] }) {
+           let currentFrame = frame,
+           let moved = currentFrame.candidates.firstIndex(where: { $0.text == rankedFrom.texts[index] }) {
             index = moved
         } else if token.generation != stripGeneration {
             return []
@@ -739,7 +751,7 @@ public final class NativeInputSession: KeyboardInputSession {
             return (expanded.frame, "expanded", token.index)
         }
         if let rankedFrom, token.generation == rankedFrom.generation, rankedFrom.texts.indices.contains(token.index),
-           let frame, let moved = presentations.firstIndex(where: { $0.text == rankedFrom.texts[token.index] }),
+           let frame, let moved = frame.candidates.firstIndex(where: { $0.text == rankedFrom.texts[token.index] }),
            frame.candidates.indices.contains(moved) {
             return (frame, "", moved)
         }

@@ -1907,7 +1907,7 @@ bool vime::plausible_key(const vime_session *s, std::string_view held, char32_t 
                     set.emplace(std::string{ch, 'y', v});
                 }
             }
-            for (std::string_view head : {"sh","ch","ts","th","dh","wh","kw","gw","tw","dw","fw","qw","sw","zw","lw","xw","cy"}) {
+            for (std::string_view head : {"sh","ch","ts","th","dh","wh","hw","kw","gw","tw","dw","fw","qw","sw","zw","lw","xw","cy"}) {
                 for (char v : std::string_view("aiueo")) set.emplace(std::string(head) + v);
             }
             for (std::string_view small : {"tu","tsu","ka","ke","ya","yu","yo","wa","n"}) {
@@ -2090,6 +2090,25 @@ std::string vime::japanese_finalized_kana(const vime_session *s) {
 uint32_t vime::japanese_input_keys(const vime_session *s) {
     if (!s || !s->composition.japanese) return 0;
     return uint32_t(s->composition.japanese->keys.size());
+}
+
+uint32_t vime::japanese_active_keys(const vime_session *s) {
+    if (!s || !s->composition.japanese) return 0;
+    return s->range ? s->range : uint32_t(s->composition.japanese->keys.size());
+}
+
+vime_status vime::update_live_options(vime_session *s, uint32_t flags) {
+    if (!s) return VIME_INVALID_ARGUMENT;
+    s->composition.options = flags;
+    return guarded([&]() -> vime_status {
+        if (s->composition.japanese && !s->composition.caret) {
+            auto status = s->composition.reshape(*s->dictionary, s->language,
+                                                 std::u32string(s->composition.japanese->keys), s->store.get());
+            if (status != VIME_OK) return status;
+        }
+        s->changed(s->range);
+        return VIME_OK;
+    });
 }
 
 bool vime::japanese_pending_n(const vime_session *s) {
@@ -2958,7 +2977,8 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         std::optional<PersonalKey> selection;
         const bool has_prefix = old.caret && !old.caret->prefix.empty();
         if (session->store && consumed && !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) &&
-            !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT | VIME_REGISTERED | VIME_PINYIN_KANJI)) &&
+            !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT | VIME_PINYIN_KANJI)) &&
+            (!(path->flags & VIME_REGISTERED) || old.japanese) &&
             (!has_prefix || old.held_word)) {
             auto word = has_prefix ? old.held_word->text + path->text : path->text;
             auto reading = old.hangul ? Hangul::jamo_reading(word)
@@ -2967,8 +2987,9 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
                 auto keys = old.hangul ? word
                           : (old.japanese && (path->flags & VIME_SPELLING)) ? path->reading
                           : old.fixed_keys + session->user_keys(consumed);
-                if (old.japanese && (path->flags & VIME_SPELLING)) std::erase(keys, ' ');
+                if (old.japanese) std::erase(keys, ' ');
                 auto learn_reading = (old.japanese && (path->flags & VIME_SPELLING)) ? keys : reading;
+                if (old.japanese) std::erase(learn_reading, ' ');
                 std::u32string scalars;
                 if ((!has_prefix && !old.hangul) ||
                     (decode(keys, scalars) && scalars.size() <= max_input &&

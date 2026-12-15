@@ -1,6 +1,7 @@
 #include <vime/vime.h>
 #include <vime/host.h>
 #include "exclusions.hpp"
+#include "special.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -19,6 +20,7 @@ static void test_matrix_closure(const char *dict_path);
 static void test_parity_groups(const char *demo_dict_path, const std::string &dictc_path);
 static void test_cross_layer_seams(const std::string &dictc_path);
 static void test_wave1_p0(const std::string &dictc_path);
+static void test_wave2_a(const std::string &dictc_path);
 
 static uint64_t revision(const std::string &json) {
     constexpr std::string_view token = "\"revision\":";
@@ -962,6 +964,7 @@ int main(int argc, char **argv) {
     test_parity_groups(argv[1], dictc);
     test_cross_layer_seams(dictc);
     test_wave1_p0(dictc);
+    test_wave2_a(dictc);
 }
 
 static uint64_t json_u64(const std::string &json, std::string_view key) {
@@ -1828,4 +1831,162 @@ static void test_wave1_p0(const std::string &dictc_path) {
     CHECK(contains(lock_ni, "\"lockedSyllables\":\"ni\"") && contains(lock_ni, "\"syllable\":\"hao\""));
     auto lock_hao = send("chooseSyllable", "hao");
     CHECK(contains(lock_hao, "\"lockedSyllables\":\"ni hao\"") && contains(lock_hao, "\"syllable\":\"shi\""));
+}
+
+static void test_wave2_a(const std::string &dictc_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_wave2a_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{dir};
+
+    const fs::path tsv = dir / "wave2a.tsv";
+    const fs::path vdict = dir / "wave2a.vdict";
+    {
+        std::ofstream out(tsv);
+        out << "ja\tぱん\tパン\t1\n"
+            << "ja\tこん\t今\t1\n"
+            << "ja\tきょう\t今日\t1\n"
+            << "ja\tきょ\t虚\t1\n"
+            << "ja\tう\t右\t1\n"
+            << "ja\t5きろ\t5キロ\t1\n"
+            << "ja\t12345\t12345\t1\n"
+            << "ja\tにほんご\tン゙\t1\n"
+            << "ja\tさんかげつ\t3ヶ月\t2\n"
+            << "ja\tいちまん\t1万\t2\n"
+            << "ja\tひゃくぱーせんと\t一00%\t2\n"
+            << "ja\tええ\tAぇ!\t2\n"
+            << "ja\tちゅうごくけいざい\t中国経済\t2\n"
+            << "ja\tけいざいもんだい\t仮名語\t9000\n"
+            << "jpinyin\tけいざい\t経済\t1000\tjingji\n"
+            << "jpinyin\tもんだい\t問題\t1000\twenti\n"
+            << "jpinyin\tちゅうごく\t中国\t1000\tzhongguo\n"
+            << "emoji\tぱん\t🍞\t1\n"
+            << "emoji\tきょう\t📅\t1\n";
+    }
+    const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
+    CHECK(std::system(cmd.c_str()) == 0);
+
+    // DIFF-047 special.hpp unit checks: "いま" unpadded hour, Era <-> Seireki, M/D weekday.
+    {
+        vime::special::Options ima_opt;
+        const std::time_t now_utc = std::time(nullptr);
+        const int cur_sod = int((now_utc % 86400 + 86400) % 86400);
+        ima_opt.has_offset = true;
+        ima_opt.offset_seconds = (9 * 3600 + 5 * 60) - cur_sod;
+        auto ima = vime::special::japanese_candidates("いま", ima_opt);
+        CHECK(!ima.empty() && ima[0] == "9:05");
+        ima_opt.fixed_date = 20240501;
+        auto rel = vime::special::japanese_candidates("きょう", ima_opt);
+        CHECK(std::find(rel.begin(), rel.end(), "令和6年5月1日") != rel.end());
+        ima_opt.fixed_date = 19950101;
+        rel = vime::special::japanese_candidates("きょう", ima_opt);
+        CHECK(std::find(rel.begin(), rel.end(), "平成7年1月1日") != rel.end());
+        auto yr = vime::special::japanese_candidates("2024ねん", ima_opt);
+        CHECK(std::find(yr.begin(), yr.end(), "令和6年") != yr.end());
+        auto rev_yr = vime::special::japanese_candidates("れいわ6ねん", ima_opt);
+        CHECK(std::find(rev_yr.begin(), rev_yr.end(), "2024年") != rev_yr.end());
+        ima_opt.fixed_date = 20260314;
+        auto md = vime::special::japanese_candidates("3/14", ima_opt, "3/14");
+        CHECK(std::find(md.begin(), md.end(), "3月14日(土)") != md.end());
+    }
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open(vdict.string().c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, 0);
+        CHECK(raw);
+        std::string json(raw);
+        for (size_t at; (at = json.find("\xE2\x80\x86")) != json.npos;) json.erase(at, 3);
+        if (!json.starts_with("{\"status\":0,"))
+            std::cerr << action << " " << arg << " -> " << json.substr(0, 300) << '\n';
+        CHECK(json.starts_with("{\"status\":0,"));
+        return json;
+    };
+    auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+
+    send("startInput");
+    send("systemLexicon", "j\tコン\tこんにちは\n");
+    send("setDate", "", 20261214);
+    send("setMode", "", 1, 0);
+
+    // DIFF-044: VIME_PREF_NO_JA_NUMBERS keeps kanji numeral candidates while suppressing promotion.
+    send("configure", "", VIME_PREF_NO_JA_NUMBERS | VIME_PREF_SUGGESTIONS);
+    auto num_off = send("type", "123");
+    CHECK(!contains(num_off, "\"convertsNumbers\":true") && contains(num_off, "\"text\":\"百二十三\""));
+    send("clearComposition");
+
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI);
+    // DIFF-047: 123 preserves number forms ahead of 1:23; 1000000 -> 1,000,000; u+3042 -> あ; foo@ -> foo@gmail.com.
+    auto t123 = send("type", "123");
+    CHECK(contains(t123, "\"text\":\"1:23\""));
+    CHECK(t123.find("\"text\":\"百二十三\"") < t123.find("\"text\":\"1:23\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "1000000"), "\"text\":\"1,000,000\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "u+3042"), "\"text\":\"あ\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "foo@"), "\"text\":\"foo@gmail.com\""));
+    send("clearComposition");
+
+    // DIFF-046: Japanese inline emoji & system shortcut trigger on pending 'n' and narrowed range.
+    auto pan = send("type", "pan");
+    CHECK(contains(pan, "\"text\":\"🍞\""));
+    send("clearComposition");
+    auto kon = send("type", "kon");
+    CHECK(contains(kon, "\"text\":\"こんにちは\""));
+    send("clearComposition");
+    send("type", "kyouu");
+    send("setRange", "", 4);
+    CHECK(contains(send("state"), "\"text\":\"📅\""));
+    send("clearComposition");
+
+    // DIFF-048: Unattested jpinyin compound is dropped in Stage E so "経済" prefix leads & shows "経済wenti";
+    // attested compound "中国経済" stays intact; live VIME_PREF_PINYIN_KANJI toggle freezes when highlighted.
+    auto jj = send("type", "jingjiwenti");
+    CHECK(!contains(jj, "\"text\":\"経済問題\"") && contains(jj, "\"text\":\"経済\""));
+    auto jj_sp = send("space");
+    CHECK(contains(jj_sp, "\"preedit\":\"経済wenti\""));
+    // Freezing while highlighted: toggling VIME_PREF_PINYIN_KANJI off during selection keeps list frozen.
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    CHECK(contains(send("state"), "\"selected\":true") && contains(send("state"), "\"text\":\"経済\""));
+    send("clearComposition");
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    send("type", "jingjiwenti");
+    CHECK(!contains(send("state"), "\"text\":\"経済\""));
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI);
+    CHECK(contains(send("state"), "\"text\":\"経済\""));
+    send("clearComposition");
+    auto zgj = send("type", "zhongguojingji");
+    CHECK(contains(zgj, "\"text\":\"中国経済\""));
+    send("clearComposition");
+
+    // DIFF-049: Width annotations ("半角片假名", "全角英数字") & Katakana "range".
+    auto k5 = send("type", "5kiro");
+    CHECK(contains(k5, "\"text\":\"5ｷﾛ\"") && contains(k5, "\"note\":\"半角片假名\""));
+    send("clearComposition");
+    auto fw = send("type", "12345");
+    CHECK(contains(fw, "\"text\":\"１２３４５\"") && contains(fw, "\"note\":\"全角英数字\""));
+    send("clearComposition");
+    send("togglePrimaryVariant"); // ア
+    send("type", "kyouu");
+    send("setRange", "", 4);
+    CHECK(contains(send("state"), "\"range\":\"キョウ｜ウ\""));
+    send("clearComposition");
+    send("togglePrimaryVariant"); // あ
+
+    // DIFF-059: Malformed surface filter drops "ン゙" and "一00%" while preserving "3ヶ月", "1万", "Aぇ!".
+    CHECK(!contains(send("type", "nihongo"), "\"text\":\"ン゙\""));
+    send("clearComposition");
+    CHECK(!contains(send("type", "hyakupa-sento"), "\"text\":\"一00%\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "sankagetsu"), "\"text\":\"3ヶ月\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "ichiman"), "\"text\":\"1万\""));
+    send("clearComposition");
+    CHECK(contains(send("type", "ee"), "\"text\":\"Aぇ!\""));
+    send("clearComposition");
 }

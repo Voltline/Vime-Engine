@@ -36,6 +36,8 @@ std::string japanese_raw_keys(const vime_session *session);
 std::string japanese_all_raw_keys(const vime_session *session);
 std::string japanese_finalized_kana(const vime_session *session);
 uint32_t japanese_input_keys(const vime_session *session);
+uint32_t japanese_active_keys(const vime_session *session);
+vime_status update_live_options(vime_session *session, uint32_t flags);
 bool japanese_pending_n(const vime_session *session);
 std::string japanese_settled_live_prefix(const vime_session *session);
 std::string session_raw_keys(const vime_session *session);

@@ -176,14 +176,7 @@ struct vime_host {
     vime_status configure(int bits) {
         if (bits < 0 || bits >= (VIME_PREF_NO_RADICAL << 1)) return VIME_INVALID_ARGUMENT;
         const uint32_t prev_script = active() == 0 ? script(chinese) : uint32_t(VIME_ORIGINAL);
-        // A preference change can move a displayed index without any keystroke.
-        constexpr int overlays = VIME_PREF_NO_RADICAL | VIME_PREF_KATAKANA |
-                                 VIME_PREF_REGION_CN | VIME_PREF_NO_JA_NUMBERS;
-        if (((preferences ^ bits) & overlays) && !tail.active() && composing()) {
-            refresh_candidates(session.get());
-            grid_count = 0;
-            highlighted.reset();
-        }
+        const int changed_bits = preferences ^ bits;
         preferences = bits;
         if (!(bits & VIME_PREF_SUGGESTIONS)) {
             next_suggestions.clear();
@@ -197,6 +190,24 @@ struct vime_host {
             grid_count = 0;
         }
         traditional = bits & script_bit(chinese);
+        // A preference change can move a displayed index without any keystroke.
+        constexpr int overlays = VIME_PREF_NO_RADICAL | VIME_PREF_KATAKANA |
+                                 VIME_PREF_REGION_CN | VIME_PREF_NO_JA_NUMBERS | VIME_PREF_PINYIN_KANJI;
+        if ((changed_bits & overlays) && !tail.active() && composing()) {
+            const bool freeze_ja_highlight = active() == 1 && highlighted &&
+                !(changed_bits & ~(VIME_PREF_KATAKANA | VIME_PREF_PINYIN_KANJI | VIME_PREF_LIVE));
+            if (!freeze_ja_highlight) {
+                if (active() == 1 && (changed_bits & VIME_PREF_PINYIN_KANJI)) {
+                    if (!(bits & VIME_PREF_PINYIN_KANJI)) pinyin_letters_latched = false;
+                    const auto next_opts = options(layout);
+                    if (update_live_options(session.get(), next_opts) == VIME_OK) applied_options = next_opts;
+                } else {
+                    refresh_candidates(session.get());
+                }
+                grid_count = 0;
+                highlighted.reset();
+            }
+        }
         if (active() == 0) {
             const uint32_t next_script = script(chinese);
             if (next_script != prev_script && composing()) {
@@ -543,10 +554,54 @@ struct vime_host {
             return special::chinese_candidates(open_ascii, opt);
         }
         if ((layout == VIME_ROMAJI || layout == VIME_JA) && !japanese_raw_keys(s).empty())
-            return special::japanese_candidates(vime_preedit(s), opt);
+            return special::japanese_candidates(vime_preedit(s), opt, japanese_raw_keys(s));
         return {};
     }
 
+    static bool is_malformed_japanese_surface(std::string_view text, std::string_view reading) {
+        std::u32string chars, rdg;
+        if (!decode(text, chars) || chars.empty()) return false;
+        decode(reading, rdg);
+        auto has_comb = [](const std::u32string &u) {
+            return std::any_of(u.begin(), u.end(), [](char32_t c) { return c == 0x3099 || c == 0x309A; });
+        };
+        if (has_comb(chars) && !has_comb(rdg)) return true;
+        auto is_small_hira = [](char32_t c) {
+            return std::u32string_view(U"ぁぃぅぇぉゃゅょゎ").find(c) != std::u32string_view::npos;
+        };
+        auto is_small_kata = [](char32_t c) {
+            return std::u32string_view(U"ァィゥェォャュョヮ").find(c) != std::u32string_view::npos;
+        };
+        auto is_hira = [](char32_t c) { return c >= U'ぁ' && c <= U'ゖ'; };
+        auto is_kata = [](char32_t c) { return c >= U'ァ' && c <= U'ヺ'; };
+        auto is_kanji = [](char32_t c) { return (c >= 0x4E00 && c <= 0x9FFF) || c == U'々'; };
+        for (size_t i = 1; i < chars.size(); ++i) {
+            const char32_t c = chars[i], prev = chars[i - 1];
+            const bool sh = is_small_hira(c), sk = is_small_kata(c);
+            if (!sh && !sk) continue;
+            if (is_kanji(prev)) return true;
+            if (sh ? is_kata(prev) : is_hira(prev)) return true;
+        }
+        auto is_kanji_digit = [](char32_t c) {
+            return std::u32string_view(U"〇零一二三四五六七八九").find(c) != std::u32string_view::npos;
+        };
+        auto is_arabic_digit = [](char32_t c) {
+            return (c >= U'0' && c <= U'9') || (c >= U'０' && c <= U'９');
+        };
+        bool run_kanji = false, run_arabic = false;
+        for (size_t i = 0; i <= chars.size(); ++i) {
+            const char32_t c = i < chars.size() ? chars[i] : U' ';
+            const bool kd = is_kanji_digit(c), ad = is_arabic_digit(c);
+            if (kd || ad) {
+                run_kanji |= kd;
+                run_arabic |= ad;
+            } else {
+                if (run_kanji && run_arabic) return true;
+                run_kanji = run_arabic = false;
+            }
+        }
+        return false;
+    }
     /// Hiragana as katakana; anything else unchanged.
     static std::string katakana_of(std::string_view text) {
         std::u32string chars;
@@ -738,6 +793,9 @@ struct vime_host {
             if (((flags & (VIME_COMPLETION | VIME_SPELLING | VIME_PARTICLE)) || ja_pinyin_prefix) &&
                 (prediction_blocked(c.text) || learning_excluded(c.text)))
                 continue;
+            if (is_ja && !(flags & (VIME_REGISTERED | VIME_SHORTCUT | VIME_LITERAL)) &&
+                is_malformed_japanese_surface(c.text, vime_preedit(s)))
+                continue;
             if ((flags & VIME_LEARNED) && !(flags & VIME_LITERAL) && learning_excluded(c.text) &&
                 std::string_view(c.text) != vime_preedit(s)) {
                 bool static_entry = false;
@@ -774,16 +832,25 @@ struct vime_host {
                 if (flags & VIME_CALENDAR) note = "格式转换";
                 else if (flags & (VIME_REGISTERED | VIME_SHORTCUT)) note = "用户词典";
                 else if (flags & VIME_LITERAL) {
-                    std::u32string dec;
+                    std::u32string dec, raw_u32;
+                    decode(japanese_all_raw_keys(s), raw_u32);
                     if (decode(text, dec) && !dec.empty()) {
-                        if (std::all_of(dec.begin(), dec.end(),
-                                        [](char32_t cp) { return cp >= 0xFF65 && cp <= 0xFF9F; })) {
+                        const bool all_hw_kata_or_digit = std::all_of(dec.begin(), dec.end(), [](char32_t cp) {
+                            return (cp >= 0xFF65 && cp <= 0xFF9F) || (cp >= '0' && cp <= '9');
+                        });
+                        const bool has_hw_kata = std::any_of(dec.begin(), dec.end(), [](char32_t cp) {
+                            return cp >= 0xFF65 && cp <= 0xFF9F;
+                        });
+                        if (has_hw_kata && all_hw_kata_or_digit) {
                             note = "半角片假名";
-                        } else if (std::any_of(dec.begin(), dec.end(),
-                                               [](char32_t cp) { return cp >= 0xFF01 && cp <= 0xFF5E; }) &&
-                                   !std::all_of(dec.begin(), dec.end(), japanese_digit)) {
+                        } else if (std::any_of(dec.begin(), dec.end(), [](char32_t cp) {
+                                       return (cp >= 0xFF01 && cp <= 0xFF5E) || cp == 0x3000;
+                                   }) &&
+                                   !(std::all_of(dec.begin(), dec.end(), japanese_digit) && dec == raw_u32)) {
                             note = "全角英数字";
                         }
+                        if (!note.empty() && c.consumed > 0 && c.consumed < japanese_input_keys(s))
+                            note += " · 部分转换";
                     }
                 }
             }
@@ -815,18 +882,12 @@ struct vime_host {
             if (decode(vime_preedit(s), ja_digits) && !ja_digits.empty() &&
                 std::all_of(ja_digits.begin(), ja_digits.end(), japanese_digit)) {
                 auto forms = number_forms(ja_digits);
-                if (!forms.empty()) {
-                    if (preferences & VIME_PREF_NO_JA_NUMBERS) {
-                        std::erase_if(items, [&](const DisplayItem &it) {
-                            return std::find(forms.begin(), forms.end(), it.text) != forms.end();
-                        });
-                    } else {
-                        auto pos_it = std::find_if(items.begin(), items.end(), [&](const DisplayItem &it) {
-                            return it.text == forms[0];
-                        });
-                        if (pos_it != items.end() && items.size() > 1 && pos_it > items.begin() + 1)
-                            std::rotate(items.begin() + 1, pos_it, pos_it + 1);
-                    }
+                if (!forms.empty() && !(preferences & VIME_PREF_NO_JA_NUMBERS)) {
+                    auto pos_it = std::find_if(items.begin(), items.end(), [&](const DisplayItem &it) {
+                        return it.text == forms[0];
+                    });
+                    if (pos_it != items.end() && items.size() > 1 && pos_it > items.begin() + 1)
+                        std::rotate(items.begin() + 1, pos_it, pos_it + 1);
                 }
             }
         }
@@ -871,7 +932,10 @@ struct vime_host {
         // Date/time/era special conversions.
         auto specials = special_candidates();
         if (!specials.empty()) {
-            size_t pos = std::min<size_t>(1, items.size());
+            std::u32string pre_u32;
+            const bool ja_pure_digits = is_ja && decode(vime_preedit(s), pre_u32) && !pre_u32.empty() &&
+                                        std::all_of(pre_u32.begin(), pre_u32.end(), japanese_digit);
+            size_t pos = ja_pure_digits ? std::min<size_t>(4, items.size()) : std::min<size_t>(1, items.size());
             const uint32_t spec_consumed = is_ja ? japanese_input_keys(s) : uint32_t(chinese_open_keys(s));
             std::string spec_note = is_ja ? "格式转换" : "";
             for (const auto &value : specials) {
@@ -916,21 +980,30 @@ struct vime_host {
                 items.insert(items.begin() + pos,
                              DisplayItem{true, 0, std::move(emoji_list[i]), "", key_count, VIME_LITERAL, ""});
             }
-        } else if (is_ja && composing() && !ranged(s) && !items.empty()) {
-            const uint32_t ja_consumed = japanese_input_keys(s);
-            const auto hira_query = hiragana_of(vime_preedit(s));
-            std::vector<std::string> emoji_list;
-            for (auto &sym : exact_emoji(dict.get(), hira_query, 6)) {
-                if (hidden(sym) || has_text(sym) ||
-                    std::find(emoji_list.begin(), emoji_list.end(), sym) != emoji_list.end()) continue;
-                emoji_list.push_back(std::move(sym));
-                if (emoji_list.size() >= 6) break;
+        } else if (is_ja && composing() && !items.empty()) {
+            const uint32_t ja_consumed = japanese_active_keys(s);
+            std::string active_hira;
+            if (ranged(s)) {
+                const auto kr = kana_range(s);
+                const auto bar = kr.find("｜");
+                active_hira = hiragana_of(bar == kr.npos ? std::string_view(kr) : std::string_view(kr).substr(0, bar));
+            } else {
+                active_hira = hiragana_of(japanese_finalized_kana(s));
             }
-            for (size_t i = 0; i < emoji_list.size(); ++i) {
-                if (auto toned = emoji_tones.find(emoji_list[i]); toned != emoji_tones.end()) emoji_list[i] = toned->second;
-                const size_t pos = std::min(items.size(), size_t(3 + i));
-                items.insert(items.begin() + pos,
-                             DisplayItem{true, 0, std::move(emoji_list[i]), "", ja_consumed, VIME_LITERAL, "", "表情", ""});
+            if (!active_hira.empty()) {
+                std::vector<std::string> emoji_list;
+                for (auto &sym : exact_emoji(dict.get(), active_hira, 6)) {
+                    if (hidden(sym) || has_text(sym) ||
+                        std::find(emoji_list.begin(), emoji_list.end(), sym) != emoji_list.end()) continue;
+                    emoji_list.push_back(std::move(sym));
+                    if (emoji_list.size() >= 6) break;
+                }
+                for (size_t i = 0; i < emoji_list.size(); ++i) {
+                    if (auto toned = emoji_tones.find(emoji_list[i]); toned != emoji_tones.end()) emoji_list[i] = toned->second;
+                    const size_t pos = std::min(items.size(), size_t(3 + i));
+                    items.insert(items.begin() + pos,
+                                 DisplayItem{true, 0, std::move(emoji_list[i]), "", ja_consumed, VIME_LITERAL, "", "表情", ""});
+                }
             }
         }
 
@@ -940,10 +1013,18 @@ struct vime_host {
             const std::vector<std::string> *lead = nullptr, *names = nullptr;
             std::string key;
             if (is_ja) {
+                std::string active_hira;
+                if (ranged(s)) {
+                    const auto kr = kana_range(s);
+                    const auto bar = kr.find("｜");
+                    active_hira = hiragana_of(bar == kr.npos ? std::string_view(kr) : std::string_view(kr).substr(0, bar));
+                } else {
+                    active_hira = hiragana_of(japanese_finalized_kana(s));
+                }
                 std::u32string kana;
-                decode(vime_preedit(s), kana);
+                decode(active_hira, kana);
                 if (!kana.empty() && std::none_of(kana.begin(), kana.end(), [](char32_t c) { return c < 0x80; })) {
-                    key = katakana_of(vime_preedit(s));
+                    key = katakana_of(active_hira);
                     if (auto found = system_lexicon.shortcuts.find(key); found != system_lexicon.shortcuts.end())
                         lead = &found->second;
                 }
@@ -953,7 +1034,7 @@ struct vime_host {
                 if (auto found = system_lexicon.contacts.find(key); found != system_lexicon.contacts.end())
                     names = &found->second;
             }
-            const uint32_t lex_consumed = is_ja ? japanese_input_keys(s) : uint32_t(chinese_open_keys(s));
+            const uint32_t lex_consumed = is_ja ? japanese_active_keys(s) : uint32_t(chinese_open_keys(s));
             std::string lex_note = is_ja ? "用户词典" : "";
             size_t pos = 0;
             if (lead) for (const auto &text : *lead) {
@@ -1030,7 +1111,7 @@ struct vime_host {
 
     bool shows_pinyin_letters(const vime_session *s, const std::vector<DisplayItem> *items = nullptr) const {
         if (layout != VIME_ROMAJI || !(preferences & VIME_PREF_PINYIN_KANJI) ||
-            katakana_mode || english_overlay || tail.active() || !composing() || ranged(s) || highlighted)
+            katakana_mode || english_overlay || tail.active() || !composing() || ranged(s))
             return false;
         const auto all_raw = japanese_all_raw_keys(s);
         std::u32string raw_chars;
@@ -2761,8 +2842,16 @@ struct vime_host {
                     can_live && (ranged(s) || is_live_candidate(entry, ja_keys));
                 if (shown) {
                     if (highlighted || ranged(s)) {
-                        display = entry.text + (entry.overlay ? "" : active() == 1 ? typed_kana(kana_suffix(s, entry.consumed))
-                                                                                   : kana_suffix(s, entry.consumed));
+                        if (highlighted && show_pinyin_raw && active() == 1 && !entry.overlay) {
+                            std::u32string raw_chars;
+                            decode(japanese_all_raw_keys(s), raw_chars);
+                            const std::string ascii_suffix = entry.consumed < raw_chars.size()
+                                ? encode(std::u32string_view(raw_chars).substr(entry.consumed)) : std::string{};
+                            display = entry.text + ascii_suffix;
+                        } else {
+                            display = entry.text + (entry.overlay ? "" : active() == 1 ? typed_kana(kana_suffix(s, entry.consumed))
+                                                                                       : kana_suffix(s, entry.consumed));
+                        }
                     } else {
                         live_shown = true;
                         display = entry.text;
@@ -2878,7 +2967,7 @@ struct vime_host {
             response += ",\"reconvert\":" + quote(last_reading);
         if (receipt && pending_learning(s) && !learning_suppressed)
             response += ",\"learningRevision\":" + std::to_string(receipt);
-        if (active() == 1 || grid_limit) response += ",\"range\":" + quote(kana_range(s));
+        if (active() == 1 || grid_limit) response += ",\"range\":" + quote(typed_kana(kana_range(s)));
         if (composing() || tail.active())
             response += ",\"raw\":" + quote((composing() ? session_raw_keys(s) : std::string{}) + tail.keys);
         if (active() == 1 && composing())
