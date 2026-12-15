@@ -67,6 +67,12 @@ public struct NativeFrame: Decodable, Sendable {
         public let hint: String?
         public let originalReading: String?
         public let suggestedReading: String?
+        public let correctionKind: String?
+        public let correctedRoman: String?
+        public let correctionOffset: Int?
+        public let correctionLength: Int?
+        public let correctionRomanUnit: Bool?
+        public let correctionCost: Double?
     }
 
     public struct Catalogs: Decodable, Sendable {

@@ -550,11 +550,21 @@ void test_stage4_demo(const char *dict_path) {
         CHECK(has_candidate(s, expected, 12));
     }
 
-    // DIFF-031: 3-word jpinyin compound and segmented prefix fallback on demo.vdict.
+    // DIFF-031 / DIFF-048: unattested compound is not synthesized; Tier-A word-by-word selection leads.
     vime_reset(s);
     CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
     type(s, "ribentushuguanriben");
-    CHECK(has_candidate(s, "日本図書館日本", 8));
+    CHECK(!has_candidate(s, "日本図書館日本", 16));
+    {
+        auto top = get(s, 0);
+        CHECK(std::string_view(top.text) == "日本" && top.consumed == 5);
+        const char *commit = nullptr;
+        CHECK(vime_select(s, top.revision, 0, &commit) == VIME_OK);
+        CHECK(std::string_view(commit) == "日本");
+        CHECK(std::string_view(vime_preedit(s)) == "つしゅぐあんりべん");
+        auto next = get(s, 0);
+        CHECK(std::string_view(next.text) == "図書館" && next.consumed == 9);
+    }
     vime_reset(s);
     type(s, "tushuguanxyz");
     CHECK(has_candidate(s, "図書館", 8));
@@ -624,6 +634,47 @@ void test_stage4_demo(const char *dict_path) {
         type(ja_direct, "かっごう");
         CHECK(has_spelling(ja_direct, "学校"));
         vime_session_destroy(ja_direct);
+
+        // J2: non-eligible Japanese candidates (literal width variant, incomplete completion,
+        // and kana-only typo fallback) must not be learned into Personal store.
+        auto select_exact = [&](std::string_view surface, uint64_t ack_event) {
+            const uint32_t total = vime_candidate_count(s);
+            for (uint32_t i = 0; i < total; ++i) {
+                auto c = get(s, i);
+                if (std::string_view(c.text) == surface) {
+                    const char *commit = nullptr;
+                    CHECK(vime_select(s, c.revision, i, &commit) == VIME_OK);
+                    CHECK(vime_acknowledge(s, c.revision, ack_event) == VIME_OK);
+                    return true;
+                }
+            }
+            return false;
+        };
+        vime_reset(s);
+        type(s, "gakkou");
+        CHECK(select_exact("ｶﾞｯｺｳ", 2));
+        vime_reset(s);
+        type(s, "gakkou");
+        CHECK(std::string_view(get(s, 0).text) == "学校");
+
+        vime_reset(s);
+        type(s, "gakk");
+        CHECK(select_exact("学校", 3));
+        vime_reset(s);
+        type(s, "gakk");
+        for (uint32_t i = 0; i < vime_candidate_count(s); ++i) {
+            auto c = get(s, i);
+            if (std::string_view(c.text) == "学校")
+                CHECK((vime_candidate_flags(s, c.revision, i) & VIME_LEARNED) == 0);
+        }
+
+        vime_reset(s);
+        type(s, "gakkpu");
+        CHECK(select_exact("がっこう", 4));
+        vime_reset(s);
+        type(s, "gakkou");
+        CHECK(std::string_view(get(s, 0).text) == "学校");
+
         vime_session_set_store(s, nullptr);
         vime_store_close(store);
     }
@@ -818,6 +869,33 @@ void test_stage4_full(const char *dict_path, const char *cache_dir) {
             CHECK((vime_candidate_flags(s, top.revision, 0) & VIME_SPELLING) != 0);
             CHECK(has_candidate(s, lit, 24));
         }
+
+        // J9: multi-word VIME_LEARNED phrase replay in corrections and punctuation bridging.
+        {
+            vime_reset(s);
+            type(s, "shizukanabasho");
+            bool learned_phrase = false;
+            const uint32_t total = vime_candidate_count(s);
+            for (uint32_t i = 0; i < total; ++i) {
+                auto c = get(s, i);
+                if (std::string_view(c.text) == "静かな場所" && c.consumed == 14) {
+                    const char *commit = nullptr;
+                    CHECK(vime_select(s, c.revision, i, &commit) == VIME_OK);
+                    CHECK(vime_acknowledge(s, c.revision, 4) == VIME_OK);
+                    learned_phrase = true;
+                    break;
+                }
+            }
+            CHECK(learned_phrase);
+            vime_reset(s);
+            type(s, "shitsukanabasho");
+            CHECK(find_corr(s, "静かな場所", "しずかなばしょ") >= 0);
+
+            vime_reset(s);
+            type(s, "hai，soudezu");
+            CHECK(find_corr(s, "はい，そうです", "はい，そうです") >= 0);
+        }
+
         vime_session_set_store(s, nullptr);
         vime_store_close(store);
     }

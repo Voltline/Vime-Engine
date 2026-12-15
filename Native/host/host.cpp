@@ -23,6 +23,7 @@
 #include "radical.hpp"
 #include "sent_message.hpp"
 #include <charconv>
+#include <cstdio>
 #include <optional>
 #include <unordered_map>
 
@@ -541,6 +542,7 @@ struct vime_host {
         std::string orig_reading;
         std::string sugg_reading;
         bool is_emoji = false;
+        std::optional<JapaneseCorrectionMeta> corr_meta{};
     };
 
     std::vector<std::string> special_candidates() const {
@@ -813,7 +815,10 @@ struct vime_host {
             std::string text(c.text);
             if ((flags & (VIME_REGISTERED | VIME_SHORTCUT)) && phrase_template::contains_variable(text))
                 text = phrase_template::expand(text, tm, is_ja);
+            if (is_ja && katakana_mode && (flags & VIME_SPELLING) && c.reading && text == c.reading)
+                text = katakana_of(text);
             std::string hint, note, ruby, orig_rdg, sugg_rdg;
+            std::optional<JapaneseCorrectionMeta> corr_meta;
             if (use_hints) {
                 auto h = katakana_english.hint(text);
                 if (!h.empty()) { hint.assign(h); note.assign(h); }
@@ -828,6 +833,7 @@ struct vime_host {
             } else if (is_ja && (flags & VIME_SPELLING)) {
                 orig_rdg = hiragana_of(vime_preedit(s));
                 sugg_rdg = hiragana_of(c.reading ? c.reading : "");
+                if (const auto *cm = japanese_correction_meta(s, sugg_rdg)) corr_meta = *cm;
                 if (note.empty() && !sugg_rdg.empty()) note = sugg_rdg + " · 建议";
             } else if (is_ja && note.empty()) {
                 if (flags & VIME_CALENDAR) note = "格式转换";
@@ -857,7 +863,7 @@ struct vime_host {
             }
             DisplayItem entry{false, index, std::move(text), c.reading, c.consumed, flags,
                               std::move(hint), std::move(note), std::move(ruby),
-                              std::move(orig_rdg), std::move(sugg_rdg)};
+                              std::move(orig_rdg), std::move(sugg_rdg), false, std::move(corr_meta)};
             if (shape_charset && !(flags & (VIME_LEARNED | VIME_REGISTERED | VIME_SHORTCUT)) &&
                 has_extended_cjk(entry.text)) {
                 if (ext_fallback.size() < max_items) ext_fallback.push_back(std::move(entry));
@@ -1060,7 +1066,8 @@ struct vime_host {
             uint32_t whole = 0;
             for (const auto &item : items) whole = std::max(whole, item.consumed);
             auto found = std::find_if(items.begin(), items.end(), [&](const DisplayItem &item) {
-                return !item.overlay && item.consumed == whole && !item.reading.empty() &&
+                return !item.overlay && !(item.flags & VIME_SPELLING) &&
+                       item.consumed == whole && !item.reading.empty() &&
                        item.text == katakana_of(item.reading) &&
                        std::none_of(item.text.begin(), item.text.end(), [](unsigned char c) { return c < 0x80; });
             });
@@ -1089,7 +1096,7 @@ struct vime_host {
     int punctuation = -1;
     uint64_t receipt = 0, grid_revision = 0;
     uint32_t grid_count = 0;
-    std::string inserted, decoder_commit, original_selection, last_reading;
+    std::string inserted, decoder_commit, original_selection, last_reading, overlay_undo_raw;
     // A reconverted selection not yet edited, which keeps its own text first.
     bool reconverted = false;
     std::pair<std::string, std::string> selection_fallback;
@@ -1267,6 +1274,7 @@ struct vime_host {
         suggestions_blocked_for_anchor = false;
         selection_fallback = {};
         last_reading.clear();
+        overlay_undo_raw.clear();
         original_selection.clear();
         reconverted = false;
         held_templates.clear();
@@ -1290,6 +1298,7 @@ struct vime_host {
         suggestions_blocked_for_anchor = false;
         chinese_tail.clear();
         last_reading.clear();
+        overlay_undo_raw.clear();
         commit_matches = false;
         suppress_english = false;
     }
@@ -1369,6 +1378,7 @@ struct vime_host {
             learning_suppressed = false;
             commit_matches = false;
             last_reading.clear();
+            overlay_undo_raw.clear();
             inserted = chosen;
             edits.insert(active() == 2 && word_boundary ? chosen + " " : chosen);
             refresh_suggestions(chosen);
@@ -1403,8 +1413,20 @@ struct vime_host {
                     return VIME_OK;
                 }
             }
+            const bool ja_undoable_overlay = active() == 1 && !private_input && !picked.is_emoji &&
+                                             ((picked.flags & (VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH)) ||
+                                              (picked.flags == VIME_LITERAL && !picked.hint.empty()));
+            std::string ov_reading = ja_undoable_overlay ? typed_kana(vime_preedit(s)) : std::string{};
+            std::string ov_raw = ja_undoable_overlay ? japanese_all_raw_keys(s) : std::string{};
+            const uint64_t ov_rev = display_rev ? display_rev : new_candidate_revision();
             edits.insert(chosen_text);
             reset();
+            if (ja_undoable_overlay && !chosen_text.empty() && chosen_text != ov_reading) {
+                last_reading = std::move(ov_reading);
+                overlay_undo_raw = std::move(ov_raw);
+                receipt = ov_rev;
+                decoder_commit = chosen_text;
+            }
             if ((active() == 0 || active() == 1) && ui_language() != 3 && !chosen_text.empty()) {
                 inserted = chosen_text;
                 refresh_suggestions(chosen_text);
@@ -1433,10 +1455,15 @@ struct vime_host {
         reconverted = false;
         commit_matches = false;
         last_reading = composing() ? "" : std::move(previous);
+        overlay_undo_raw.clear();
         receipt = c.revision;
         // A registered word or shortcut shows its expanded text; the words
         // chosen ahead of it stay in front (我 then 早安呀 for zaoan).
         std::string committed(text);
+        if (active() == 1 && katakana_mode && (picked.flags & VIME_SPELLING) && c.reading &&
+            std::string_view(c.text) == c.reading) {
+            committed = picked.text;
+        }
         if (!committed.empty() && !held_templates.empty()) apply_held_templates(committed);
         if ((picked.flags & (VIME_REGISTERED | VIME_SHORTCUT)) && picked.text != c.text) {
             if (committed.empty()) {
@@ -1447,6 +1474,7 @@ struct vime_host {
                     ? committed.substr(0, committed.size() - word.size()) : std::string{}) + picked.text;
             }
         }
+        if (active() == 1 && !composing() && committed == last_reading) last_reading.clear();
         if (!composing()) held_templates.clear();
         if (!composing() && !fb_key.empty()) {
             last_zh_commit_key = fb_key;
@@ -1787,8 +1815,16 @@ struct vime_host {
         if (!private_input) vime_session_set_store(tmp, store.get());
         if ((status = vime_set_options(tmp, applied_options)) != VIME_OK) return status;
         sync_date(tmp, layout);
-        status = vime_type(tmp, new_text.c_str(), new_text.size());
-        if (status != VIME_OK) return status;
+        if (pinyin_letters_latched && layout == VIME_ROMAJI) {
+            for (char32_t ch : shown) {
+                auto step = encode(std::u32string_view(&ch, 1));
+                status = vime_type(tmp, step.data(), step.size());
+                if (status != VIME_OK) return status;
+            }
+        } else {
+            status = vime_type(tmp, new_text.c_str(), new_text.size());
+            if (status != VIME_OK) return status;
+        }
         session.swap(fresh);
         return VIME_OK;
     }
@@ -2522,7 +2558,10 @@ struct vime_host {
             }
             commit_matches = !last_reading.empty() && receipt && !inserted.empty() && !composing() &&
                              std::string_view(text).ends_with(inserted);
-            if (!commit_matches) last_reading.clear();
+            if (!commit_matches) {
+                last_reading.clear();
+                overlay_undo_raw.clear();
+            }
             if (punctuation >= 0 && !std::string_view(text).ends_with(".,?!"[punctuation])) {
                 tap_time.reset();
                 punctuation = -1;
@@ -2594,6 +2633,7 @@ struct vime_host {
                 next_suggestions.clear();
                 suggestion_revision = 0;
                 last_reading.clear();
+                overlay_undo_raw.clear();
                 commit_matches = false;
                 return VIME_OK;
             }
@@ -2606,17 +2646,34 @@ struct vime_host {
             return status;
         }
         if (cmd == "backspace" && (preferences & VIME_PREF_UNDO_CONVERSION) &&
-            active() == 1 && commit_matches && receipt && !composing()) cmd = "reconvertCommit";
+            active() == 1 && commit_matches && receipt && !last_reading.empty() && !composing()) cmd = "reconvertCommit";
         if (cmd == "reconvertCommit") {
-            if (!commit_matches || active() != 1 || !receipt || composing()) return VIME_STALE;
+            if (!commit_matches || active() != 1 || !receipt || last_reading.empty() || composing()) return VIME_STALE;
             revision = receipt;
             text = inserted.c_str();
         }
         if (cmd == "restore" || cmd == "reconvertCommit") {
             if (!receipt || revision != receipt || inserted != text) return VIME_STALE;
             std::string prev_inserted = inserted;
-            auto status = vime_restore(s, revision, decoder_commit.c_str());
-            if (status != VIME_OK) return status;
+            if (!overlay_undo_raw.empty()) {
+                std::string raw_to_restore = std::move(overlay_undo_raw);
+                overlay_undo_raw.clear();
+                std::u32string chars_to_restore;
+                vime_reset(s);
+                if (decode(raw_to_restore, chars_to_restore)) {
+                    for (char32_t ch : chars_to_restore) {
+                        auto step = encode(std::u32string_view(&ch, 1));
+                        auto status = vime_type(s, step.data(), step.size());
+                        if (status != VIME_OK) return status;
+                    }
+                } else {
+                    auto status = vime_type(s, raw_to_restore.data(), raw_to_restore.size());
+                    if (status != VIME_OK) return status;
+                }
+            } else {
+                auto status = vime_restore(s, revision, decoder_commit.c_str());
+                if (status != VIME_OK) return status;
+            }
             if (active() == 3) edits.direct(s);
             else {
                 std::u32string chars;
@@ -2628,6 +2685,7 @@ struct vime_host {
             chinese_tail.clear();
             decoder_commit.clear();
             last_reading.clear();
+            overlay_undo_raw.clear();
             commit_matches = false;
             next_suggestions.clear();
             suggestion_revision = 0;
@@ -2703,6 +2761,13 @@ struct vime_host {
             } else confirm(edits);
             return VIME_OK;
         }
+        if (cmd == "confirmUnit") {
+            if (!composing() && !tail.active()) return VIME_OK;
+            if (active() == 1 && !english_overlay && !tail.active()) return commit_japanese_unit(edits);
+            confirm(edits);
+            if (english_overlay && !composing() && !tail.active()) return enter_english_session();
+            return VIME_OK;
+        }
         if (cmd == "confirm" || cmd == "insertLiteral") {
             confirm(edits);
             if (cmd == "insertLiteral") {
@@ -2740,6 +2805,7 @@ struct vime_host {
             // old keyboard kept its 原文 button while still composing.
             reconverted = false;
             last_reading.clear();
+            overlay_undo_raw.clear();
             commit_matches = false;
         }
         if (cmd == "type") {
@@ -2768,6 +2834,7 @@ struct vime_host {
                 grid_count = 0;
                 return VIME_OK;
             }
+            if (active() == 1 && ranged(s)) vime_set_range(s, 0);
             if (shows_pinyin_letters(s)) {
                 std::u32string chars;
                 if (decode(japanese_all_raw_keys(s), chars) && chars.size() > 1) {
@@ -2954,6 +3021,17 @@ struct vime_host {
                 if (!entry.ruby.empty()) item += ",\"ruby\":" + quote(entry.ruby);
                 if (!entry.orig_reading.empty()) item += ",\"originalReading\":" + quote(entry.orig_reading);
                 if (!entry.sugg_reading.empty()) item += ",\"suggestedReading\":" + quote(entry.sugg_reading);
+                if (entry.corr_meta) {
+                    item += ",\"correctionKind\":" + quote(entry.corr_meta->kind);
+                    if (!entry.corr_meta->roman.empty())
+                        item += ",\"correctedRoman\":" + quote(entry.corr_meta->roman);
+                    item += ",\"correctionOffset\":" + std::to_string(entry.corr_meta->range_offset)
+                        + ",\"correctionLength\":" + std::to_string(entry.corr_meta->range_length);
+                    if (entry.corr_meta->roman_unit) item += ",\"correctionRomanUnit\":true";
+                    char cost_buf[32];
+                    std::snprintf(cost_buf, sizeof(cost_buf), "%.4g", entry.corr_meta->error_cost);
+                    item += ",\"correctionCost\":" + std::string(cost_buf);
+                }
                 const bool can_live = idx == 0 && !show_pinyin_raw && converts_live();
                 const bool shown = highlighted ? *highlighted == idx :
                     can_live && (ranged(s) || is_live_candidate(entry, ja_keys));
@@ -3147,11 +3225,17 @@ vime_status vime::rank_input(vime_host *host, uint64_t expected, uint32_t budget
     if (job.language == VIME_JA) {
         job.reading = item.reading;
         std::erase(job.reading, ' ');
+        job.reading = vime_host::hiragana_of(job.reading);
     }
     for (uint32_t i = 0; i < batch.count; ++i) {
         if (vime_candidate_at(s, i, &item) != VIME_OK || item.revision != batch.revision ||
             item.consumed != batch.consumed) return VIME_STALE;
-        job.candidates.emplace_back(item.text);
+        if (job.language == VIME_ZH && host->traditional) {
+            auto simp = convert_script(host->dict.get(), item.text, VIME_SIMPLIFIED);
+            job.candidates.emplace_back(simp.empty() ? std::string(item.text) : std::move(simp));
+        } else {
+            job.candidates.emplace_back(item.text);
+        }
     }
     out = std::move(job);
     return VIME_OK;

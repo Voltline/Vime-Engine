@@ -943,7 +943,7 @@ std::vector<std::pair<JapaneseChoice, uint32_t>> pinyin_prefix_choices(const Dic
         auto prefix = std::string_view(normalized).substr(0, len);
         std::vector<JapaneseChoice> matches;
         dict.lookup(jpinyin, prefix, false, false, [&](const Word &word) {
-            if (!pinyin_context && word.text.size() < 6) return true;
+            if (word.text.size() < 6) return true;
             if (std::any_of(matches.begin(), matches.end(), [&](const auto &m) { return m.text == word.text; }))
                 return true;
             matches.push_back({std::string(word.text), std::string(word.reading), VIME_PINYIN_KANJI,
@@ -1029,6 +1029,11 @@ struct CorrectionVariant {
     uint32_t edit_count = 1;
     double priority = 0.0;
     size_t order = 0;
+    std::string roman{};
+    std::string kind{"phonetic"};
+    uint32_t range_offset = 0;
+    uint32_t range_length = 0;
+    bool roman_unit = false;
 };
 
 struct CorrectionLexicalEntry {
@@ -1081,8 +1086,9 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 if (s.flags == VIME_LEARNED) {
                     const uint32_t count = s.cost < 1001 ? 1001u - s.cost : 1u;
                     const uint32_t boost = std::min<uint32_t>(4200u, 3000u + count * 400u);
-                    const uint32_t effective = best == UINT32_MAX ? UINT32_MAX
-                                                                : std::max<uint32_t>(200u, best > boost ? best - boost : 200u);
+                    const uint32_t base = best == UINT32_MAX ? 4200u : best;
+                    const uint32_t effective = std::max<uint32_t>(best == UINT32_MAX ? 400u : 200u,
+                                                                 base > boost ? base - boost : 200u);
                     if (effective < best) best = effective;
                 } else if (s.flags == VIME_REGISTERED && best > 2200u) {
                     best = 2200u;
@@ -1153,7 +1159,10 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
     std::vector<CorrectionVariant> variants;
     constexpr size_t max_variants = 768;
 
-    auto push_kana_variant = [&](std::u32string var_kana, double error_cost, uint32_t edit_count) {
+    auto push_kana_variant = [&](std::u32string var_kana, double error_cost, uint32_t edit_count,
+                                 std::string roman = {}, std::string kind = "phonetic",
+                                 uint32_t range_offset = 0, uint32_t range_length = 0,
+                                 bool roman_unit = false) {
         if (variants.size() >= max_variants || var_kana.size() < 2 || var_kana.size() > 40) return;
         for (char32_t c : var_kana) {
             if (c < 128) return;
@@ -1161,15 +1170,19 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         std::string utf8 = encode(var_kana);
         if (!seen.insert(utf8).second) return;
         const double prio = score_variant_priority(var_kana, utf8, error_cost);
-        variants.push_back({std::move(var_kana), std::move(utf8), error_cost, edit_count, prio, variants.size()});
+        variants.push_back({std::move(var_kana), std::move(utf8), error_cost, edit_count, prio, variants.size(),
+                            std::move(roman), std::move(kind), range_offset, range_length, roman_unit});
     };
 
-    auto push_roman_variant = [&](std::u32string edited_keys, double error_cost) {
+    auto push_roman_variant = [&](std::u32string edited_keys, double error_cost, std::string kind,
+                                  uint32_t range_offset, uint32_t range_length) {
         if (variants.size() >= max_variants) return;
         KanaInput cand;
         cand.keys = std::move(edited_keys);
         if (!transcribe(cand, true)) return;
-        push_kana_variant(std::move(cand.kana), error_cost, 1);
+        const std::string roman = encode(cand.keys);
+        push_kana_variant(std::move(cand.kana), error_cost, 1, roman, std::move(kind),
+                          range_offset, range_length, true);
     };
 
     // 1. Single-kana sound group substitutions (voicing, semi-voicing, small kana).
@@ -1182,7 +1195,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 for (char32_t next : group) {
                     if (next == old) continue;
                     mutated[i] = next;
-                    push_kana_variant(mutated, correction_sound_cost(old, next), 1);
+                    push_kana_variant(mutated, correction_sound_cost(old, next), 1, {}, "phonetic",
+                                      uint32_t(i), 1u, false);
                 }
             }
             mutated[i] = old;
@@ -1203,7 +1217,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         if (stray_l.size() > 1) {
             std::u32string edited = input.keys;
             for (size_t idx : stray_l) edited[idx] = U'ー';
-            push_roman_variant(std::move(edited), 0.8 * double(stray_l.size()));
+            push_roman_variant(std::move(edited), 0.8 * double(stray_l.size()), "neighboringKey",
+                               uint32_t(stray_l.front()), uint32_t(stray_l.back() - stray_l.front() + 1));
         }
         if (input.kana.size() > 2) {
             for (size_t i = 0; i < roman_indices.size(); ++i) {
@@ -1213,11 +1228,11 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                                       (i + 1 < roman_indices.size() && input.keys[roman_indices[i + 1]] == c);
                 std::u32string del = input.keys;
                 del.erase(idx, 1);
-                push_roman_variant(std::move(del), repeated ? 0.7 : 1.5);
+                push_roman_variant(std::move(del), repeated ? 0.7 : 1.5, "extraLetter", uint32_t(idx), 1u);
                 if (i + 1 < roman_indices.size() && roman_indices[i + 1] == idx + 1 && input.keys[idx + 1] != c) {
                     std::u32string swapped = input.keys;
                     std::swap(swapped[idx], swapped[idx + 1]);
-                    push_roman_variant(std::move(swapped), 1.05);
+                    push_roman_variant(std::move(swapped), 1.05, "transposition", uint32_t(idx), 2u);
                 }
             }
         }
@@ -1232,7 +1247,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
             if (c == U'l') {
                 std::u32string rep = input.keys;
                 rep[idx] = U'ー';
-                push_roman_variant(std::move(rep), 0.8);
+                push_roman_variant(std::move(rep), 0.8, "neighboringKey", uint32_t(idx), 1u);
             }
             const char32_t prev = idx > 0 ? key_at(idx - 1) : 0;
             const char32_t next = key_at(idx + 1);
@@ -1242,7 +1257,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 std::u32string rep = input.keys;
                 rep[idx] = alt;
                 const bool both_vowels = c_vowel && is_aiueon(alt) && alt != U'n';
-                push_roman_variant(std::move(rep), dist + (both_vowels ? -0.1 : 0.1));
+                push_roman_variant(std::move(rep), dist + (both_vowels ? -0.1 : 0.1), "neighboringKey",
+                                   uint32_t(idx), 1u);
             }
         }
         if (input.kana.size() > 2) {
@@ -1258,7 +1274,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                     if (!fits_roman_edit(ins, prev, next)) continue;
                     std::u32string added = input.keys;
                     added.insert(pt, 1, ins);
-                    push_roman_variant(std::move(added), cost);
+                    push_roman_variant(std::move(added), cost, "missingLetter", uint32_t(pt), 0u);
                 }
             }
         }
@@ -1300,7 +1316,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                             return v.priority < p;
                         });
                         if (size_t(insert_at - pair_beam.begin()) < max_pairs) {
-                            pair_beam.insert(insert_at, {paired, std::move(utf8), cost, 2, prio, 0});
+                            pair_beam.insert(insert_at, {paired, std::move(utf8), cost, 2, prio, 0, {},
+                                                         "phonetic", uint32_t(i), uint32_t(j - i + 1), false});
                             if (pair_beam.size() > max_pairs) pair_beam.pop_back();
                         }
                     }
@@ -1328,6 +1345,7 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         std::string reading;
         uint32_t cost;
         bool leads;
+        JapaneseCorrectionMeta meta;
     };
     std::vector<Admitted> admitted;
     std::unordered_set<std::string> admitted_readings;
@@ -1354,14 +1372,14 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 const std::string sub = encode(std::u32string_view(v.kana).substr(start - 1, end - start + 1));
 
                 std::vector<CorrectionLexicalEntry> entries;
-                std::unordered_map<std::string, uint32_t> learned_counts;
+                std::unordered_map<std::string, std::pair<uint32_t, bool>> learned_counts;
                 std::unordered_map<std::string, bool> registered_texts;
                 if (store) {
                     for (const auto &s : store->query(VIME_JA, sub)) {
                         if (s.flags == VIME_LEARNED) {
                             const uint32_t count = s.cost < 1001 ? 1001u - s.cost : 1u;
                             auto &slot = learned_counts[s.text];
-                            slot = std::max(slot, count);
+                            slot.first = std::max(slot.first, count);
                         } else if (s.flags == VIME_REGISTERED) {
                             registered_texts[s.text] = false;
                         }
@@ -1371,7 +1389,8 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                     uint32_t boosted = word.cost;
                     bool learned_hit = false;
                     if (auto lit = learned_counts.find(std::string(word.text)); lit != learned_counts.end()) {
-                        const uint32_t boost = std::min<uint32_t>(4200u, 3000u + lit->second * 400u);
+                        lit->second.second = true;
+                        const uint32_t boost = std::min<uint32_t>(4200u, 3000u + lit->second.first * 400u);
                         boosted = std::max<uint32_t>(200u, word.cost > boost ? word.cost - boost : 200u);
                         learned_hit = true;
                     }
@@ -1381,8 +1400,18 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                                        learned_hit});
                     return true;
                 });
+                for (const auto &[learned_text, info] : learned_counts) {
+                    if (info.second) continue;
+                    const uint32_t boost = std::min<uint32_t>(4200u, 3000u + info.first * 400u);
+                    const uint32_t bcost = std::max<uint32_t>(400u, 4200u > boost ? 4200u - boost : 400u);
+                    entries.push_back({learned_text, 3000u, bcost, 0, 0, true});
+                }
                 for (const auto &[reg_text, already] : registered_texts) {
                     if (!already) entries.push_back({reg_text, 2500u, 2500u, 0, 0, false});
+                }
+                if (end == start && entries.empty() &&
+                    (japanese_symbol(v.kana[start - 1]) || japanese_digit(v.kana[start - 1]))) {
+                    entries.push_back({sub, 500u, 500u, 0, 0, false});
                 }
                 for (const auto &e : entries) {
                     for (const auto &pref : prefixes) {
@@ -1436,7 +1465,9 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
                 const bool leads = (!has_exact_lexical) ||
                                    (cand.has_learned_boost && base_quality > original_quality + 1.0 &&
                                     score > original_quality + 2.0);
-                admitted.push_back({score, cand.text, v.reading, cand.boosted_cost, leads});
+                admitted.push_back({score, cand.text, v.reading, cand.boosted_cost, leads,
+                                    {v.reading, v.roman, v.kind, v.range_offset, v.range_length,
+                                     v.roman_unit, v.error_cost}});
                 admitted_readings.insert(v.reading);
             }
         }
@@ -1455,10 +1486,10 @@ std::vector<JapaneseCorrection> japanese_corrections(const Dictionary &dict, con
         if (!emitted_readings.contains(a.reading) && emitted_readings.size() >= 2) continue;
         emitted_readings.insert(a.reading);
         if (emitted_text.insert(a.text).second)
-            results.push_back({a.text, a.reading, a.cost, a.leads});
+            results.push_back({a.text, a.reading, a.cost, a.leads, a.meta});
         if (results.size() >= 4) break;
         if (a.text != a.reading && emitted_text.insert(a.reading).second)
-            results.push_back({a.reading, a.reading, a.cost + 2000u, false});
+            results.push_back({a.reading, a.reading, a.cost + 2000u, false, a.meta});
     }
     return results;
 }

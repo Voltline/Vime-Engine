@@ -5,6 +5,7 @@
 #include "english.hpp"
 
 namespace vime {
+struct JapaneseCorrectionMeta;
 std::string normalize_pinyin(const vime_dictionary *dictionary, std::string_view input);
 struct DeleteHistory;
 std::shared_ptr<DeleteHistory> begin_steps(vime_session *session);
@@ -45,4 +46,5 @@ vime_status backspace_nine_key_tail(vime_session *session);
 std::vector<std::string> exact_emoji(const vime_dictionary *dictionary, std::string_view key, size_t limit);
 using PersonalFilter = std::function<bool(std::string_view text, uint32_t flags, bool prefix_match)>;
 void set_personal_filter(vime_session *session, PersonalFilter filter);
+const JapaneseCorrectionMeta *japanese_correction_meta(const vime_session *session, std::string_view reading);
 }

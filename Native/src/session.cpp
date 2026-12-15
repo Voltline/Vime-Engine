@@ -237,7 +237,9 @@ struct Composition {
     std::vector<Path> choices;
     // Kept with the composition so restoring a selection also restores its scope.
     std::vector<Path> scoped_choices;
-    std::vector<std::pair<Path, uint32_t>> jpinyin_prefixes;
+    std::vector<Path> jpinyin_prefix_paths;
+    uint32_t jpinyin_prefix_consumed = 0;
+    mutable std::vector<JapaneseCorrectionMeta> ja_corr_meta;
     bool pinyin_context = false;
     uint32_t date = 0;
     size_t input_size() const { return japanese ? japanese->keys.size() : size(); }
@@ -820,7 +822,8 @@ struct Composition {
         // A lone, unmatched kana in a contracted range remains unconvertible.
         if (end == 1 && end < input.kana.size() && visible.empty() && !japanese_digit(input.kana[0]))
             return visible;
-        for (auto &extra : supplemental_prefix(dictionary, input, input.ends[end], options, date,
+        const uint32_t sup_options = end == input.kana.size() ? options : (options & ~uint32_t(VIME_PINYIN_KANJI));
+        for (auto &extra : supplemental_prefix(dictionary, input, input.ends[end], sup_options, date,
                                                end == input.kana.size() ? pinyin_context : false)) {
             if (std::any_of(visible.begin(), visible.end(), [&](const auto &item) {
                 return item.text == extra.text;
@@ -853,18 +856,25 @@ struct Composition {
             const double norm = double(std::max<size_t>(3, input.kana.size()));
             const double original_quality = has_exact_lexical ? (-double(best_exact_cost) / 500.0) / norm : -8.0;
             auto corrs = japanese_corrections(dictionary, input, has_exact_lexical, original_quality, store);
+            ja_corr_meta.clear();
             size_t lead_pos = 0;
             size_t tail_pos = std::min<size_t>(1, visible.size());
             for (auto &corr : corrs) {
                 if (std::any_of(visible.begin(), visible.end(), [&](const Path &p) {
                         return p.text == corr.text;
                     })) continue;
+                if (std::none_of(ja_corr_meta.begin(), ja_corr_meta.end(), [&](const auto &m) {
+                        return m.reading == corr.meta.reading;
+                    }))
+                    ja_corr_meta.push_back(corr.meta);
                 const size_t pos = corr.leads ? lead_pos++ : std::min(std::max(tail_pos, lead_pos), visible.size());
                 if (corr.leads) tail_pos = std::max(tail_pos + 1, lead_pos);
                 else tail_pos = pos + 1;
                 visible.insert(visible.begin() + std::min(pos, visible.size()),
                                Path{corr.cost, std::move(corr.text), std::move(corr.reading), VIME_SPELLING});
             }
+        } else if (end == input.kana.size()) {
+            ja_corr_meta.clear();
         }
         return visible;
     }
@@ -895,15 +905,18 @@ struct Composition {
             for (size_t i = common; i < next.kana.size(); ++i)
                 extend(dictionary, VIME_JA, next.kana[i], &next, store);
             choices = japanese_choices(dictionary, next, size(), store);
+            if (!choices.empty() && (choices[0].flags & VIME_PINYIN_KANJI)) pinyin_context = true;
             scoped_choices.clear();
-            jpinyin_prefixes.clear();
+            jpinyin_prefix_paths.clear();
+            jpinyin_prefix_consumed = 0;
             const bool has_full_pinyin = std::any_of(choices.begin(), choices.end(), [](const Path &p) {
                 return (p.flags & VIME_PINYIN_KANJI) != 0;
             });
             if (!has_full_pinyin) {
                 for (auto &[item, len] : pinyin_prefix_choices(dictionary, next, options, pinyin_context)) {
-                    jpinyin_prefixes.emplace_back(
-                        Path{item.cost, std::move(item.text), std::move(item.reading), item.flags}, len);
+                    jpinyin_prefix_consumed = len;
+                    jpinyin_prefix_paths.push_back(
+                        Path{item.cost, std::move(item.text), std::move(item.reading), item.flags});
                 }
             }
         } catch (...) {
@@ -1206,6 +1219,10 @@ struct vime_session {
         }
         if (!limit) return;
         if (composition.japanese) {
+            if (!range && !composition.jpinyin_prefix_paths.empty() &&
+                composition.jpinyin_prefix_consumed <= limit) {
+                if (callback(composition.jpinyin_prefix_paths, composition.jpinyin_prefix_consumed)) return;
+            }
             for (size_t i = composition.size(); i; --i) {
                 auto consumed = composition.japanese->ends[i];
                 if (!consumed || consumed > limit || (range && consumed != limit)) continue;
@@ -1228,11 +1245,6 @@ struct vime_session {
                     if (const auto &more = japanese_homophones(i, paths, false);
                         !more.empty() && callback(more, consumed))
                         return;
-                }
-                if (i == composition.size() && !range) {
-                    for (const auto &[path, pconsumed] : composition.jpinyin_prefixes) {
-                        if (pconsumed <= limit && callback(std::span<const Path>(&path, 1), pconsumed)) return;
-                    }
                 }
                 if (range) return;
             }
@@ -1422,7 +1434,8 @@ struct vime_session {
         }
         if (personalized.empty() && tentative_oov.empty()) return;
         base([&](const auto &paths, uint32_t length) {
-            if (length == n) for (const auto &path : paths) add(path);
+            if (length != n) return false;
+            for (const auto &path : paths) add(path);
             return true;
         });
         for (auto &word : tentative_oov)
@@ -2185,6 +2198,13 @@ uint32_t vime::japanese_active_keys(const vime_session *s) {
     return s->range ? s->range : uint32_t(s->composition.japanese->keys.size());
 }
 
+const JapaneseCorrectionMeta *vime::japanese_correction_meta(const vime_session *s, std::string_view reading) {
+    if (!s || reading.empty()) return nullptr;
+    for (const auto &meta : s->composition.ja_corr_meta)
+        if (meta.reading == reading) return &meta;
+    return nullptr;
+}
+
 vime_status vime::update_live_options(vime_session *s, uint32_t flags) {
     if (!s) return VIME_INVALID_ARGUMENT;
     s->composition.options = flags;
@@ -2631,7 +2651,9 @@ void vime_reset(vime_session *session) {
     session->composition.japanese.reset();
     session->composition.choices.clear();
     session->composition.scoped_choices.clear();
-    session->composition.jpinyin_prefixes.clear();
+    session->composition.jpinyin_prefix_paths.clear();
+    session->composition.jpinyin_prefix_consumed = 0;
+    session->composition.ja_corr_meta.clear();
     session->composition.pinyin_context = false;
     session->composition.frames.resize(1);
     session->composition.raw.clear();
@@ -2936,6 +2958,7 @@ vime_status vime_rank_begin(vime_session *s, uint32_t limit, uint32_t budget_us,
     if (s->composition.cursor() != s->composition.input_size()) return VIME_UNSUPPORTED;
     s->visit([&](const auto &paths, uint32_t keys) {
         if (paths.empty()) return false;
+        if (s->composition.japanese && keys < s->composition.input_size()) return true;
         if (paths.size() >= 2)
             *batch = {s->revision, std::min(limit, uint32_t(paths.size())), keys};
         return true;
@@ -2968,10 +2991,12 @@ vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *
             return true;
         });
         if (ordered.size() < count) return VIME_STALE;
+        const uint32_t pinned = VIME_CALENDAR | VIME_REGISTERED | VIME_SHORTCUT | VIME_LEARNED | VIME_LITERAL |
+                                (chinese_layout(s->language) ? VIME_MIXED_ENGLISH : 0u);
         std::vector<Path> movable;
         movable.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
-            if (ordered[i].flags & VIME_CALENDAR) continue;
+            if (ordered[i].flags & pinned) continue;
             auto item = ordered[i];
             item.cost = uint32_t(std::clamp<int64_t>(int64_t(item.cost) + adjustments[i], 0, UINT32_MAX));
             movable.push_back(std::move(item));
@@ -2980,7 +3005,7 @@ vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *
                          [](const Path &a, const Path &b) { return a.cost < b.cost; });
         size_t cursor = 0;
         for (uint32_t i = 0; i < count; ++i) {
-            if (ordered[i].flags & VIME_CALENDAR) continue;
+            if (ordered[i].flags & pinned) continue;
             ordered[i] = std::move(movable[cursor++]);
         }
         if (Clock::now() >= rank.deadline) return VIME_STALE;
@@ -3002,6 +3027,7 @@ void vime_trim(vime_session *s) {
     if (buffer.prefix_frames.empty()) std::vector<Frame>().swap(buffer.prefix_frames);
     if (buffer.choices.empty()) std::vector<Path>().swap(buffer.choices);
     if (buffer.scoped_choices.empty()) std::vector<Path>().swap(buffer.scoped_choices);
+    if (buffer.jpinyin_prefix_paths.empty()) std::vector<Path>().swap(buffer.jpinyin_prefix_paths);
     if (buffer.locks.empty()) std::vector<Composition::Lock>().swap(buffer.locks);
     if (!buffer.size() && !buffer.caret && !buffer.japanese && !buffer.english && !buffer.hangul)
         guarded([&] {
@@ -3086,7 +3112,11 @@ vime_status vime_select(vime_session *session, uint64_t revision, uint32_t index
         if (old.english) edit.emplace(vime_session::DirectEdit{old.english->prefix, text});
         std::optional<PersonalKey> selection;
         const bool has_prefix = old.caret && !old.caret->prefix.empty();
-        if (session->store && consumed && !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) &&
+        const bool ja_ineligible = old.japanese &&
+            ((path->flags & (VIME_LITERAL | VIME_COMPLETION | VIME_MIXED_ENGLISH)) ||
+             ((path->flags & VIME_SPELLING) && path->text == path->reading));
+        if (session->store && consumed && !ja_ineligible &&
+            !(old.hangul && (path->flags & VIME_MIXED_ENGLISH)) &&
             !(path->flags & (VIME_CALENDAR | VIME_SHORTCUT | VIME_PINYIN_KANJI)) &&
             (!(path->flags & VIME_REGISTERED) || old.japanese) &&
             (!has_prefix || old.held_word)) {

@@ -3,6 +3,7 @@
 #include "exclusions.hpp"
 #include "android_commands.hpp"
 #include "presentation.hpp"
+#include "rank.hpp"
 #include "special.hpp"
 #include <chrono>
 #include <cstdlib>
@@ -24,6 +25,7 @@ static void test_cross_layer_seams(const std::string &dictc_path);
 static void test_wave1_p0(const std::string &dictc_path);
 static void test_wave2_a(const std::string &dictc_path);
 static void test_wave2_b(const std::string &dictc_path);
+static void test_wave2_c(const std::string &dictc_path);
 
 static uint64_t revision(const std::string &json) {
     constexpr std::string_view token = "\"revision\":";
@@ -969,6 +971,7 @@ int main(int argc, char **argv) {
     test_wave1_p0(dictc);
     test_wave2_a(dictc);
     test_wave2_b(dictc);
+    test_wave2_c(dictc);
 }
 
 static uint64_t json_u64(const std::string &json, std::string_view key) {
@@ -2153,4 +2156,165 @@ static void test_wave2_b(const std::string &dictc_path) {
     send("type", "iph");
     CHECK(contains(send("state"), "\"text\":\"iPhone\""));
     send("toggleEnglish");
+}
+
+static void test_wave2_c(const std::string &dictc_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_wave2c_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{dir};
+
+    const fs::path tsv = dir / "wave2c.tsv";
+    const fs::path vdict = dir / "wave2c.vdict";
+    {
+        std::ofstream out(tsv);
+        out << "zh\txue\t学\t1\n"
+            << "zh\txue\t穴\t2\n"
+            << "zh\tguo\t国\t1\n"
+            << "s2t\t学\t學\t0\n"
+            << "s2t\t国\t國\t0\n"
+            << "t2s\t學\t学\t0\n"
+            << "t2s\t國\t国\t0\n"
+            << "ja\tにほんご\t日本語\t1\n"
+            << "ja\tです\tです\t1\n"
+            << "ja\tかぞく\t家族\t1\n"
+            << "ja\tかな\t仮名\t1\n"
+            << "ja\tかな\tかな\t4\n"
+            << "ja\tへんかん\t変換\t1\n"
+            << "jpinyin\tけんさ\t検査\t1000\tjiancha\n"
+            << "jpinyin\tけいざい\t経済\t1000\tjingji\n"
+            << "jpinyin\tもんだい\t問題\t1000\twenti\n"
+            << "jpinyin\tごんし\t公私\t1000\tgongsi\n";
+    }
+    {
+        std::ofstream ff(dir / "PinyinFalseFriends.tsv");
+        ff << "公私\t私事\t会社\tかいしゃ\n";
+    }
+    {
+        std::ofstream ke(dir / "KatakanaEnglish.tsv");
+        ke << "T\ttaxi\tタクシー\n"
+           << "H\tタクシー\t英語: taxi\n";
+    }
+    const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
+    CHECK(std::system(cmd.c_str()) == 0);
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open(vdict.string().c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, 0);
+        CHECK(raw);
+        std::string json(raw);
+        if (!json.starts_with("{\"status\":0,"))
+            std::cerr << action << " " << arg << " -> " << json.substr(0, 300) << '\n';
+        CHECK(json.starts_with("{\"status\":0,"));
+        return json;
+    };
+    auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+    auto candidate_index = [](const std::string &json, std::string_view needle) -> int {
+        const auto pos = json.find("\"candidates\":[");
+        if (pos == json.npos) return -1;
+        const auto end = json.find("],\"syllables\"", pos);
+        const std::string_view slice = end == json.npos ? std::string_view(json).substr(pos)
+                                                        : std::string_view(json).substr(pos, end - pos);
+        const std::string pat = "\"text\":\"" + std::string(needle) + "\"";
+        const auto hit = slice.find(pat);
+        if (hit == slice.npos) return -1;
+        int idx = 0;
+        for (size_t p = 0; (p = slice.find("\"text\":\"", p)) < hit; p += 8) ++idx;
+        return idx;
+    };
+
+    send("startInput");
+    send("privateInput", "", 0);
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI | VIME_PREF_KATAKANA | VIME_PREF_TRADITIONAL);
+
+    // DIFF-066: rank_input converts Traditional Chinese candidates to Simplified and Japanese reading to Hiragana.
+    send("setMode", "", 0, 0);
+    auto zh_xue = send("type", "xue");
+    CHECK(contains(zh_xue, "\"text\":\"學\""));
+    vime::RankInput zh_job;
+    CHECK(vime::rank_input(host.get(), 0, 1000000, zh_job) == VIME_OK);
+    CHECK(zh_job.candidates.size() >= 2 && zh_job.candidates[0] == "学");
+    send("clearComposition");
+
+    send("setMode", "", 1, 0);
+    send("togglePrimaryVariant"); // ア
+    send("type", "kana");
+    vime::RankInput ja_job;
+    CHECK(vime::rank_input(host.get(), 0, 1000000, ja_job) == VIME_OK);
+    CHECK(ja_job.reading == "かな");
+    send("clearComposition");
+    send("togglePrimaryVariant"); // あ
+
+    // J5 & J6: Tier-A jpinyin prefix leads at index 0; narrowed range hides pinyin lookup; backspace clears range then drops 1 letter.
+    auto jj = send("type", "jingjiwenti");
+    CHECK(contains(jj, "\"candidates\":[{\"text\":\"経済\",\"reading\":\"けいざい\",\"consumed\":6"));
+    auto jj_rng = send("setRange", "", 4);
+    CHECK(!contains(jj_rng, "\"text\":\"経済\""));
+    send("clearComposition");
+    for (char ch : std::string_view("jiancha")) {
+        char buf[2]{ch, 0};
+        send("type", buf);
+    }
+    send("adjustRange", "", -1);
+    auto jc_bs = send("backspace");
+    CHECK(contains(jc_bs, "\"preedit\":\"jianch\""));
+    send("clearComposition");
+
+    // J7: confirmUnit commits only active segment while confirm commits entire remaining composition.
+    send("type", "kanahenkann");
+    send("adjustRange", "", -1);
+    auto unit_ok = send("confirmUnit");
+    CHECK(contains(unit_ok, "\"edits\":[{\"insert\":\"仮名\"}]") && contains(unit_ok, "\"composing\":true") &&
+          contains(unit_ok, "\"preedit\":\"へんかん\""));
+    auto unit_rest = send("confirm");
+    CHECK(contains(unit_rest, "\"edits\":[{\"insert\":\"へんかん\"}]") && contains(unit_rest, "\"composing\":false"));
+
+    // J8: correction metadata JSON + Katakana mode kana typo fallback surface & ordering.
+    auto dedu = send("type", "dedu");
+    CHECK(contains(dedu, "\"correction\":true") && contains(dedu, "\"correctionKind\":\"neighboringKey\"") &&
+          contains(dedu, "\"correctedRoman\":\"desu\"") && contains(dedu, "\"correctionOffset\":2") &&
+          contains(dedu, "\"correctionLength\":1") && contains(dedu, "\"correctionRomanUnit\":true"));
+    send("clearComposition");
+    send("togglePrimaryVariant"); // ア
+    auto gaz = send("type", "gazogu");
+    CHECK(contains(gaz, "\"text\":\"カゾク\"") && contains(gaz, "\"correction\":true"));
+    CHECK(gaz.find("\"text\":\"ガゾグ\"") < gaz.find("\"text\":\"カゾク\""));
+    int kz_idx = candidate_index(gaz, "カゾク");
+    CHECK(kz_idx >= 0);
+    CHECK(contains(send("select", "", kz_idx), "\"insert\":\"カゾク\""));
+    send("togglePrimaryVariant"); // あ
+
+    // J10: unchanged literal kana omits reconvert, whereas false-friend equivalent & KatakanaEnglish overlays preserve reconvertCommit.
+    auto nhg = send("type", "nihongo");
+    int lit_idx = candidate_index(nhg, "にほんご");
+    CHECK(lit_idx >= 0);
+    auto lit_sel = send("select", "", lit_idx);
+    CHECK(contains(lit_sel, "\"insert\":\"にほんご\"") && !contains(lit_sel, "\"reconvert\""));
+
+    auto gs = send("type", "gongsi");
+    int eq_idx = candidate_index(gs, "会社");
+    CHECK(eq_idx >= 0);
+    auto eq_sel = send("select", "", eq_idx);
+    CHECK(contains(eq_sel, "\"insert\":\"会社\"") && contains(eq_sel, "\"reconvert\":\"ごんgし\"") &&
+          !contains(eq_sel, "\"learningRevision\""));
+    send("setLeftContext", "会社");
+    auto eq_rc = send("reconvertCommit");
+    CHECK(contains(eq_rc, "\"edits\":[{\"delete\":2}]") && contains(eq_rc, "\"composing\":true") &&
+          contains(eq_rc, "\"preedit\":\"gongsi\""));
+    send("clearComposition");
+
+    auto tx = send("type", "taxi");
+    int tx_idx = candidate_index(tx, "タクシー");
+    CHECK(tx_idx >= 0);
+    auto tx_sel = send("select", "", tx_idx);
+    CHECK(contains(tx_sel, "\"insert\":\"タクシー\"") && contains(tx_sel, "\"reconvert\""));
+    send("setLeftContext", "タクシー");
+    auto tx_rc = send("reconvertCommit");
+    CHECK(contains(tx_rc, "\"edits\":[{\"delete\":4}]") && contains(tx_rc, "\"composing\":true"));
+    send("clearComposition");
 }
