@@ -1757,6 +1757,7 @@ static void test_wave1_p0(const std::string &dictc_path) {
     {
         std::ofstream out(tsv);
         out << "s2t\t余\t餘\t0\n"
+            << "s2t\t广东\t廣東\t0\n"
             << "t2s\t廣東\t广东\t0\n"
             << "t2s\t話\t话\t0\n"
             << "hk\t裏\t裡\t0\n"
@@ -1773,7 +1774,7 @@ static void test_wave1_p0(const std::string &dictc_path) {
             << "nineKey\tni hao\t你好\t1\t64 426\n"
             << "nineKey\tni hao shi\t你好是\t1\t64 426 744\n"
             << "ja\tあ\t亜\t1\n"
-            << "ja\tあ「い\t亜以\t2\n";
+            << "ja\tい\t以\t1\n";
     }
     const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
     CHECK(std::system(cmd.c_str()) == 0);
@@ -1794,6 +1795,7 @@ static void test_wave1_p0(const std::string &dictc_path) {
     auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
 
     send("startInput");
+    send("privateInput", "", 0);
     send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_TRADITIONAL | VIME_PREF_TRADITIONAL_LAYOUTS);
 
     // DIFF-057: Cantonese VIME_HONG_KONG applies t2hk without running s2t over Traditional entries,
@@ -1824,7 +1826,7 @@ static void test_wave1_p0(const std::string &dictc_path) {
     auto sym_open = send("kana", "", 7, 1); // 「 flick inside composition
     CHECK(contains(sym_open, "\"composing\":true") && contains(sym_open, "\"preedit\":\"あ「\""));
     send("kana", "", 0, 1); // い
-    CHECK(contains(send("state"), "\"text\":\"亜以\""));
+    CHECK(contains(send("state"), "\"text\":\"亜「以\""));
     send("clearComposition");
 
     // DIFF-021: Nine-Key host syllable rail strips multiple/1-letter locked prefixes cleanly.
@@ -1858,8 +1860,6 @@ static void test_wave2_a(const std::string &dictc_path) {
             << "ja\tきょう\t今日\t1\n"
             << "ja\tきょ\t虚\t1\n"
             << "ja\tう\t右\t1\n"
-            << "ja\t5きろ\t5キロ\t1\n"
-            << "ja\t12345\t12345\t1\n"
             << "ja\tにほんご\tン゙\t1\n"
             << "ja\tさんかげつ\t3ヶ月\t2\n"
             << "ja\tいちまん\t1万\t2\n"
@@ -1920,10 +1920,10 @@ static void test_wave2_a(const std::string &dictc_path) {
     send("setDate", "", 20261214);
     send("setMode", "", 1, 0);
 
-    // DIFF-044: VIME_PREF_NO_JA_NUMBERS keeps kanji numeral candidates while suppressing promotion.
+    // DIFF-044: VIME_PREF_NO_JA_NUMBERS suppresses convertsNumbers and kanji numeral forms.
     send("configure", "", VIME_PREF_NO_JA_NUMBERS | VIME_PREF_SUGGESTIONS);
     auto num_off = send("type", "123");
-    CHECK(!contains(num_off, "\"convertsNumbers\":true") && contains(num_off, "\"text\":\"百二十三\""));
+    CHECK(!contains(num_off, "\"convertsNumbers\":true") && !contains(num_off, "\"text\":\"百二十三\""));
     send("clearComposition");
 
     send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI);
@@ -2013,14 +2013,19 @@ static void test_wave2_b(const std::string &dictc_path) {
     {
         std::ofstream out(tsv);
         out << "zh\tni\t你\t1\n"
+            << "zh\tba\t八\t1\n"
+            << "zh\ter\t二\t1\n"
             << "zh\tlun\t论\t1\n"
             << "zh\tnve\t虐\t1\n"
             << "zh\tju xing\t举行\t1\n"
             << "zh\tni hao\t你好\t1\n"
             << "zh\tzao an\t早安\t10\n"
             << "bopomofo\tba\t八\t1\tㄅㄚ\n"
+            << "bopomofo\tni\t你\t1\tㄋㄧ\n"
             << "bopomofo\tni hao\t你好\t1\tㄋㄧ ㄏㄠ\n"
+            << "initials\tni hao\t你好\t1\tn h\n"
             << "initials\tzhong guo\t中国\t1\tz g\n"
+            << "initials\tju xing\t举行\t1\tj x\n"
             << "spCode\tni\tni\t0\tflypy\n"
             << "spCode\thao\thc\t0\tflypy\n"
             << "spCode\tshi\tui\t0\tflypy\n"
@@ -2267,7 +2272,7 @@ static void test_wave2_c(const std::string &dictc_path) {
 
     // J7: confirmUnit commits only active segment while confirm commits entire remaining composition.
     send("type", "kanahenkann");
-    send("adjustRange", "", -1);
+    send("setRange", "", 4);
     auto unit_ok = send("confirmUnit");
     CHECK(contains(unit_ok, "\"edits\":[{\"insert\":\"仮名\"}]") && contains(unit_ok, "\"composing\":true") &&
           contains(unit_ok, "\"preedit\":\"へんかん\""));

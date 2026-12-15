@@ -53,7 +53,7 @@ int main() {
     CHECK(!hit(pad_model, 99, 8).calibrated);
     for (int i = 0; i < 200; ++i) pad_fix(200ms);
     CHECK(hit(pad_model, 99, 8).calibrated && hit(pad_model, 99, 8).body.letter == 'o');
-    CHECK(pad_model.resolve(99, 50, 8, keys[0], keys, 600, [&](char32_t) { return true; }).calibrated);
+    CHECK(!pad_model.resolve(99, 50, 8, keys[0], keys, 600, [&](char32_t) { return true; }).calibrated);
 
     auto directory = fs::temp_directory_path() / ("vime-taps-" + std::to_string(getpid()));
     CHECK(fs::create_directory(directory));

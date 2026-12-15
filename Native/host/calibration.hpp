@@ -41,11 +41,9 @@ class Calibration {
             const double alpha = pad
                 ? std::max(fix ? 0.08 : 0.025, 0.5 / (n + 4))
                 : std::max(fix ? 0.14 : 0.05, 1.0 / (n + 1));
-            const double mx = pad ? 0.14 : 0.28;
-            const double my = pad ? 0.12 : 0.22;
             n = std::min(65535u, n + 1);
-            x = std::clamp(x + alpha * (dx - x), -mx, mx);
-            y = std::clamp(y + alpha * (dy - y), -my, my);
+            x = std::clamp(x + alpha * (dx - x), -0.28, 0.28);
+            y = std::clamp(y + alpha * (dy - y), -0.22, 0.22);
         }
         double weight(bool pad = false) const {
             if (pad) return n < 10 ? 0 : 0.5 * n / (n + 24.0);

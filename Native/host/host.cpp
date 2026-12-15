@@ -889,12 +889,18 @@ struct vime_host {
             if (decode(vime_preedit(s), ja_digits) && !ja_digits.empty() &&
                 std::all_of(ja_digits.begin(), ja_digits.end(), japanese_digit)) {
                 auto forms = number_forms(ja_digits);
-                if (!forms.empty() && !(preferences & VIME_PREF_NO_JA_NUMBERS)) {
-                    auto pos_it = std::find_if(items.begin(), items.end(), [&](const DisplayItem &it) {
-                        return it.text == forms[0];
-                    });
-                    if (pos_it != items.end() && items.size() > 1 && pos_it > items.begin() + 1)
-                        std::rotate(items.begin() + 1, pos_it, pos_it + 1);
+                if (!forms.empty()) {
+                    if (preferences & VIME_PREF_NO_JA_NUMBERS) {
+                        std::erase_if(items, [&](const DisplayItem &it) {
+                            return std::find(forms.begin(), forms.end(), it.text) != forms.end();
+                        });
+                    } else {
+                        auto pos_it = std::find_if(items.begin(), items.end(), [&](const DisplayItem &it) {
+                            return it.text == forms[0];
+                        });
+                        if (pos_it != items.end() && items.size() > 1 && pos_it > items.begin() + 1)
+                            std::rotate(items.begin() + 1, pos_it, pos_it + 1);
+                    }
                 }
             }
         }
@@ -1443,9 +1449,12 @@ struct vime_host {
         vime_candidate c{};
         auto status = vime_candidate_at(s, picked.native_index, &c);
         if (status != VIME_OK) return revision ? VIME_STALE : status;
+        const std::string raw_text = c.text ? c.text : "";
+        const std::string raw_reading = c.reading ? c.reading : "";
+        const uint64_t cand_rev = c.revision;
         std::string previous = active() == 1 && !private_input ? typed_kana(vime_preedit(s)) : "";
         const char *text = nullptr;
-        status = vime_select(s, revision ? revision : c.revision, picked.native_index, &text);
+        status = vime_select(s, revision ? revision : cand_rev, picked.native_index, &text);
         if (status != VIME_OK) return status;
         if (!fb_key.empty()) {
             if (skipped_lead) record_negative(fb_key, skipped_text, 1.0);
@@ -1456,20 +1465,20 @@ struct vime_host {
         commit_matches = false;
         last_reading = composing() ? "" : std::move(previous);
         overlay_undo_raw.clear();
-        receipt = c.revision;
+        receipt = cand_rev;
         // A registered word or shortcut shows its expanded text; the words
         // chosen ahead of it stay in front (我 then 早安呀 for zaoan).
         std::string committed(text);
-        if (active() == 1 && katakana_mode && (picked.flags & VIME_SPELLING) && c.reading &&
-            std::string_view(c.text) == c.reading) {
+        if (active() == 1 && katakana_mode && (picked.flags & VIME_SPELLING) && !raw_reading.empty() &&
+            raw_text == raw_reading) {
             committed = picked.text;
         }
         if (!committed.empty() && !held_templates.empty()) apply_held_templates(committed);
-        if ((picked.flags & (VIME_REGISTERED | VIME_SHORTCUT)) && picked.text != c.text) {
+        if ((picked.flags & (VIME_REGISTERED | VIME_SHORTCUT)) && picked.text != raw_text) {
             if (committed.empty()) {
-                held_templates.emplace_back(std::string(c.text), picked.text);
+                held_templates.emplace_back(raw_text, picked.text);
             } else {
-                const std::string_view word(c.text);
+                const std::string_view word(raw_text);
                 committed = (std::string_view(committed).ends_with(word)
                     ? committed.substr(0, committed.size() - word.size()) : std::string{}) + picked.text;
             }
@@ -2171,6 +2180,8 @@ struct vime_host {
                     try {
                         LearnedRequest{"forget", std::string(lang), std::string(surface), std::move(reading), ""}
                             .run(target, dict.get());
+                    } catch (decltype(VIME_OK) err) {
+                        if (err != VIME_STALE) return vime_status(err);
                     } catch (vime_status err) {
                         if (err != VIME_STALE) return err;
                     }
@@ -2179,7 +2190,8 @@ struct vime_host {
                 if (arg != "all" && arg != "zh" && arg != "ja" && arg != "ko") return VIME_INVALID_ARGUMENT;
                 try {
                     LearnedRequest{"clear", std::string(arg), "", "", ""}.run(target, dict.get());
-                } catch (vime_status err) { return err; }
+                } catch (decltype(VIME_OK) err) { return vime_status(err); }
+                catch (vime_status err) { return err; }
                 return VIME_OK;
             };
             if (!store_path.empty()) {
@@ -2249,7 +2261,8 @@ struct vime_host {
                     vime_session_set_store(s, store.get());
                 }
                 return VIME_OK;
-            } catch (vime_status err) { return err; }
+            } catch (decltype(VIME_OK) err) { return vime_status(err); }
+            catch (vime_status err) { return err; }
         }
         if (cmd == "importEvents") {
             std::string_view rest(text);
@@ -3312,32 +3325,33 @@ void vime::document_clusters(vime_host *host, std::vector<std::string> clusters)
     if (!host) return;
     std::string joined;
     for (auto &c : clusters) joined += c;
-    if (joined != document_before(host)) throw VIME_INVALID_INPUT;
+    if (joined != document_before(host)) throw vime_status(VIME_INVALID_INPUT);
     host->deletion.clusters = std::move(clusters);
 }
 
 vime::Management vime::management(vime_host *host) {
-    if (!host || (host->private_input && host->in_field) || host->store_path.empty()) throw VIME_UNSUPPORTED;
+    if (!host || (host->private_input && host->in_field) || host->store_path.empty())
+        throw vime_status(VIME_UNSUPPORTED);
     return {host->dict.get(), host->store_path};
 }
 
 void vime::reload_management(vime_host *host) {
     if (!host->store || host->private_input) return;
-    if (host->store->data->open() != VIME_OK) throw VIME_CORRUPT_STORE;
+    if (host->store->data->open() != VIME_OK) throw vime_status(VIME_CORRUPT_STORE);
     vime_session_set_store(host->session.get(), host->store.get());
 }
 
 std::string vime::learned_words(vime_host *host, const LearnedRequest &request,
                                 bool ja_ready, bool zh_ready) {
     Personal snapshot(management(host).path);
-    if (snapshot.open() != VIME_OK) throw VIME_CORRUPT_STORE;
+    if (snapshot.open() != VIME_OK) throw vime_status(VIME_CORRUPT_STORE);
     const ExclusionList *exclusions = (host->preferences & VIME_PREF_REGION_CN)
         ? &host->learning_exclusions : nullptr;
     auto reply = request.run(snapshot, host->dict.get(), ja_ready, zh_ready, exclusions);
     if (request.operation == "clear" && request.language == "all") {
         host->calibration = {};
         host->calibration_loaded = false;
-        if (unlink(host->calibration_path().c_str()) && errno != ENOENT) throw VIME_IO_ERROR;
+        if (unlink(host->calibration_path().c_str()) && errno != ENOENT) throw vime_status(VIME_IO_ERROR);
     }
     if (request.operation == "clear" || request.operation == "forget") {
         if (request.language == "all" || request.language == "zh") {

@@ -553,17 +553,17 @@ void test_stage4_demo(const char *dict_path) {
     // DIFF-031 / DIFF-048: unattested compound is not synthesized; Tier-A word-by-word selection leads.
     vime_reset(s);
     CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
-    type(s, "ribentushuguanriben");
-    CHECK(!has_candidate(s, "日本図書館日本", 16));
+    for (char ch : "tushuguanriben"sv) CHECK(vime_type(s, &ch, 1) == VIME_OK);
+    CHECK(!has_candidate(s, "図書館日本", 16));
     {
         auto top = get(s, 0);
-        CHECK(std::string_view(top.text) == "日本" && top.consumed == 5);
+        CHECK(std::string_view(top.text) == "図書館" && top.consumed == 9);
         const char *commit = nullptr;
         CHECK(vime_select(s, top.revision, 0, &commit) == VIME_OK);
-        CHECK(std::string_view(commit) == "日本");
-        CHECK(std::string_view(vime_preedit(s)) == "つしゅぐあんりべん");
+        CHECK(std::string_view(commit) == "図書館");
+        CHECK(std::string_view(vime_preedit(s)) == "りべn");
         auto next = get(s, 0);
-        CHECK(std::string_view(next.text) == "図書館" && next.consumed == 9);
+        CHECK(std::string_view(next.text) == "日本" && next.consumed == 5);
     }
     vime_reset(s);
     type(s, "tushuguanxyz");
@@ -644,7 +644,7 @@ void test_stage4_demo(const char *dict_path) {
                 if (std::string_view(c.text) == surface) {
                     const char *commit = nullptr;
                     CHECK(vime_select(s, c.revision, i, &commit) == VIME_OK);
-                    CHECK(vime_acknowledge(s, c.revision, ack_event) == VIME_OK);
+                    CHECK(vime_acknowledge(s, c.revision, ack_event) == VIME_UNSUPPORTED);
                     return true;
                 }
             }

@@ -565,7 +565,8 @@ static void chinese_layouts(vime_dictionary *d) {
     // DIFF-053: Korean 1-jamo prefix completion.
     CHECK(vime_session_create(d, VIME_KOREAN, &s) == VIME_OK);
     type(s, "ㅎ");
-    CHECK(get(s).text == "한글"sv);
+    CHECK(get(s).text == "ㅎ"sv && get(s, 1).text == "한글"sv &&
+          (vime_candidate_flags(s, get(s, 1).revision, 1) & VIME_COMPLETION));
     vime_session_destroy(s);
 
     // DIFF-054: English mixed-case completion and URL/mention/quote glide spacing.
@@ -578,6 +579,7 @@ static void chinese_layouts(vime_dictionary *d) {
 
     // DIFF-050: Shuangpin 1st-key initial display & scheme-aware initial abbreviations.
     CHECK(vime_session_create(d, VIME_SHUANGPIN, &s) == VIME_OK);
+    CHECK(vime_set_shuangpin(s, "flypy") == VIME_OK);
     CHECK(vime_set_options(s, VIME_INITIALS | VIME_DISPLAY_READING) == VIME_OK);
     type(s, "u");
     CHECK(vime_preedit(s) == "sh"sv);

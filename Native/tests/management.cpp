@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         CHECK(android_native.path == "/tmp/app/cache/export-zh.txt");
         bool rejected_bad_prefix = false;
         try { ExchangeFile("/tmp/app/cache/vime-native", "/tmp/other/export-zh.txt", "export-"); }
-        catch (vime_status st) { rejected_bad_prefix = (st == VIME_INVALID_ARGUMENT); }
+        catch (decltype(VIME_INVALID_ARGUMENT) st) { rejected_bad_prefix = (st == VIME_INVALID_ARGUMENT); }
         CHECK(rejected_bad_prefix);
     }
     Registry zh{dict, false}, ja{dict, true};

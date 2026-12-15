@@ -266,22 +266,38 @@ struct Composition {
     bool allows(size_t begin, std::string_view reading, size_t end = SIZE_MAX, uint64_t breaks = 0) const {
         for (const auto &lock : locks)
             if (lock.begin < begin && begin < lock.end) return false;
+        auto nth_syllable = [](std::string_view rdg, size_t idx) -> std::string_view {
+            for (size_t k = 0; k < idx; ++k) {
+                const auto sp = rdg.find(' ');
+                if (sp == rdg.npos) return {};
+                rdg.remove_prefix(sp + 1);
+            }
+            return rdg.substr(0, rdg.find(' '));
+        };
+        size_t seq_idx = 0;
         for (const auto &lock : locks) {
             if (lock.begin < begin) continue;
             if (lock.begin >= end) break;
-            if (end != SIZE_MAX) {
-                if (end < lock.end) return true;
-                if (lock.begin > begin && !((breaks >> (end - lock.begin)) & 1)) return false;
-                if (end > lock.end && !((breaks >> (end - lock.end)) & 1)) return false;
-            }
-            if (reading.empty()) return false;
-            const size_t delimiter = reading.find(' ');
-            const auto syl = reading.substr(0, delimiter);
             const bool init_only = lock.syllable.size() == 1 &&
                                    std::string_view("aeo").find(lock.syllable[0]) == std::string_view::npos;
+            size_t syl_idx = seq_idx++;
+            if (end != SIZE_MAX) {
+                if (!init_only && end < lock.end) return true;
+                if (lock.begin > begin && !((breaks >> (end - lock.begin)) & 1)) return false;
+                syl_idx = 0;
+                for (size_t pos = begin + 1; pos <= lock.begin; ++pos)
+                    if ((breaks >> (end - pos)) & 1) ++syl_idx;
+                if (!init_only) {
+                    size_t syl_end = end;
+                    for (size_t pos = lock.begin + 1; pos < end; ++pos) {
+                        if ((breaks >> (end - pos)) & 1) { syl_end = pos; break; }
+                    }
+                    if (syl_end != lock.end) return false;
+                }
+            }
+            const auto syl = nth_syllable(reading, syl_idx);
+            if (syl.empty()) return false;
             if (init_only ? !syl.starts_with(lock.syllable) : (syl != lock.syllable)) return false;
-            if (delimiter == reading.npos) reading = {};
-            else reading.remove_prefix(delimiter + 1);
         }
         return true;
     }
@@ -2992,7 +3008,7 @@ vime_status vime_rank_finish(vime_session *s, uint64_t revision, const int32_t *
         });
         if (ordered.size() < count) return VIME_STALE;
         const uint32_t pinned = VIME_CALENDAR | VIME_REGISTERED | VIME_SHORTCUT | VIME_LEARNED | VIME_LITERAL |
-                                (chinese_layout(s->language) ? VIME_MIXED_ENGLISH : 0u);
+                                (chinese_layout(s->language) ? uint32_t(VIME_MIXED_ENGLISH) : 0u);
         std::vector<Path> movable;
         movable.reserve(count);
         for (uint32_t i = 0; i < count; ++i) {
