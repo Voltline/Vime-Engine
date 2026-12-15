@@ -31,24 +31,45 @@ final class NativeExclusionParityTests: XCTestCase {
     }
 
     func testChineseRegionExclusionsAndBlocklist() throws {
-        let session = NativeInputSession(language: .chinese, engine: try engine())
-        session.exclusionList = table(["你好"])
-        session.chineseBlocklist = table(["世界"])
+        // Stage a temp dir with a symlink to VIME_TEST_PACK + placeholder VLX1 tables
+        // so both C++ host.cpp and Swift NativeInputSession exercise the same tables.
+        let pack = try XCTUnwrap(ProcessInfo.processInfo.environment["VIME_TEST_PACK"],
+                                 "Set VIME_TEST_PACK to a compiled all-language dictionary")
+        let packDir = folder.appendingPathComponent("pack", isDirectory: true)
+        try FileManager.default.createDirectory(at: packDir, withIntermediateDirectories: true)
+        let linkedDict = packDir.appendingPathComponent("native.vdict")
+        try FileManager.default.createSymbolicLink(at: linkedDict, withDestinationURL: URL(fileURLWithPath: pack))
+        let exclusionData = LearningExclusionList.encode(blocked: ["你好"], allowed: [])
+        let blocklistData = LearningExclusionList.encode(blocked: ["世界"], allowed: [])
+        try exclusionData.write(to: packDir.appendingPathComponent("LearningExclusions.bin"))
+        try blocklistData.write(to: packDir.appendingPathComponent("PredictionBlocklist.bin"))
+        var next: UInt64 = 0
+        let eng = try NativeEngine(dictionary: linkedDict, privateCache: folder,
+                                   personalStore: folder.appendingPathComponent("user.vusr"),
+                                   eventIDs: { next += 1; return next })
+        let session = NativeInputSession(language: .chinese, engine: eng)
+        session.exclusionList = LearningExclusionList(data: exclusionData)
+        session.chineseBlocklist = LearningExclusionList(data: blocklistData)
         var regionCN = false
         session.regionPolicyOverride = { regionCN }
         session.prepareForInput()
 
+        // RegionCN off: "你好" (only in LearningExclusions) still gets suggestions.
         _ = session.type("nihao")
         let token = try XCTUnwrap(session.stripPresentations.first { $0.text == "你好" }?.selectionToken)
         _ = session.chooseCandidate(token)
         XCTAssertTrue(session.stripPresentations.contains { !$0.text.isEmpty })
 
-        // PredictionBlocklist filters "世界" even when regionCN is false.
+        // PredictionBlocklist blocks suggestions after "世界" even when regionCN is false,
+        // while still allowing "世界" itself to be typed and committed.
         session.reset(preservingContext: false)
         _ = session.type("shijie")
-        XCTAssertTrue(session.stripPresentations.contains { $0.text == "世界" })
+        let blockedToken = try XCTUnwrap(session.stripPresentations.first { $0.text == "世界" }?.selectionToken)
+        _ = session.chooseCandidate(blockedToken)
+        XCTAssertTrue(session.stripPresentations.isEmpty)
 
-        // Dynamic regionCN update picked up by prepareForInput().
+        // Dynamic regionCN update picked up by prepareForInput() blocks suggestions after "你好".
+        session.reset(preservingContext: false)
         regionCN = true
         session.prepareForInput()
         _ = session.type("nihao")

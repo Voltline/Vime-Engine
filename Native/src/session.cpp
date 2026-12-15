@@ -1085,9 +1085,21 @@ struct vime_session {
                 if (!consumed || consumed > limit || (range && consumed != limit)) continue;
                 const auto &paths = i == composition.size() ? composition.choices :
                                     range ? composition.scoped_choices : composition.frames[i].paths;
+                if (i < composition.size() && !range) {
+                    for (const auto &path : paths) {
+                        if (path.words != 1) continue;
+                        if (callback(std::span<const Path>(&path, 1), consumed)) return;
+                    }
+                    if (!composition.caret) {
+                        if (const auto &more = japanese_homophones(i, paths, true);
+                            !more.empty() && callback(more, consumed))
+                            return;
+                    }
+                    continue;
+                }
                 if (callback(paths, consumed)) return;
-                if (!composition.caret && (!range || !paths.empty()) && (i < composition.size() || range)) {
-                    if (const auto &more = japanese_homophones(i, paths);
+                if (!composition.caret && (!range || !paths.empty()) && range) {
+                    if (const auto &more = japanese_homophones(i, paths, false);
                         !more.empty() && callback(more, consumed))
                         return;
                 }
@@ -1301,7 +1313,8 @@ struct vime_session {
     mutable uint64_t ja_homophone_revision = 0;
     mutable std::vector<std::optional<std::vector<Path>>> ja_homophone_cache;
 
-    const std::vector<Path> &japanese_homophones(size_t i, std::span<const Path> shown) const {
+    const std::vector<Path> &japanese_homophones(size_t i, std::span<const Path> shown,
+                                                 bool single_word_only = false) const {
         static const std::vector<Path> none;
         const auto &c = composition;
         if (!c.japanese || c.caret || !c.prefix_frames.empty() || !i || i > c.size() || i > c.japanese->kana.size())
@@ -1322,7 +1335,9 @@ struct vime_session {
         const std::string reading = encode(prefix);
         if (reading.empty()) return *slot;
         auto seen = [&](std::string_view text) {
-            return std::any_of(shown.begin(), shown.end(), [&](const Path &p) { return p.text == text; }) ||
+            return std::any_of(shown.begin(), shown.end(), [&](const Path &p) {
+                       return (!single_word_only || p.words == 1) && p.text == text;
+                   }) ||
                    std::any_of(slot->begin(), slot->end(), [&](const Path &p) { return p.text == text; });
         };
         std::vector<Path> pool;
@@ -1339,7 +1354,7 @@ struct vime_session {
                 pool.push_back({word.cost, word.text, reading, word.flags, 0, {}, {}, 1});
             }
         }
-        if (pool.empty() && i >= 2 && i <= 8) {
+        if (range && pool.empty() && i >= 2 && i <= 8) {
             auto is_pure_kanji = [](std::string_view utf8) {
                 std::u32string chars;
                 if (utf8.empty() || !decode(utf8, chars)) return false;
