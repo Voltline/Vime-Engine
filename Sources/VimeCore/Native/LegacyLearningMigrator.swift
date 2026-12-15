@@ -254,13 +254,13 @@ public enum LegacyLearningMigrator {
         guard store.integer(forKey: importVersionKey) < currentVersion else { return }
 
         let resets = KeyboardLearningResetRequests(defaults: store)
-        // If the user cleared all learning in settings, mark as handled without importing.
-        if resets.requestID != nil {
+        // Only skip or prune migration while a reset request is still pending.
+        if resets.isPending {
             markImported(in: store)
             return
         }
-        let includeChinese = resets.chinese.requestID == nil
-        let includeJapanese = resets.japanese.requestID == nil
+        let includeChinese = !resets.chinese.isPending
+        let includeJapanese = !resets.japanese.isPending
         let exclusionsActive = LearningExclusionPolicy.isActive(defaults: store)
 
         inFlightLock.lock()

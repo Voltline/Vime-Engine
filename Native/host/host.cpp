@@ -409,7 +409,7 @@ struct vime_host {
             const uint32_t lookup_lang = layout == VIME_JYUTPING ? uint32_t(VIME_JYUTPING) : uint32_t(VIME_ZH);
             vime_lookup(dict.get(), lookup_lang, key.c_str(), 1, 16, accept, &ctx);
             if (next_suggestions.empty() && layout == VIME_JYUTPING) {
-                const auto hk_key = convert_script(dict.get(), anchor, VIME_HONG_KONG);
+                const auto hk_key = convert_script(dict.get(), key, VIME_HONG_KONG);
                 if (!hk_key.empty() && hk_key != key)
                     vime_lookup(dict.get(), VIME_JYUTPING, hk_key.c_str(), 1, 16, accept, &ctx);
                 if (next_suggestions.empty() && anchor != key && anchor != hk_key)
@@ -1678,6 +1678,13 @@ struct vime_host {
     vime_status kana(std::string_view command, int key, int flick, Edits &edits) {
         if (active() != 1 || key < 0 || key >= 10 || flick < 0 || flick > 4) return VIME_INVALID_ARGUMENT;
         auto *s = session.get();
+        if (highlighted && !english_overlay && composing() && !tail.active()) {
+            if (command != "kana") return VIME_OK;
+            pad.last = -1;
+            auto status = select(*highlighted, 0, edits);
+            if (status != VIME_OK) return status;
+            highlighted.reset();
+        }
         auto now = KanaPad::Clock::now();
         std::u32string shown;
         decode(vime_preedit(s), shown);
@@ -1693,7 +1700,7 @@ struct vime_host {
         if (command != "kana" && !replace) return VIME_OK;
         char32_t next = replace ? replace : KanaPad::rows[key][flick];
         auto text = encode({&next, 1});
-        if (!is_key(VIME_JA, next)) {
+        if (!is_key(VIME_JA, next) && !japanese_symbol(next)) {
             confirm(edits);
             edits.insert(text);
             clear_post_commit_state();
@@ -2515,7 +2522,13 @@ struct vime_host {
             highlighted.reset();
             return VIME_OK;
         }
-        if (cmd == "type" && active() == 1 && highlighted && !english_overlay && composing() && !tail.active()) {
+        if ((cmd == "kanaModifier" || cmd == "kanaUndo") && active() == 1 && highlighted &&
+            !english_overlay && composing() && !tail.active()) {
+            return VIME_OK;
+        }
+        if ((cmd == "type" || cmd == "kana") && active() == 1 && highlighted &&
+            !english_overlay && composing() && !tail.active()) {
+            if (cmd == "kana") pad.last = -1;
             auto status = select(*highlighted, 0, edits);
             if (status != VIME_OK) return status;
         }
@@ -2809,7 +2822,23 @@ struct vime_host {
                 vime_candidate first{};
                 if (vime_candidate_at(s, 0, &first) == VIME_OK) {
                     std::string_view reading(first.reading);
-                    if (locked && reading.starts_with(locked)) reading.remove_prefix(std::string_view(locked).size());
+                    if (locked) {
+                        std::string_view rem_locks(locked);
+                        while (!rem_locks.empty() && !reading.empty()) {
+                            while (!reading.empty() && reading.front() == ' ') reading.remove_prefix(1);
+                            const auto sp = rem_locks.find(' ');
+                            const auto lk = rem_locks.substr(0, sp);
+                            const auto rsp = reading.find(' ');
+                            const auto rtok = reading.substr(0, rsp);
+                            const bool init_only = lk.size() == 1 &&
+                                                   std::string_view("aeo").find(lk[0]) == std::string_view::npos;
+                            if (init_only ? rtok.starts_with(lk) : (rtok == lk))
+                                reading = rsp == reading.npos ? std::string_view{} : reading.substr(rsp + 1);
+                            else break;
+                            if (sp == rem_locks.npos) break;
+                            rem_locks.remove_prefix(sp + 1);
+                        }
+                    }
                     auto natural = pinyin::first_preedit_syllable(reading);
                     auto found = std::find(options.begin(), options.end(), natural);
                     if (found != options.end()) std::rotate(options.begin(), found, found + 1);

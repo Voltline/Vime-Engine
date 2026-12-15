@@ -1,5 +1,6 @@
 #include "plist.hpp"
 #include "backup_keys.hpp"
+#include "registry.hpp"
 #include <iostream>
 #include <cstdlib>
 
@@ -39,6 +40,16 @@ int main(int argc, char **argv) {
     }) == VIME_STALE);
     CHECK(store.words().size() == 2);
     for (auto raw : {"a", "ab", "abc", "你好", "رمز"}) CHECK(unbase64(base64(raw), 12) == raw);
+    {
+        ExchangeFile android_legacy("/tmp/app/cache/vime", "/tmp/app/cache/import-user.txt", "import-");
+        ExchangeFile android_native("/tmp/app/cache/vime-native/", "/tmp/app/cache/export-zh.txt", "export-");
+        CHECK(android_legacy.path == "/tmp/app/cache/import-user.txt");
+        CHECK(android_native.path == "/tmp/app/cache/export-zh.txt");
+        bool rejected_bad_prefix = false;
+        try { ExchangeFile("/tmp/app/cache/vime-native", "/tmp/other/export-zh.txt", "export-"); }
+        catch (vime_status st) { rejected_bad_prefix = (st == VIME_INVALID_ARGUMENT); }
+        CHECK(rejected_bad_prefix);
+    }
     Registry zh{dict, false}, ja{dict, true};
     zh.parse_lines("你好\tnihao\n错误\t123\n");
     CHECK(zh.skipped == 1 && zh.entries.size() == 1);

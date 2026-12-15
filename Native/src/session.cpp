@@ -244,13 +244,25 @@ struct Composition {
         locked += item.syllable;
         locks.push_back(std::move(item));
     }
-    bool allows(size_t begin, std::string_view reading) const {
+    bool allows(size_t begin, std::string_view reading, size_t end = SIZE_MAX, uint64_t breaks = 0) const {
+        for (const auto &lock : locks)
+            if (lock.begin < begin && begin < lock.end) return false;
         for (const auto &lock : locks) {
             if (lock.begin < begin) continue;
+            if (lock.begin >= end) break;
+            if (end != SIZE_MAX) {
+                if (end < lock.end) return true;
+                if (lock.begin > begin && !((breaks >> (end - lock.begin)) & 1)) return false;
+                if (end > lock.end && !((breaks >> (end - lock.end)) & 1)) return false;
+            }
+            if (reading.empty()) return false;
             const size_t delimiter = reading.find(' ');
-            if (reading.substr(0, delimiter) != lock.syllable) return false;
-            if (delimiter == reading.npos) break;
-            reading.remove_prefix(delimiter + 1);
+            const auto syl = reading.substr(0, delimiter);
+            const bool init_only = lock.syllable.size() == 1 &&
+                                   std::string_view("aeo").find(lock.syllable[0]) == std::string_view::npos;
+            if (init_only ? !syl.starts_with(lock.syllable) : (syl != lock.syllable)) return false;
+            if (delimiter == reading.npos) reading = {};
+            else reading.remove_prefix(delimiter + 1);
         }
         return true;
     }
@@ -333,6 +345,8 @@ struct Composition {
                             auto ini = dict.scheme_initial(raw_piece[0]);
                             piece = ini.empty() ? raw_piece : ini;
                         }
+                    } else if (language == VIME_NINE_KEY && piece.size() > width) {
+                        piece = piece.substr(0, width);
                     }
                     if (index && !frames[index].separator) next.separate();
                 }
@@ -647,7 +661,7 @@ struct Composition {
                 auto &paths = frames.back().paths;
                 if (paths.size() == beam && word.cost + prefixes.front().cost > paths.back().cost)
                     return false;
-                if (!free && !allows(i - 1, word.reading)) return true;
+                if (!free && !allows(i - 1, word.reading, size(), word.breaks)) return true;
                 if ((required & word.breaks) == required) {
                     for (const auto &prefix : prefixes) {
                         if (prefix.flags & VIME_SPELLING) continue;
@@ -966,13 +980,55 @@ struct vime_session {
         if (start >= composition.cursor()) return result;
         auto input = std::string_view(composition.raw).substr(start, composition.cursor() - start);
         const size_t end = std::min<size_t>(6, input.substr(0, input.find("'")).size());
+        if (language == VIME_ZH) {
+            for (size_t n = end; n > 0; --n) {
+                dictionary->lookup(language, input.substr(0, n), false, false, [&](const Word &word) {
+                    if (word.reading.size() == n && word.reading.find(' ') == word.reading.npos &&
+                        std::find(result.begin(), result.end(), word.reading) == result.end())
+                        result.emplace_back(word.reading);
+                    return true;
+                });
+            }
+            return result;
+        }
+        static constexpr std::string_view common[] = {
+            "de", "shi", "yi", "bu", "le", "zai", "ren", "you", "wo", "ta", "zhe", "ge", "men",
+            "zhong", "lai", "shang", "da", "wei", "he", "guo", "di", "dao", "yao", "jiu", "chu",
+            "dui", "sheng", "hui", "ke", "ni", "na", "hao", "mei", "xiang", "ji", "qi", "xin",
+            "zi", "ye", "jin", "ri", "ba", "ma", "pa", "fa", "gong", "kan", "jia", "zuo", "nian"
+        };
+        auto common_rank = [](std::string_view s) -> size_t {
+            for (size_t i = 0; i < std::size(common); ++i)
+                if (common[i] == s) return i;
+            return std::size(common);
+        };
         for (size_t n = end; n > 0; --n) {
-            dictionary->lookup(language, input.substr(0, n), false, false, [&](const Word &word) {
+            std::vector<std::string> group;
+            dictionary->lookup(VIME_NINE_KEY, input.substr(0, n), false, false, [&](const Word &word) {
                 if (word.reading.size() == n && word.reading.find(' ') == word.reading.npos &&
-                    std::find(result.begin(), result.end(), word.reading) == result.end())
-                    result.emplace_back(word.reading);
+                    word.reading.find_first_of("aeiouv") != word.reading.npos &&
+                    std::find(group.begin(), group.end(), word.reading) == group.end())
+                    group.emplace_back(word.reading);
                 return true;
             });
+            std::sort(group.begin(), group.end(), [&](const std::string &a, const std::string &b) {
+                return std::pair{common_rank(a), std::string_view(a)} <
+                       std::pair{common_rank(b), std::string_view(b)};
+            });
+            for (auto &syl : group) {
+                if (std::find(result.begin(), result.end(), syl) == result.end())
+                    result.push_back(std::move(syl));
+            }
+        }
+        if ((composition.options & VIME_INITIALS) && !input.empty() && input[0] >= '2' && input[0] <= '9') {
+            static constexpr std::string_view init_pad[10] = {
+                "", "", "bc", "df", "gh", "jkl", "mn", "pqrs", "t", "xzyw"
+            };
+            for (char ch : init_pad[size_t(input[0] - '0')]) {
+                std::string ini(1, ch);
+                if (std::find(result.begin(), result.end(), ini) == result.end())
+                    result.push_back(std::move(ini));
+            }
         }
         return result;
     }
@@ -993,7 +1049,8 @@ struct vime_session {
             if (end > composition.size()) return VIME_INVALID_INPUT;
             next.constrain({std::string(reading), start, end, composition.cursor()});
         }
-        const auto status = next.append(*dictionary, language, composition.raw, 100, composition.caret.has_value());
+        const auto status = next.append(*dictionary, language, composition.raw, 100,
+                                        composition.caret.has_value(), store.get());
         if (status != VIME_OK) return status;
         if (composition.caret)
             next.map_caret(*dictionary, language, composition.cursor(), composition.caret->prefix);

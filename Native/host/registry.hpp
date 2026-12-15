@@ -154,7 +154,9 @@ struct Registry {
 struct ExchangeFile {
     std::string path;
     ExchangeFile(std::string cache, std::string file, std::string_view prefix) : path(std::move(file)) {
+        while (cache.size() > 1 && cache.back() == '/') cache.pop_back();
         if (cache.ends_with("/vime")) cache.resize(cache.size() - 5);
+        else if (cache.ends_with("/vime-native")) cache.resize(cache.size() - 12);
         auto slash = path.rfind('/');
         if (cache.empty() || slash == path.npos || path.substr(0, slash) != cache ||
             !std::string_view(path).substr(slash + 1).starts_with(prefix)) throw VIME_INVALID_ARGUMENT;

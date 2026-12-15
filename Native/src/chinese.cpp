@@ -132,10 +132,10 @@ static std::string replace_longest(const Dictionary &dict, std::string_view text
 std::string convert(const Dictionary &dict, std::string_view text, uint32_t script) {
     if (script == VIME_ORIGINAL) return std::string(text);
     if (script == VIME_SIMPLIFIED) return replace_longest(dict, text, t2s);
+    if (script == VIME_HONG_KONG) return replace_longest(dict, text, hk);
     auto result = replace_longest(dict, text, s2t);
     if (script == VIME_TAIWAN)
         return replace_longest(dict, replace_longest(dict, result, tw), twvar);
-    if (script == VIME_HONG_KONG) return replace_longest(dict, result, hk);
     return result;
 }
 

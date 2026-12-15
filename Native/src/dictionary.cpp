@@ -32,6 +32,7 @@ void Dictionary::lookup_jyutping(std::string_view keys, const Visitor &visit) co
     lookup(VIME_JYUTPING, {plain, length}, false, false, [&](Word word) {
         auto rest = keys;
         auto reading = word.reading;
+        const uint64_t orig_breaks = word.breaks;
         word.breaks = 0;
         size_t key_pos = 0;
         while (!reading.empty()) {
@@ -39,7 +40,7 @@ void Dictionary::lookup_jyutping(std::string_view keys, const Visitor &visit) co
             auto part = reading.substr(0, end);
             if (part.size() < 2 || part.back() < '1' || part.back() > '6') return true;
             size_t syl_end = key_pos + 1;
-            while (syl_end < word.key.size() && !((word.breaks >> (word.key.size() - syl_end)) & 1))
+            while (syl_end < word.key.size() && !((orig_breaks >> (word.key.size() - syl_end)) & 1))
                 ++syl_end;
             const auto syllable = word.key.substr(key_pos, syl_end - key_pos);
             key_pos = syl_end;
@@ -205,42 +206,62 @@ void Dictionary::lookup_nine_key(std::string_view keys, const Visitor &visit, bo
         }
         return true;
     });
-    if (!allow_initials || keys.size() < 2 || keys.size() > 4) return;
+    if (!allow_initials || keys.empty() || keys.size() > 5) return;
     static constexpr std::string_view pad[10] = {
         "", "", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"
     };
     for (char c : keys) if (c < '2' || c > '9') return;
-    std::vector<Word> abbr;
-    std::string prefix;
-    prefix.reserve(keys.size());
-    const uint64_t breaks = (uint64_t{1} << keys.size()) - 2;
-    const size_t per_key_cap = keys.size() == 2 ? 6u : keys.size() == 3 ? 4u : 2u;
-    const uint32_t floor_cost = min_exact == UINT32_MAX ? 0u : min_exact + 200u;
-    auto search = [&](auto &self, size_t at) -> void {
-        if (at == keys.size()) {
-            size_t taken = 0;
-            lookup(initials, prefix, false, false, [&](Word w) {
-                w.language = VIME_NINE_KEY;
-                w.key = keys;
-                w.breaks = breaks;
-                w.cost = std::max<uint32_t>(w.cost + 500u, floor_cost);
-                abbr.push_back(w);
-                return ++taken < per_key_cap;
-            });
-            return;
-        }
-        for (char c : pad[size_t(keys[at] - '0')]) {
-            prefix.push_back(c);
-            self(self, at + 1);
-            prefix.pop_back();
-        }
-    };
-    search(search, 0);
-    std::sort(abbr.begin(), abbr.end(), [](const Word &a, const Word &b) {
-        return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
-    });
-    (void)stopped;
-    for (const auto &w : abbr) if (!visit(w)) break;
+    if (keys.size() >= 2 && keys.size() <= 4 && !stopped) {
+        std::vector<Word> abbr;
+        std::string prefix;
+        prefix.reserve(keys.size());
+        const uint64_t breaks = (uint64_t{1} << keys.size()) - 2;
+        const size_t per_key_cap = keys.size() == 2 ? 6u : keys.size() == 3 ? 4u : 2u;
+        const uint32_t floor_cost = min_exact == UINT32_MAX ? 0u : min_exact + 200u;
+        auto search = [&](auto &self, size_t at) -> void {
+            if (at == keys.size()) {
+                size_t taken = 0;
+                lookup(initials, prefix, false, false, [&](Word w) {
+                    w.language = VIME_NINE_KEY;
+                    w.key = keys;
+                    w.breaks = breaks;
+                    w.cost = std::max<uint32_t>(w.cost + 500u, floor_cost);
+                    abbr.push_back(w);
+                    return ++taken < per_key_cap;
+                });
+                return;
+            }
+            for (char c : pad[size_t(keys[at] - '0')]) {
+                prefix.push_back(c);
+                self(self, at + 1);
+                prefix.pop_back();
+            }
+        };
+        search(search, 0);
+        std::sort(abbr.begin(), abbr.end(), [](const Word &a, const Word &b) {
+            return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
+        });
+        for (const auto &w : abbr) if (!visit(w)) { stopped = true; break; }
+    }
+    if (!stopped && (keys.size() == 1 || min_exact == UINT32_MAX)) {
+        std::vector<Word> completions;
+        size_t scanned = 0;
+        lookup(VIME_NINE_KEY, keys, false, true, [&](Word w) {
+            if (++scanned > 384) return false;
+            if (w.key.size() <= keys.size() || w.reading.find(' ') != w.reading.npos) return true;
+            w.language = VIME_NINE_KEY;
+            w.key = keys;
+            w.breaks = 0;
+            w.cost += 3500u;
+            completions.push_back(w);
+            return true;
+        });
+        std::sort(completions.begin(), completions.end(), [](const Word &a, const Word &b) {
+            return std::tie(a.cost, a.reading, a.text) < std::tie(b.cost, b.reading, b.text);
+        });
+        if (completions.size() > 24) completions.resize(24);
+        for (const auto &w : completions) if (!visit(w)) break;
+    }
 }
 
 std::string Dictionary::encode_reading(std::string_view reading) const {

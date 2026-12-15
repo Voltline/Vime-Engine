@@ -18,6 +18,7 @@ namespace fs = std::filesystem;
 static void test_matrix_closure(const char *dict_path);
 static void test_parity_groups(const char *demo_dict_path, const std::string &dictc_path);
 static void test_cross_layer_seams(const std::string &dictc_path);
+static void test_wave1_p0(const std::string &dictc_path);
 
 static uint64_t revision(const std::string &json) {
     constexpr std::string_view token = "\"revision\":";
@@ -960,6 +961,7 @@ int main(int argc, char **argv) {
     CHECK(fs::exists(dictc));
     test_parity_groups(argv[1], dictc);
     test_cross_layer_seams(dictc);
+    test_wave1_p0(dictc);
 }
 
 static uint64_t json_u64(const std::string &json, std::string_view key) {
@@ -1729,4 +1731,101 @@ static void test_cross_layer_seams(const std::string &dictc_path) {
 
     host.reset();
     fs::remove_all(dir);
+}
+
+static void test_wave1_p0(const std::string &dictc_path) {
+    const fs::path dir = fs::temp_directory_path() /
+                         ("vime_wave1_p0_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    fs::create_directories(dir);
+    struct Cleanup {
+        fs::path path;
+        ~Cleanup() { std::error_code ec; fs::remove_all(path, ec); }
+    } cleanup{dir};
+
+    const fs::path tsv = dir / "wave1.tsv";
+    const fs::path vdict = dir / "wave1.vdict";
+    {
+        std::ofstream out(tsv);
+        out << "s2t\t余\t餘\t0\n"
+            << "t2s\t廣東\t广东\t0\n"
+            << "t2s\t話\t话\t0\n"
+            << "hk\t裏\t裡\t0\n"
+            << "zh\tguang dong\t廣東\t1\n"
+            << "jyutping\tjyu4\t余\t1\tjyu\n"
+            << "jyutping\tleoi5\t裏\t1\tleoi\n"
+            << "jyutping\tgwong2 dung1\t廣東\t1\tgwong dung\n"
+            << "jyutping\tgwong2 dung1 waa2\t廣東話\t1\tgwong dung waa\n"
+            << "initials\tni hao\t你好\t1\tn h\n"
+            << "nineKey\tni\t你\t2\t64\n"
+            << "nineKey\tmi\t米\t3\t64\n"
+            << "nineKey\thao\t好\t3\t426\n"
+            << "nineKey\tshi\t是\t1\t744\n"
+            << "nineKey\tni hao\t你好\t1\t64 426\n"
+            << "nineKey\tni hao shi\t你好是\t1\t64 426 744\n"
+            << "ja\tあ\t亜\t1\n"
+            << "ja\tあ「い\t亜以\t2\n";
+    }
+    const std::string cmd = "\"" + dictc_path + "\" \"" + tsv.string() + "\" \"" + vdict.string() + "\"";
+    CHECK(std::system(cmd.c_str()) == 0);
+
+    std::unique_ptr<vime_host, decltype(&vime_host_close)> host(
+        vime_host_open(vdict.string().c_str()), vime_host_close);
+    CHECK(host);
+    auto send = [&](const char *action, const char *arg = "", int value = 0, int extra = 0) {
+        auto raw = vime_host_send(host.get(), action, value, extra, arg, 0);
+        CHECK(raw);
+        std::string json(raw);
+        for (size_t at; (at = json.find("\xE2\x80\x86")) != json.npos;) json.erase(at, 3);
+        if (!json.starts_with("{\"status\":0,"))
+            std::cerr << action << " " << arg << " -> " << json.substr(0, 300) << '\n';
+        CHECK(json.starts_with("{\"status\":0,"));
+        return json;
+    };
+    auto contains = [](const std::string &s, std::string_view text) { return s.find(text) != s.npos; };
+
+    send("startInput");
+    send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_TRADITIONAL | VIME_PREF_TRADITIONAL_LAYOUTS);
+
+    // DIFF-057: Cantonese VIME_HONG_KONG applies t2hk without running s2t over Traditional entries,
+    // while Simplified anchors convert Simplified -> Traditional before looking up Jyutping continuations.
+    send("setMode", "", 0, 7);
+    auto jyu = send("type", "jyu4");
+    CHECK(contains(jyu, "\"text\":\"余\"") && !contains(jyu, "\"text\":\"餘\""));
+    send("clearComposition");
+    auto leoi = send("type", "leoi5");
+    CHECK(contains(leoi, "\"text\":\"裡\""));
+    send("clearComposition");
+    send("configure", "", VIME_PREF_SUGGESTIONS);
+    send("type", "gwong2dung1");
+    auto jp_sug = send("select");
+    CHECK(contains(jp_sug, "\"insert\":\"广东\"") && contains(jp_sug, "\"text\":\"话\""));
+
+    // DIFF-042: 12-key Kana selection, modifier/undo no-op while highlighted, and flick symbol inside composition.
+    send("setMode", "", 1, 0);
+    send("kana", "", 0, 0); // あ
+    auto hl = send("space");
+    CHECK(contains(hl, "\"selected\":true") && contains(hl, "\"text\":\"亜\""));
+    auto mod_hl = send("kanaModifier");
+    CHECK(contains(mod_hl, "\"selected\":true") && contains(mod_hl, "\"text\":\"亜\""));
+    auto undo_hl = send("kanaUndo");
+    CHECK(contains(undo_hl, "\"selected\":true") && contains(undo_hl, "\"text\":\"亜\""));
+    auto next_k = send("kana", "", 0, 0);
+    CHECK(contains(next_k, "\"insert\":\"亜\"") && contains(next_k, "\"preedit\":\"あ\""));
+    auto sym_open = send("kana", "", 7, 1); // 「 flick inside composition
+    CHECK(contains(sym_open, "\"composing\":true") && contains(sym_open, "\"preedit\":\"あ「\""));
+    send("kana", "", 0, 1); // い
+    CHECK(contains(send("state"), "\"text\":\"亜以\""));
+    send("clearComposition");
+
+    // DIFF-021: Nine-Key host syllable rail strips multiple/1-letter locked prefixes cleanly.
+    send("setMode", "", 0, 1);
+    send("type", "64");
+    auto lock_init = send("chooseSyllable", "n");
+    CHECK(contains(lock_init, "\"lockedSyllables\":\"n\"") && contains(lock_init, "\"text\":\"你好\""));
+    send("clearComposition");
+    send("type", "64426744");
+    auto lock_ni = send("chooseSyllable", "ni");
+    CHECK(contains(lock_ni, "\"lockedSyllables\":\"ni\"") && contains(lock_ni, "\"syllable\":\"hao\""));
+    auto lock_hao = send("chooseSyllable", "hao");
+    CHECK(contains(lock_hao, "\"lockedSyllables\":\"ni hao\"") && contains(lock_hao, "\"syllable\":\"shi\""));
 }

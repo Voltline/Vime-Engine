@@ -152,5 +152,23 @@ final class LegacyLearningMigrationTests: XCTestCase {
         XCTAssertEqual(defaults.integer(forKey: LegacyLearningMigrator.importVersionKey),
                        LegacyLearningMigrator.currentVersion)
     }
+
+    func testCompletedResetIsNotPendingForMigrationOrSync() {
+        let suiteName = "vime.test.reset.completed." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let resets = KeyboardLearningResetRequests(defaults: defaults)
+        resets.request()
+        XCTAssertTrue(resets.isPending)
+        guard let reqID = resets.pendingID(for: "native") else {
+            return XCTFail("Expected pending reset ID")
+        }
+        resets.complete(reqID)
+        XCTAssertFalse(resets.isPending)
+        XCTAssertNotNil(resets.pendingID(for: "native"))
+        resets.complete(reqID, for: "native")
+        XCTAssertNil(resets.pendingID(for: "native"))
+    }
 }
 #endif
