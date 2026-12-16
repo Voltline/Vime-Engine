@@ -77,6 +77,10 @@ public struct NativeFrame: Decodable, Sendable {
         public let genuine: String?
         public let sentence: Bool?
         public let userPhrase: Bool?
+        /// A Japanese suggestion that replaces this committed tail.
+        public let replace: String?
+        /// A sentence the client's model generated under the typed keys.
+        public let generated: Bool?
     }
 
     public struct SpellingLookup: Decodable, Sendable {
@@ -165,6 +169,14 @@ public struct NativeFrame: Decodable, Sendable {
     public let suppressEnglish: Bool?
     public let imported: Int?
     public let skipped: Int?
+    /// nextWordScores: Japanese words the user chose after this sentence, and
+    /// the user's evidence for listed and remembered words, in score units.
+    public struct NextWordScore: Decodable, Sendable {
+        public let text: String
+        public let score: Double
+    }
+    public let remembered: [String]?
+    public let scores: [NextWordScore]?
     public var selectedRange: NSRange { NSRange(location: caret, length: 0) }
 }
 

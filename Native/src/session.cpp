@@ -2761,6 +2761,58 @@ vime_status vime_japanese_next(const vime_dictionary *dictionary, const char *pr
     });
 }
 
+vime_status vime_japanese_extend(const vime_dictionary *dictionary, const char *preceding, uint32_t limit,
+                                 vime_word_callback callback, void *context) {
+    if (!dictionary || !preceding || !callback || !limit || limit > 256) return VIME_INVALID_ARGUMENT;
+    return guarded([&]() -> vime_status {
+        const std::string_view context_text(preceding);
+        std::u32string chars;
+        if (context_text.size() > max_input * 4 || !decode(context_text, chars) ||
+            chars.size() > max_input) return VIME_INVALID_INPUT;
+        const auto &data = *dictionary->data;
+        // The right grammar class of the word that ends at `end` characters.
+        auto right_class = [&](size_t end) {
+            for (size_t n = std::min(end, max_reading); n; --n) {
+                uint32_t found = 0;
+                bool any = false;
+                data.lookup(VIME_JA, encode(std::u32string_view(chars).substr(end - n, n)), true, false,
+                            [&](const Word &w) { found = w.right(); any = true; return false; });
+                if (any) return found;
+            }
+            return uint32_t(0);
+        };
+        struct Found { std::string text, tail; uint32_t cost; };
+        std::vector<Found> pool;
+        // Tails of up to eight characters that are words themselves, longest
+        // first; a single character would extend almost anything.
+        for (size_t n = std::min<size_t>(chars.size(), 8); n >= 2; --n) {
+            const auto tail = encode(std::u32string_view(chars).substr(chars.size() - n));
+            bool word = false;
+            data.lookup(VIME_JA, tail, true, false, [&](const Word &) { word = true; return false; });
+            if (!word) continue;
+            const uint32_t previous = right_class(chars.size() - n);
+            size_t seen = 0;
+            data.lookup(VIME_JA, tail, true, true, [&](const Word &w) {
+                if (++seen > 4096) return false;
+                if (w.text.size() > tail.size() && w.text.size() <= tail.size() + 4 * 8)
+                    pool.push_back({std::string(w.text), tail, w.cost + data.transition(previous, w.left())});
+                return true;
+            });
+        }
+        std::stable_sort(pool.begin(), pool.end(), [](const Found &a, const Found &b) {
+            return std::tie(a.cost, a.text) < std::tie(b.cost, b.text);
+        });
+        std::vector<const Found *> best;
+        for (const auto &item : pool) {
+            if (std::none_of(best.begin(), best.end(), [&](const Found *f) { return f->text == item.text; }))
+                best.push_back(&item);
+            if (best.size() == limit) break;
+        }
+        for (const auto *item : best) callback(context, item->text.c_str(), item->tail.c_str(), item->cost);
+        return VIME_OK;
+    });
+}
+
 void vime_dictionary_close(vime_dictionary *dictionary) { delete dictionary; }
 
 vime_status vime_session_create(const vime_dictionary *dictionary, uint32_t language,

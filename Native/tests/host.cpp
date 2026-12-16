@@ -2557,6 +2557,26 @@ static void test_chinese_typo_parity(const std::string &dictc_path) {
     CHECK(!contains(next_k, "我现在找找"));
     send("clearComposition");
 
+    // 3b. setGenerated: model sentences under the typed keys. The first may
+    // lead, but not over a leading sentence correction; the rest follow the
+    // lead; both overlays survive each other's refresh; selecting commits.
+    {
+        auto typed = send("type", "woxianzaishenme");
+        const uint64_t rev0 = revision(typed);
+        send("setGenerated", "我现在审美", 1, 0, rev0 + 1, VIME_STALE);
+        auto gen = send("setGenerated", "我现在审美\n我县在什么", 1, 0, rev0);
+        CHECK(candidate_index(gen, "我现在审美") == 0 && candidate_index(gen, "我县在什么") == 1 &&
+              contains(gen, "\"generated\":true"));
+        auto both = send("setSentenceCorrection", "我现在试试\two xian zai shi shi", 1, 0, revision(gen));
+        CHECK(candidate_index(both, "我现在试试") == 0 && candidate_index(both, "我现在审美") >= 1 &&
+              candidate_index(both, "我县在什么") >= 1);
+        auto picked = send("select", "", candidate_index(both, "我县在什么"), 0, revision(both));
+        CHECK(contains(picked, "\"insert\":\"我县在什么\"") && contains(picked, "\"composing\":false"));
+        auto again = send("type", "woxianzaishenme");
+        CHECK(candidate_index(again, "我县在什么") < 0);
+        send("clearComposition");
+    }
+
     // 4. u-mode radical [jqxy]v <-> [jqxy]u and [nl]ve <-> [nl]ue
     CHECK(contains(send("type", "ulue"), "\"text\":\"略\""));
     send("clearComposition");
