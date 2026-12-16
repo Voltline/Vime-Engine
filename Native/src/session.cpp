@@ -168,6 +168,26 @@ static std::vector<size_t> lay_reading(std::string_view typed, std::string_view 
     return ends;
 }
 
+// A fully spelled first syllable followed by the remaining initials is
+// consistent with mixed input when it matches one dictionary entry. Reject
+// arbitrary truncated syllables, which may themselves be typing errors.
+static bool mixed_initials(std::string_view typed, std::string_view reading) {
+    const auto first = reading.find(' ');
+    if (first == reading.npos || !typed.starts_with(reading.substr(0, first))) return false;
+    typed.remove_prefix(first);
+    reading.remove_prefix(first + 1);
+    while (!reading.empty()) {
+        if (typed.empty() || typed.front() != reading.front() ||
+            std::string_view("bcdfghjklmnpqrstwxyz").find(typed.front()) == std::string_view::npos)
+            return false;
+        typed.remove_prefix(1);
+        const auto end = reading.find(' ');
+        if (end == reading.npos) return typed.empty();
+        reading.remove_prefix(end + 1);
+    }
+    return false;
+}
+
 // Typed letters cut into the fewest full syllables, the last possibly
 // unfinished; nothing when they do not read so.
 static std::vector<size_t> pinyin_pieces(std::string_view typed, bool open_end = true) {
@@ -1947,8 +1967,10 @@ struct vime_session {
                             } else {
                                 const bool has_non_oov = std::any_of(merged.begin(), merged.end(),
                                                                      [](const Path &p) { return !p.oov; });
+                                const bool abbreviation = !merged.empty() && merged.front().words == 1 &&
+                                    (merged.front().flags & VIME_INITIALS) && mixed_initials(typed, merged.front().reading);
                                 bool cut = false;
-                                if (!merged.empty() && !open_py && !merged.front().oov &&
+                                if (!merged.empty() && !open_py && !merged.front().oov && !abbreviation &&
                                     !(merged.front().flags & VIME_MIXED_ENGLISH))
                                     lay_reading(typed, merged.front().reading, &cut);
                                 const size_t pos = (!has_non_oov || cut) ? 0u : std::min<size_t>(1, merged.size());

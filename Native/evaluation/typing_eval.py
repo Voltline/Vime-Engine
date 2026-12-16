@@ -39,13 +39,18 @@ def variants(key):
                 yield "row" if y == v else "diagonal", left + other + right
 
 
-def trials(split, source=CORPUS):
+def corpus_path(split):
+    return CORPUS.with_name("control.tsv") if split == "control" else CORPUS
+
+
+def trials(split):
+    source = corpus_path(split)
     seen = set()
     for line in source.read_text(encoding="utf8").splitlines():
         part, target, spelling = line.split("\t")
         syllables = spelling.split(" ")
         keys = "".join(syllables)
-        if (part not in ("dev", "holdout") or keys in seen or len(syllables) != len(target)
+        if (part not in ("dev", "holdout", "control") or keys in seen or len(syllables) != len(target)
                 or any(not re.fullmatch("[a-z]+", s) for s in syllables)):
             raise ValueError(line)
         seen.add(keys)
@@ -57,6 +62,8 @@ def trials(split, source=CORPUS):
         yield trial("repair", keys, [*keys, ":back", keys[-1]])
         yield trial("initials", "".join(s[0] for s in syllables))
         yield trial("mixed", syllables[0] + "".join(s[0] for s in syllables[1:]))
+        if part == "control":
+            continue
         # One error in each syllable in turn. Deduplicate repeated-letter deletions.
         offset = 0
         emitted = set()
@@ -84,13 +91,13 @@ def measure(trial, frames):
                 losses=sum(a and not b for a, b in zip(good, good[1:])))
 
 
-def capture(cases, stream):
+def capture(cases, stream, options=OPTIONS):
     results = {}
     for i, case in enumerate(cases):
         if stream.readline().rstrip() != f"@case {i}":
             raise ValueError("missing case " + case.name)
         frames = []
-        for action in (f":options={OPTIONS}", *case.actions):
+        for action in (f":options={options}", *case.actions):
             line = stream.readline()
             if not line.startswith(action + "\tcommit=\tpreedit="):
                 raise ValueError("unexpected action or commit " + case.name)
@@ -130,14 +137,14 @@ class Lines:
         return line
 
 
-def replay(executable, pack, cases):
+def replay(executable, pack, cases, options=OPTIONS):
     with tempfile.TemporaryDirectory() as folder:
         batch = Path(folder) / "inputs"
-        batch.write_text("".join(f"zh\t:options={OPTIONS}\t" + "\t".join(c.actions) + "\n"
+        batch.write_text("".join(f"zh\t:options={options}\t" + "\t".join(c.actions) + "\n"
                                  for c in cases), encoding="utf8")
         with subprocess.Popen([executable, pack, "--batch", batch], stdout=subprocess.PIPE,
                               encoding="utf8") as process:
-            results = capture(cases, Lines(process.stdout))
+            results = capture(cases, Lines(process.stdout), options)
             if process.wait():
                 raise RuntimeError("replay failed")
             return results
@@ -167,14 +174,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("replay", type=Path)
     parser.add_argument("pack", type=Path)
-    parser.add_argument("--split", choices=["dev", "holdout"], default="dev")
+    parser.add_argument("--split", choices=["dev", "holdout", "control"], default="dev")
     parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--check-displacement", action="store_true",
+                        help="fail when spelling displaces a correct first choice on control inputs")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.check_displacement and args.split != "control":
+        parser.error("--check-displacement requires --split control")
+    source = corpus_path(args.split)
     cases = list(trials(args.split))
     metadata = dict(split=args.split, options=OPTIONS,
                     dictionary=hashlib.sha256(args.pack.read_bytes()).hexdigest(),
-                    corpus=hashlib.sha256(CORPUS.read_bytes()).hexdigest())
+                    corpus=hashlib.sha256(source.read_bytes()).hexdigest())
     before = None
     if args.baseline:
         data = json.loads(args.baseline.read_text())
@@ -183,9 +195,22 @@ def main():
             parser.error("baseline must use the same dictionary, split, options and cases")
     results = replay(args.replay.resolve(), args.pack, cases)
     report = summarize(cases, results, before)
-    args.output.write_text(json.dumps(dict(metadata=metadata, summary=report, results=results),
+    output = dict(metadata=metadata, summary=report, results=results)
+    if args.split == "control":
+        # Isolate collateral damage: the intended text ranked first without spelling
+        # correction, but loses that position when spelling is enabled.
+        literal = replay(args.replay.resolve(), args.pack, cases, OPTIONS & ~1)
+        output["without_spelling"] = literal
+        for group, stats in report.items():
+            pairs = [(literal[c.name]["rank"], results[c.name]["rank"]) for c in cases if c.group == group]
+            stats["literal_top1"] = sum(a == 1 for a, b in pairs)
+            stats["displaced"] = sum(a == 1 and b != 1 for a, b in pairs)
+            stats["rescued"] = sum(a != 1 and b == 1 for a, b in pairs)
+    args.output.write_text(json.dumps(output,
                                      sort_keys=True, indent=2) + "\n")
     print(json.dumps(report, indent=2))
+    if args.check_displacement and any(row["displaced"] for row in report.values()):
+        raise SystemExit("spelling displaced a correct first choice")
 
 
 if __name__ == "__main__":

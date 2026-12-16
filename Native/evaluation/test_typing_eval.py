@@ -15,6 +15,13 @@ class TypingTests(unittest.TestCase):
             if case.group == "repair":
                 self.assertEqual(case.actions, (*case.keys, ":back", case.keys[-1]))
 
+    def test_control_has_no_synthetic_errors(self):
+        controls = list(trials("control"))
+        self.assertEqual({case.group for case in controls}, {"clean", "mixed", "initials", "repair"})
+        self.assertEqual(len({c.name for c in controls}), len(controls))
+        self.assertFalse({c.target for c in controls} &
+                         {c.target for split in ("dev", "holdout") for c in trials(split)})
+
     def test_mutations(self):
         paths = set(variants("shi"))
         for pair in [("row", "sgi"), ("diagonal", "sbi"), ("drop", "si"),
