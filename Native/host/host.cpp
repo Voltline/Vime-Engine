@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 
 namespace {
 using namespace vime;
