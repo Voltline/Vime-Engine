@@ -1,0 +1,36 @@
+# 共享引擎 M0–M2
+
+本轮把两个客户端正在使用的转换会话独立成 Swift 包。中文保留 Rime，日语保留 azooKey，韩语保留 Swift 组字。英文滑行分类和词表放在引擎内，系统补全、输入框和交互留给宿主。全自研试验保存在 `feat/native-engine`。
+
+## M0 · 建立基线
+
+iOS 采用 `d9e740fd`，Android 采用 `d6b8604`，引擎从 `3ec913a` 补齐两端在早期拆包后增加的逻辑。三个仓库各有自己的 `feat/shared-engine-m2` 分支。
+
+在 iOS 的基线与拆分工作树各运行一次相同的 `ChineseLongInputBudgetTests` 与 `KeyboardBudgetTests`。基线要单独复制新增的长输入测试。通过 `Scripts/test.sh` 交由 simlease 分配模拟器。长输入场景逐键输入 55 键和 60 键的日常句子，每次都退格到空，等当前按键结果送达才进行下一步。每种操作各 115 次。
+
+| 模拟器 Debug 指标 | dev | 拆分版 |
+| --- | ---: | ---: |
+| 中文输入同步调用 P95，ms | 0.038 | 0.037 |
+| 中文退格同步调用 P95，ms | 0.020 | 0.019 |
+| 日语按键到候选回调 P50，ms | 61.7 | 61.4 |
+| 日语按键到候选回调 P95，ms | 65.6 | 63.6 |
+| 日语热身后再跑 120 轮的物理内存增长，MiB | 5.7 | 1.1 |
+
+中文计时只含主线程提交事件，不含 Rime 异步响应和界面绘制。日语取自项目已有预算测试。两次运行时机器还有其他任务，单次结果仅用于排查明显退化。键盘扩展在真机上的峰值内存和实际输入延迟需另测。
+
+## M1 · 共享包
+
+- `VimeCore` 持有会话、模型调度、个性化、资源定位及通用设置。`VimeDictionary` 让 iOS 扩展单独引入日语词典。
+- 新增的 Rime 光标接口、拼音中间编辑、繁体转换、工具栏存档、平板触点校准，以及 Android 的光标和分步删除均在共享版本内。语言转换、候选顺序和学习策略沿用 dev。
+- 在引擎根目录执行 `swift test`。设置 `VIME_RIME_DATA` 指向 iOS 的 `Shared/Resources/RimeData.bundle`，执行 `swift test --package-path Dependencies/VimeRime`。
+- 本轮独立包 8 项通过。CRime 首次并行构建时九宫格最慢单键 124 ms，超过 100 ms 限制。复跑 29 项通过，3 项导出或计时测试按配置跳过。另跑三轮 `T9Tests/testSpeed` 全部通过，阈值未变。
+
+## M2 · 两端直接引用
+
+按同级目录放置 `Vime-Engine`、`Vime`、`Vime-Android`。两个客户端的 `VimeEngine.revision` 应指向同一 Git 提交，分别位于 iOS 的 `Packages` 和 Android 的 `engine`。本地联调先准备引擎检出。远端构建前必须先发布该引擎提交。
+
+- iOS 运行 `Scripts/prepare_engine.sh` 校验版本。Xcode 直接引用 `../Vime-Engine`。本地符号链接 `Packages/VimeEngine` 供资源脚本使用。模型、过滤表、键盘 UI 和系统文本代理归客户端。
+- Android 运行 `scripts/build_engine.sh` 编译 Swift 包和 JNI，运行 `scripts/sync_assets.sh` 准备资源。Android 仓库保留 C 入口及 JNI，省去复制 Swift 源码和应用补丁。源码指纹与资源版本分开核验。
+- 验收使用 iOS 的 `Scripts/test.sh --full`、Android 的 `./gradlew :app:testDebugUnitTest` 及 `scripts/test_device_parity.sh`。Android arm64 模拟器通过 68 个场景，20 组既有 iOS 样本的首选和前五顺序一致。样本不能证明全部输入等价。
+
+本轮保留两端原有调用方式，未迁移到统一 C ABI，也未裁剪转换器。资源准备和接口见[接入指南](Integration.md)。

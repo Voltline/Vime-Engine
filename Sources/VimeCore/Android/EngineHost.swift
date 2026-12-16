@@ -8,6 +8,7 @@ import Foundation
 ///               {"insert": s} {"delete": n} {"return": true} {"move": n}
 ///   composing   whether a composition is open
 ///   preedit     the marked text to show in the field
+///   caret       where the caret stands in it (UTF-16), when not at its end
 ///   candidates  [{"text", "note"?}] the strip: candidates while composing,
 ///               next-word suggestions after a commit
 ///   syllables   leading readings supplied by the composing session
@@ -40,6 +41,12 @@ public final class EngineHost {
     var expandedTokens: [CandidateSelectionToken] = []
     var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
     var leftContext = ""
+    /// What the delete key's stepwise swipe took, the latest last, so a step
+    /// back gives it back (EngineHost+DeleteSteps).
+    var deleteStepsTaken: [DeleteStepItem] = []
+    /// The composition's keys still left while the stepwise swipe works on a
+    /// composition, nil otherwise.
+    var deleteStepsKeys: String?
     private(set) var privateInput = false
 
     /// Learning policy is immutable for the lifetime of each session, so
@@ -316,6 +323,10 @@ public final class EngineHost {
             "preedit": session.markedText?.text ?? (session.isComposing ? session.composition : ""),
             "candidates": strip.map(Self.encode),
         ]
+        if let marked = session.markedText, session.isComposing, marked.selectedRange.length == 0,
+           marked.selectedRange.location < marked.text.utf16.count {
+            value["caret"] = marked.selectedRange.location
+        }
         if session.isComposing, session.inputTraits.language == .chinese {
             value["syllables"] = session.leadingSyllables
             if let current = session.currentLeadingSyllable { value["syllable"] = current }
