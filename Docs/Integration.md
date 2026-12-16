@@ -94,7 +94,7 @@ func replayHangul() -> [String] {
 
 ### Android
 
-[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。客户端负责 C 入口、JNI、动态库打包、资源解包和主线程调度。拆分分支里的 Android 宿主通过 `VIME_ENGINE_PATH` 读取本地引擎包。以下命令从两个仓库的共同父目录执行，适用于含 `scripts/verify_engine.py` 的接入分支。
+[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。[HostABI](../Sources/VimeCore/Android/HostABI.swift) 提供版本化 C 入口。客户端负责 JNI、动态库打包、资源解包和主线程调度。拆分分支里的 Android 宿主通过 `VIME_ENGINE_PATH` 读取本地引擎包。以下命令从两个仓库的共同父目录执行，适用于含 `scripts/verify_engine.py` 的接入分支。
 
 ```sh
 export VIME_ENGINE_PATH="$PWD/Vime-Engine"
@@ -107,8 +107,8 @@ python3 -B -m unittest discover -s scripts
 
 **调用顺序**
 
-1. 解包资源后调用 `EngineHost.configure(data:resources:cache:)`。三个参数分别指向持久数据、资源包和缓存目录。Android 模型在各自的 `.mlmodelc` 目录下读取 `model.vimeml`。
-2. 在主执行器创建 `EngineHost`，绑定 `onUpdate`。按输入框设置 `setPrivateInput(_:)`，再设置语言与布局。`startInput()` 清空上一输入框的左侧上下文，重置会话并预热。随后根据当前光标更新 `setLeftContext(_:)`。
+1. 解包资源后检查 `vime_v1_version() == 1`，调用 `vime_v1_host_start`。包内执行 `EngineHost.configure(data:resources:cache:)`。三个参数分别指向持久数据、资源包和缓存目录。Android 模型在各自的 `.mlmodelc` 目录下读取 `model.vimeml`。
+2. 启动函数在主执行器创建 `EngineHost`，绑定 `onUpdate`。后续 JNI 调用统一发送到 `vime_v1_host_send`。按输入框设置 `setPrivateInput(_:)`，再设置语言与布局。`startInput()` 清空上一输入框的左侧上下文，重置会话并预热。随后根据当前光标更新 `setLeftContext(_:)`。
 3. `setMode(language:layout:)` 的语言编码为中文 0、日语 1、韩语 2。中文布局 0 至 7 依次为全拼、九宫格、双拼、注音、仓颉、速成、五笔、粤拼。日语和韩语传入布局 0。
 4. 同步返回值和 `onUpdate` 都可能携带编辑。按到达顺序将编辑交给输入框，并刷新预编辑。只合并纯展示更新。外部光标变化用 `hostChanged()` 通知。
 

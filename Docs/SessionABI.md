@@ -13,10 +13,16 @@ SwiftPM 引用 `VimeABI` 产品，C 或 C++ 代码包含 [VimeABI.h](../Sources/
 
 ## 当前范围
 
-v1 只暴露候选栏前 60 项。布局切换、展开翻页、上下文同步、个性化策略、隐私模式和异步通知仍由客户端已有宿主处理。新开的 C 会话独立持有输入状态，不能和现有键盘同时处理同一串按键。
+独立会话只暴露候选栏前 60 项。Android 宿主接口还支持布局切换、展开翻页、上下文同步、个性化策略、隐私模式和异步通知。新开的 C 会话独立持有输入状态，不能和现有键盘同时处理同一串按键。
 
 [最小 C 客户端](../Tests/CABIProbe/probe.c) 由 `swift test` 编译和执行。带真实中文词典验证时，从引擎仓库运行以下命令。测试使用临时用户目录。
 
 ```sh
 VIME_RIME_DATA="$PWD/../Vime/Shared/Resources/RimeData.bundle" swift test
 ```
+
+## Android 宿主
+
+JNI 检查版本后调用一次 `vime_v1_host_start`，注册主线程更新回调。按键和宿主控制通过 `vime_v1_host_send` 发送。常用操作复用 v1 命令编号，设置、词库等扩展使用 `VIME1_CONTROL`。语言编号沿用 Android 的 0、1、2，和独立会话的 `VIME1_ZH` 等常量分开。
+
+用户文本和 JSON 结果均按 UTF-16 单元数传递，JNI 在回调期间复制为 Java 字符串。同步回调的上下文仅在本次调用有效，后台候选和延迟上屏使用启动时注册的回调。宿主沿用自己的编辑确认逻辑，无需再调用独立会话的 `ack`。字段定义见[接入指南](Integration.md)。

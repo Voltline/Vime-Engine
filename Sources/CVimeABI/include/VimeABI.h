@@ -45,6 +45,23 @@ typedef struct {
 uint64_t vime_v1_revision(uint64_t session);
 int32_t vime_v1_read(uint64_t session, vime_v1_frame *out, vime_v1_visit visit, void *context);
 int32_t vime_v1_ack(uint64_t session, uint64_t receipt, int32_t applied);
+#ifdef __ANDROID__
+/* Android's process-wide keyboard host owns its sessions and applies its own
+   edit/learning policy. Do not open a second session for the same input.
+   Paths and control names are NUL-terminated ASCII. All user text and JSON
+   replies use UTF-16 code units. Pointers are borrowed for the call only.
+   The update listener lives until replaced. Replies run synchronously.
+   Use the main looper except for the existing independent store queries. */
+typedef void (*vime_v1_reply)(void *context, const uint16_t *state, size_t length);
+int32_t vime_v1_host_start(const char *data, const char *resources, const char *cache,
+                           vime_v1_reply update);
+enum { VIME1_MODE = 100, VIME1_START_INPUT, VIME1_HOST_CHANGED, VIME1_LEFT_CONTEXT,
+       VIME1_KANA, VIME1_KANA_MODIFIER, VIME1_KANA_PUNCTUATION, VIME1_CONTROL };
+/* MODE: language/layout. KANA: key/flick. SELECT: strip index.
+   CONTROL: named extension with optional number and text. */
+int32_t vime_v1_host_send(int32_t command, int32_t value, int32_t extra, const char *name,
+                          const uint16_t *text, size_t length, vime_v1_reply reply, void *context);
+#endif
 #ifdef __cplusplus
 }
 #endif
