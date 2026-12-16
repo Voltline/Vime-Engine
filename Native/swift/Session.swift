@@ -73,6 +73,22 @@ public struct NativeFrame: Decodable, Sendable {
         public let correctionLength: Int?
         public let correctionRomanUnit: Bool?
         public let correctionCost: Double?
+        public let genuine: String?
+        public let sentence: Bool?
+        public let userPhrase: Bool?
+    }
+
+    public struct SpellingLookup: Decodable, Sendable {
+        public struct Item: Decodable, Sendable {
+            public let text: String
+            public let genuine: String
+            public let reading: String
+            public let coversInput: Bool
+            public let userPhrase: Bool
+            public let sentence: Bool
+        }
+        public let spelling: String
+        public let candidates: [Item]
     }
 
     public struct Catalogs: Decodable, Sendable {
@@ -118,9 +134,12 @@ public struct NativeFrame: Decodable, Sendable {
     public let preedit: String
     public let composition: String?
     public let raw: String?
+    public let openRaw: String?
+    public let chosen: String?
     public let caret: Int
     public let revision: UInt64
     public let candidates: [Candidate]
+    public let spellings: [SpellingLookup]?
     public let syllables: [String]
     public let correctedSyllables: [String]?
     public let syllable: String?

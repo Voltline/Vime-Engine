@@ -537,7 +537,10 @@ struct vime_host {
         leading.clear();
         leading.base_input = open_ascii;
         leading.exact = pinyin::exact_leading(leading.base_input);
-        auto natural = pinyin::first_preedit_syllable(std::string_view(vime_preedit(s)).substr(chosen.size()));
+        const auto spaced_preedit = spaced(std::string(vime_preedit(s)), pinyin_gaps());
+        auto natural = spaced_preedit.size() >= chosen.size()
+            ? pinyin::first_preedit_syllable(std::string_view(spaced_preedit).substr(chosen.size()))
+            : std::string{};
         if (!natural.empty() && std::find(leading.exact.begin(), leading.exact.end(), natural) != leading.exact.end())
             leading.anchor = natural;
         else if (!leading.exact.empty())
@@ -560,7 +563,18 @@ struct vime_host {
         std::string sugg_reading;
         bool is_emoji = false;
         std::optional<JapaneseCorrectionMeta> corr_meta{};
+        std::string genuine{};
+        bool is_sentence = false;
     };
+
+    struct SentenceCorrectionOverlay {
+        uint64_t base_revision = 0;
+        std::string text;
+        std::string genuine;
+        std::string reading;
+        bool leads = false;
+    };
+    mutable std::optional<SentenceCorrectionOverlay> sentence_overlay;
 
     std::vector<std::string> special_candidates() const {
         auto *s = session.get();
@@ -880,9 +894,13 @@ struct vime_host {
                     }
                 }
             }
+            std::string genuine;
+            bool is_sentence = false;
+            if (active() == 0) chinese_candidate_detail(s, index, genuine, is_sentence);
             DisplayItem entry{false, index, std::move(text), c.reading, c.consumed, flags,
                               std::move(hint), std::move(note), std::move(ruby),
-                              std::move(orig_rdg), std::move(sugg_rdg), false, std::move(corr_meta)};
+                              std::move(orig_rdg), std::move(sugg_rdg), false, std::move(corr_meta),
+                              std::move(genuine), is_sentence};
             if (shape_charset && !(flags & (VIME_LEARNED | VIME_REGISTERED | VIME_SHORTCUT)) &&
                 has_extended_cjk(entry.text)) {
                 if (ext_fallback.size() < max_items) ext_fallback.push_back(std::move(entry));
@@ -944,6 +962,28 @@ struct vime_host {
         auto has_text = [&](std::string_view value) {
             return std::any_of(items.begin(), items.end(), [&](const DisplayItem &item) { return item.text == value; });
         };
+
+        if (active() == 0 && composing() && caret_at_end(s) && sentence_overlay &&
+            sentence_overlay->base_revision == candidate_revision(s)) {
+            const uint32_t out_script = script(chinese);
+            std::string surf = out_script != VIME_ORIGINAL
+                ? convert_script(dict.get(), sentence_overlay->genuine, out_script)
+                : sentence_overlay->genuine;
+            if (surf.empty()) surf = sentence_overlay->text;
+            if (!surf.empty() &&
+                !prediction_blocked(sentence_overlay->genuine) && !learning_excluded(sentence_overlay->genuine) &&
+                !prediction_blocked(surf) && !learning_excluded(surf)) {
+                DisplayItem ov{true, 0, surf, sentence_overlay->reading, uint32_t(chinese_open_keys(s)),
+                               VIME_SPELLING, "", "", "", "", "", false, std::nullopt,
+                               sentence_overlay->genuine, true};
+                if (sentence_overlay->leads) {
+                    std::erase_if(items, [&](const DisplayItem &it) { return it.text == surf; });
+                    items.insert(items.begin(), std::move(ov));
+                } else if (!has_text(surf)) {
+                    items.insert(items.begin() + std::ptrdiff_t(std::min<size_t>(1, items.size())), std::move(ov));
+                }
+            }
+        }
 
         // Japanese KatakanaEnglish loanword overlay (e.g. taxi -> タクシー).
         if (layout == VIME_ROMAJI && (preferences & VIME_PREF_KATAKANA) && !katakana_english.empty() && composing()) {
@@ -1327,6 +1367,7 @@ struct vime_host {
         decoder_commit.clear();
         last_zh_commit_key.clear();
         last_zh_commit_text.clear();
+        sentence_overlay.reset();
     }
 
     void clear_post_commit_state() {
@@ -2132,6 +2173,90 @@ struct vime_host {
                 list.remove_prefix(size_t(parsed.ptr - list.data()) + 1);
             }
             return vime_rank_finish(s, revision, costs, count);
+        }
+        if (cmd == "chineseCharacterReadings") {
+            edits.fields = ",\"reading\":" + quote(chinese_character_readings(dict.get()));
+            return VIME_OK;
+        }
+        if (cmd == "lookupSpellings") {
+            if (!dict) return VIME_BAD_DICTIONARY;
+            const uint32_t limit = uint32_t(std::clamp<int>(value > 0 ? value : 8, 1, 16));
+            const uint32_t target_layout = extra == 1 ? uint32_t(VIME_NINE_KEY) : uint32_t(VIME_ZH);
+            const uint32_t out_script = script(chinese);
+            std::string entries;
+            size_t count = 0;
+            for (std::string_view rest = text; !rest.empty() && count < 128;) {
+                auto end = rest.find('\n');
+                auto sp = rest.substr(0, end);
+                rest = end == rest.npos ? std::string_view{} : rest.substr(end + 1);
+                if (sp.ends_with('\r')) sp.remove_suffix(1);
+                if (sp.empty()) continue;
+                ++count;
+                vime_session *raw_tmp = nullptr;
+                if (vime_session_create(dict.get(), target_layout, &raw_tmp) != VIME_OK) continue;
+                Session tmp(raw_tmp, vime_session_destroy);
+                attach_session_filter(tmp.get());
+                vime_set_options(tmp.get(), options(target_layout) & ~(VIME_MIXED_ENGLISH | VIME_HOLD_PREFIX | VIME_SPELLING));
+                if (!private_input && store) vime_session_set_store(tmp.get(), store.get());
+                std::string cands_json;
+                if (vime_type(tmp.get(), sp.data(), sp.size()) == VIME_OK) {
+                    const uint32_t open_len = uint32_t(chinese_open_keys(tmp.get()));
+                    const uint32_t total = vime_candidate_count(tmp.get());
+                    uint32_t emitted = 0;
+                    for (uint32_t i = 0; i < total && emitted < limit; ++i) {
+                        vime_candidate c{};
+                        if (vime_candidate_at(tmp.get(), i, &c) != VIME_OK) break;
+                        const auto flags = vime_candidate_flags(tmp.get(), c.revision, i);
+                        std::string genuine;
+                        bool is_sentence = false;
+                        if (!chinese_candidate_detail(tmp.get(), i, genuine, is_sentence)) genuine = c.text ? c.text : "";
+                        std::string surf = out_script != VIME_ORIGINAL
+                            ? convert_script(dict.get(), genuine, out_script) : genuine;
+                        if (surf.empty()) surf = genuine;
+                        if ((flags & (VIME_COMPLETION | VIME_SPELLING)) &&
+                            (prediction_blocked(genuine) || learning_excluded(genuine) ||
+                             prediction_blocked(surf) || learning_excluded(surf)))
+                            continue;
+                        const bool covers = open_len > 0 && c.consumed == open_len;
+                        const bool user_phrase = (flags & (VIME_LEARNED | VIME_REGISTERED | VIME_SHORTCUT)) != 0;
+                        add(cands_json, "{\"text\":" + quote(surf) + ",\"genuine\":" + quote(genuine)
+                            + ",\"reading\":" + quote(c.reading ? c.reading : "")
+                            + ",\"coversInput\":" + (covers ? "true" : "false")
+                            + ",\"userPhrase\":" + (user_phrase ? "true" : "false")
+                            + ",\"sentence\":" + (is_sentence ? "true" : "false") + "}");
+                        ++emitted;
+                    }
+                }
+                add(entries, "{\"spelling\":" + quote(sp) + ",\"candidates\":[" + cands_json + "]}");
+            }
+            edits.fields = ",\"spellings\":[" + entries + "]";
+            return VIME_OK;
+        }
+        if (cmd == "setSentenceCorrection") {
+            if (private_input || active() != 0 || !composing() || tail.active() || !caret_at_end(s))
+                return VIME_UNSUPPORTED;
+            if (!revision || revision != candidate_revision(s)) return VIME_STALE;
+            std::string_view body(text);
+            if (body.empty()) {
+                sentence_overlay.reset();
+                refresh_candidates(s);
+                return VIME_OK;
+            }
+            auto tab = body.find('\t');
+            auto genuine = body.substr(0, tab);
+            auto reading = tab == body.npos ? std::string_view{} : body.substr(tab + 1);
+            if (genuine.empty()) return VIME_INVALID_INPUT;
+            const uint32_t out_script = script(chinese);
+            std::string surf = out_script != VIME_ORIGINAL ? convert_script(dict.get(), genuine, out_script)
+                                                           : std::string(genuine);
+            if (surf.empty()) surf.assign(genuine);
+            if (prediction_blocked(genuine) || learning_excluded(genuine) ||
+                prediction_blocked(surf) || learning_excluded(surf))
+                return VIME_OK;
+            const uint64_t next_rev = refresh_candidates(s);
+            sentence_overlay = SentenceCorrectionOverlay{next_rev, std::move(surf), std::string(genuine),
+                                                         std::string(reading), value != 0};
+            return VIME_OK;
         }
         if (cmd == "rankFreeze" || cmd == "expandedCandidates" || cmd == "candidateActions" ||
             cmd == "deleteStepsBegin" || cmd == "hostChanged" || (cmd == "setExpanded" && value)) {
@@ -3066,6 +3191,11 @@ struct vime_host {
                 if (entry.flags & VIME_COMPLETION) item += ",\"suggestion\":true";
                 if (entry.is_emoji) item += ",\"emoji\":true";
                 if (entry.flags & VIME_CALENDAR) item += ",\"special\":true";
+                if (active() == 0) {
+                    if (!entry.genuine.empty()) item += ",\"genuine\":" + quote(entry.genuine);
+                    if (entry.is_sentence) item += ",\"sentence\":true";
+                    if (entry.flags & (VIME_LEARNED | VIME_REGISTERED | VIME_SHORTCUT)) item += ",\"userPhrase\":true";
+                }
                 if (!entry.hint.empty()) item += ",\"hint\":" + quote(entry.hint);
                 else if ((entry.flags & VIME_SPELLING) && (preferences & VIME_PREF_SPELLING) && active() == 0)
                     item += ",\"hint\":" + quote(entry.reading);
@@ -3221,6 +3351,10 @@ struct vime_host {
         if (active() == 1 || grid_limit) response += ",\"range\":" + quote(typed_kana(kana_range(s)));
         if (composing() || tail.active())
             response += ",\"raw\":" + quote((composing() ? session_raw_keys(s) : std::string{}) + tail.keys);
+        if (active() == 0 && composing() && !tail.active()) {
+            response += ",\"openRaw\":" + quote(chinese_open_raw(s));
+            if (auto chosen = chinese_chosen(s); !chosen.empty()) response += ",\"chosen\":" + quote(chosen);
+        }
         if (active() == 1 && composing())
             response += ",\"composition\":" + quote(typed_kana(vime_preedit(s)));
         if (!current_syllable.empty()) response += ",\"syllable\":" + quote(current_syllable);
