@@ -199,20 +199,20 @@ public final class EngineHost {
 
     // MARK: Keys
 
-    public func type(_ text: String) -> String { kanaToggle = nil; return run(session.type(text)) }
-    public func backspace() -> String { kanaToggle = nil; calibrationBackspace(bulk: false); return run(session.backspace()) }
-    public func space() -> String { kanaToggle = nil; return run(session.space()) }
-    public func enter() -> String { kanaToggle = nil; return run(session.enter()) }
-    public func confirm() -> String { kanaToggle = nil; return run(session.confirmAll()) }
-    public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.insertLiteral(text)) }
+    public func type(_ text: String) -> String { kanaToggle = nil; return run(session.perform(.type(text))) }
+    public func backspace() -> String { kanaToggle = nil; calibrationBackspace(bulk: false); return run(session.perform(.backspace)) }
+    public func space() -> String { kanaToggle = nil; return run(session.perform(.space)) }
+    public func enter() -> String { kanaToggle = nil; return run(session.perform(.enter)) }
+    public func confirm() -> String { kanaToggle = nil; return run(session.perform(.confirmAll)) }
+    public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.perform(.literal(text))) }
 
     public func select(_ index: Int) -> String {
         kanaToggle = nil
         guard tokens.indices.contains(index) else { return state([]) }
-        return run(session.chooseCandidate(tokens[index]))
+        return run(session.perform(.choose(tokens[index])))
     }
 
-    public func chooseSyllable(_ syllable: String) -> String { run(session.chooseLeadingSyllable(syllable)) }
+    public func chooseSyllable(_ syllable: String) -> String { run(session.perform(.syllable(syllable))) }
 
     /// A key of the 12-key kana pad: `key` 0–9 is あ…わ, `flick` 0–4 centre,
     /// left, up, right, down. A centre tap on the same key within the toggle
@@ -229,7 +229,7 @@ public final class EngineHost {
         }
         let text = KeyboardKanaLayout.keys[key][flick]
         guard !text.isEmpty else { return state([]) }
-        let edits = session.type(text)
+        let edits = session.perform(.type(text))
         kanaToggle = flick == 0 ? (key, Character(text), now) : nil
         return run(edits)
     }
@@ -246,7 +246,7 @@ public final class EngineHost {
         kanaToggle = nil
         let marks = KeyboardKanaLayout.punctuation
         guard marks.indices.contains(flick) else { return state([]) }
-        return run(session.insertLiteral(marks[flick]))
+        return run(session.perform(.literal(marks[flick])))
     }
 
     // MARK: Sessions

@@ -58,6 +58,7 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | --- | --- |
 | 一次按键怎样变成候选，选中前缀后为什么还能继续输入 | [输入流程与架构](Docs/Architecture.md) |
 | 怎样编译、接入 iOS 或 Android、准备资源、排查两端候选差异 | [宿主接入与验证](Docs/Integration.md) |
+| C、C++ 调用共享会话 | [会话接口 v1](Docs/SessionABI.md) |
 | 共享引擎的边界、基线及验收 | [独立化与融合](Docs/SharedEngine.md) |
 | 已暂停的全自研试验 | [自研引擎重写计划](Docs/Rewrite.md) |
 

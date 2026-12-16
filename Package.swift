@@ -7,6 +7,7 @@ let package = Package(
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "VimeCore", targets: ["VimeCore"]),
+        .library(name: "VimeABI", targets: ["VimeCore", "CVimeABI"]),
         // Only the iOS keyboard extension embeds the default dictionary.
         .library(name: "VimeDictionary", targets: ["VimeDictionary"]),
     ],
@@ -18,6 +19,7 @@ let package = Package(
                  revision: "d59a28e4c7ca049aef04f29a91eae9677a7753f2"),
     ],
     targets: [
+        .target(name: "CVimeABI"),
         .target(
             name: "VimeDictionary",
             dependencies: [
@@ -26,6 +28,7 @@ let package = Package(
         .target(
             name: "VimeCore",
             dependencies: [
+                "CVimeABI",
                 .product(name: "VimeRime", package: "VimeRime"),
                 .product(name: "VimeSentencePiece", package: "VimeSentencePiece"),
                 .product(name: "KanaKanjiConverterModule", package: "AzooKeyKanaKanjiConverter"),
@@ -33,6 +36,7 @@ let package = Package(
                 .product(name: $0, package: "AndroidSupport", condition: .when(platforms: [.android]))
             },
             swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("MemberImportVisibility")]),
-        .testTarget(name: "VimeCoreTests", dependencies: ["VimeCore"]),
+        .target(name: "CABIProbe", dependencies: ["CVimeABI"], path: "Tests/CABIProbe"),
+        .testTarget(name: "VimeCoreTests", dependencies: ["VimeCore", "CABIProbe"]),
     ]
 )

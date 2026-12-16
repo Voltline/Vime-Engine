@@ -1,4 +1,4 @@
-# 共享引擎 M0–M2
+# 共享引擎 M0–M3
 
 本轮把两个客户端正在使用的转换会话独立成 Swift 包。中文保留 Rime，日语保留 azooKey，韩语保留 Swift 组字。英文滑行分类和词表放在引擎内，系统补全、输入框和交互留给宿主。全自研试验保存在 `feat/native-engine`。
 
@@ -33,4 +33,10 @@ iOS 采用 `d9e740fd`，Android 采用 `d6b8604`，引擎从 `3ec913a` 补齐两
 - Android 运行 `scripts/build_engine.sh` 编译 Swift 包和 JNI，运行 `scripts/sync_assets.sh` 准备资源。Android 仓库保留 C 入口及 JNI，省去复制 Swift 源码和应用补丁。源码指纹与资源版本分开核验。
 - 验收使用 iOS 的 `Scripts/test.sh --full`、Android 的 `./gradlew :app:testDebugUnitTest` 及 `scripts/test_device_parity.sh`。Android arm64 模拟器通过 68 个场景，20 组既有 iOS 样本的首选和前五顺序一致。样本不能证明全部输入等价。
 
-本轮保留两端原有调用方式，未迁移到统一 C ABI，也未裁剪转换器。资源准备和接口见[接入指南](Integration.md)。
+M2 保留两端原有调用方式，未迁移到统一 C ABI，也未裁剪转换器。资源准备和接口见[接入指南](Integration.md)。
+
+## M3 · 共享命令与 C 接口
+
+两个键盘通过 `KeyboardInputSession.perform` 处理输入、退格、空格、回车、全部确认、原文插入、候选和音节选择。光标操作沿用可返回“不支持”的 `moveCaret`。iOS 在 Swift 内直接调用，Android 的 JNI 启动时检查版本，原有宿主仍负责设置、上下文、学习与 JSON 状态。
+
+[会话接口 v1](SessionABI.md) 对外提供相同的基础操作。C 客户端可以单独持有会话。接下来要验证高级功能与跨语言开销，再决定 Android 哪些调用可以迁移。M2 的性能数据只作基线。
