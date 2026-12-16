@@ -98,6 +98,7 @@ bool leaves_letters_in_kana(std::u32string_view kana) {
 
 bool has_strong_pinyin_clue(std::string_view text) {
     if (text.find('q') != text.npos) return true;
+    if (text.size() >= 4 && text.starts_with("yi")) return true;
     for (auto clue : {"xi", "xu", "zh", "lv", "nv", "uang", "iang", "iong"})
         if (text.find(clue) != text.npos) return true;
     return false;

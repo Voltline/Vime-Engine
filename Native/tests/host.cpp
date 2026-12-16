@@ -2220,10 +2220,17 @@ static void test_wave2_c(const std::string &dictc_path) {
             << "ja\tかな\t仮名\t1\n"
             << "ja\tかな\tかな\t4\n"
             << "ja\tへんかん\t変換\t1\n"
+            << "ja\tで\tで\t10\n"
+            << "ja\tを\tを\t10\n"
+            << "ja\tか\tか\t10\n"
+            << "ja\tぎんこう\t銀行\t10\n"
+            << "latin\tgithub\tGitHub\t10\n"
+            << "latin\tiphone\tiPhone\t10\n"
             << "jpinyin\tけんさ\t検査\t1000\tjiancha\n"
             << "jpinyin\tけいざい\t経済\t1000\tjingji\n"
             << "jpinyin\tもんだい\t問題\t1000\twenti\n"
-            << "jpinyin\tごんし\t公私\t1000\tgongsi\n";
+            << "jpinyin\tごんし\t公私\t1000\tgongsi\n"
+            << "jpinyin\tぎんこう\t銀行\t3000\tyinhang\n";
     }
     {
         std::ofstream ff(dir / "PinyinFalseFriends.tsv");
@@ -2359,14 +2366,26 @@ static void test_wave2_c(const std::string &dictc_path) {
     CHECK(contains(tx_rc, "\"edits\":[{\"delete\":4}]") && contains(tx_rc, "\"composing\":true"));
     send("clearComposition");
 
-    // Wave 3 + Golden P0/P1: uppercase mixed-English does not latch shows_pinyin_letters;
+    // Wave 3 + Golden P0/P1 + polish: mixed uppercase English preserves raw preedit without
+    // latching shows_pinyin_letters, and yinhang promotes 銀行 with raw preedit "yinhang".
     // B-22 lone-vowel syllable split ("ei" -> ["ei","e"]); B-23 radical lookup stays active when
     // caret moves left; B-25 Shuangpin holds vowel tones; A1-11 contextual Traditional suggestions
     // and Cangjie suggestion_script ignoring Taiwan preference.
     send("configure", "", VIME_PREF_LIVE | VIME_PREF_PINYIN_KANJI | VIME_PREF_SUGGESTIONS);
     send("setMode", "", 1, 0);
+    auto gh_ja = send("type", "GitHubde");
+    CHECK(contains(gh_ja, "\"preedit\":\"GitHubde\"") && contains(gh_ja, "\"text\":\"GitHubで\""));
+    CHECK(contains(send("backspace"), "\"preedit\":\"GitHubd\""));
+    CHECK(contains(send("type", "e"), "\"preedit\":\"GitHubde\""));
+    CHECK(contains(send("enter"), "\"insert\":\"GitHubde\""));
+    auto ip_ja = send("type", "iPhonewo");
+    CHECK(contains(ip_ja, "\"preedit\":\"iPhonewo\"") && contains(ip_ja, "\"text\":\"iPhoneを\""));
+    send("clearComposition");
     auto u_ja = send("type", "AIka");
-    CHECK(contains(u_ja, "\"preedit\":\"AIか\""));
+    CHECK(contains(u_ja, "\"preedit\":\"AIka\"") && contains(u_ja, "\"text\":\"AIか\""));
+    send("clearComposition");
+    auto yh_ja = send("type", "yinhang");
+    CHECK(contains(yh_ja, "\"preedit\":\"yinhang\"") && contains(yh_ja, "\"text\":\"銀行\""));
     send("clearComposition");
 
     send("setMode", "", 0, 0);

@@ -1173,6 +1173,24 @@ struct vime_host {
         return items && !items->empty() && ((*items)[0].flags & VIME_PINYIN_KANJI);
     }
 
+    bool shows_mixed_english_letters(const vime_session *s) const {
+        if (layout != VIME_ROMAJI || katakana_mode || english_overlay ||
+            tail.active() || !composing() || ranged(s))
+            return false;
+        const auto all_raw = japanese_all_raw_keys(s);
+        std::u32string raw_chars;
+        if (all_raw.empty() || !decode(all_raw, raw_chars)) return false;
+        bool has_upper = false;
+        for (char32_t c : raw_chars) {
+            if (c >= U'A' && c <= U'Z') {
+                has_upper = true;
+            } else if (!((c >= U'a' && c <= U'z') || (c >= U'0' && c <= U'9') || c == U'-' || c == U'\'')) {
+                return false;
+            }
+        }
+        return has_upper;
+    }
+
     std::string negative_feedback_key(const vime_session *s) const {
         if (active() != 0 || !composing() || !caret_at_end(s)) return {};
         if (auto open = open_letters(s); !open.empty()) return open;
@@ -1199,7 +1217,7 @@ struct vime_host {
     bool composing() const { return *vime_preedit(session.get()); }
     bool converts_live() const {
         return active() == 1 && live && !katakana_mode && !english_overlay && !tail.active() &&
-               !shows_pinyin_letters(session.get());
+               !shows_pinyin_letters(session.get()) && !shows_mixed_english_letters(session.get());
     }
     static bool is_live_candidate(const DisplayItem &item, uint32_t total_keys) {
         constexpr uint32_t excluded = VIME_COMPLETION | VIME_SPELLING | VIME_CALENDAR |
@@ -1570,7 +1588,7 @@ struct vime_host {
         if (highlighted) return select(*highlighted, 0, edits);
         if (reconverted && !items.empty()) return select(0, 0, edits);
         if (ranged(s) && !items.empty()) return select(0, 0, edits);
-        if (shows_pinyin_letters(s, &items)) {
+        if (shows_pinyin_letters(s, &items) || shows_mixed_english_letters(s)) {
             std::string committed = japanese_all_raw_keys(s);
             reset();
             if (!committed.empty()) {
@@ -2867,12 +2885,13 @@ struct vime_host {
                 return VIME_OK;
             }
             if (active() == 1 && ranged(s)) vime_set_range(s, 0);
-            if (shows_pinyin_letters(s)) {
+            const bool was_pinyin_raw = shows_pinyin_letters(s);
+            if (was_pinyin_raw || shows_mixed_english_letters(s)) {
                 std::u32string chars;
                 if (decode(japanese_all_raw_keys(s), chars) && chars.size() > 1) {
                     chars.pop_back();
                     auto status = retype(chars);
-                    if (status == VIME_OK) pinyin_letters_latched = true;
+                    if (status == VIME_OK && was_pinyin_raw) pinyin_letters_latched = true;
                     return status;
                 }
             }
@@ -3038,6 +3057,7 @@ struct vime_host {
             auto items = build_display(max_items, revision);
             const bool show_pinyin_raw = shows_pinyin_letters(s, &items);
             if (show_pinyin_raw) pinyin_letters_latched = true;
+            const bool show_raw = show_pinyin_raw || shows_mixed_english_letters(s);
             for (uint32_t idx = 0; idx < items.size(); ++idx) {
                 const auto &entry = items[idx];
                 std::string item = "{\"text\":" + quote(entry.text) + ",\"reading\":" + quote(entry.reading)
@@ -3064,7 +3084,7 @@ struct vime_host {
                     std::snprintf(cost_buf, sizeof(cost_buf), "%.4g", entry.corr_meta->error_cost);
                     item += ",\"correctionCost\":" + std::string(cost_buf);
                 }
-                const bool can_live = idx == 0 && !show_pinyin_raw && converts_live();
+                const bool can_live = idx == 0 && !show_raw && converts_live();
                 const bool shown = highlighted ? *highlighted == idx :
                     can_live && (ranged(s) || is_live_candidate(entry, ja_keys));
                 if (shown) {
@@ -3092,9 +3112,9 @@ struct vime_host {
                 add(choices, item + '}');
                 ++n;
             }
-            if (!show_pinyin_raw && converts_live() && !highlighted && !ranged(s) && !live_shown) {
+            if (!show_raw && converts_live() && !highlighted && !ranged(s) && !live_shown) {
                 if (auto fb = resolve_live_fallback(s, false); !fb.empty()) display = std::move(fb);
-            } else if (show_pinyin_raw && !highlighted) {
+            } else if (show_raw && !highlighted) {
                 display = japanese_all_raw_keys(s);
             }
         } else if (!tail.active() && !composing() && (suggestion_revision != 0 || !next_suggestions.empty())) {

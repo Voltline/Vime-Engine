@@ -117,7 +117,7 @@ public:
         for (auto &key : keys) {
             if (!nearby(key)) continue;
             auto it = models.find({bucket, key.letter});
-            if (it != models.end() && it->second.weight(pad)) trained = true;
+            if (it != models.end() && it->second.weight(pad) > 0.0) trained = true;
             auto score = likelihood(key);
             if (score > best) { best = score; hit.body = key; }
         }

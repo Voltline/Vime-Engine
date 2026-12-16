@@ -936,6 +936,10 @@ void test_stage4_full(const char *dict_path, const char *cache_dir) {
             CHECK(vime_set_options(s, VIME_PINYIN_KANJI | VIME_MIXED_ENGLISH) == VIME_OK);
             type(s, "momism");
             CHECK((vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_PINYIN_KANJI) == 0);
+            vime_reset(s);
+            type(s, "yinhang");
+            CHECK(std::string_view(get(s, 0).text) == "銀行" &&
+                  (vime_candidate_flags(s, get(s, 0).revision, 0) & VIME_PINYIN_KANJI) != 0);
         }
 
         vime_session_set_store(s, nullptr);
