@@ -170,7 +170,7 @@ static std::vector<size_t> lay_reading(std::string_view typed, std::string_view 
 
 // Typed letters cut into the fewest full syllables, the last possibly
 // unfinished; nothing when they do not read so.
-static std::vector<size_t> pinyin_pieces(std::string_view typed) {
+static std::vector<size_t> pinyin_pieces(std::string_view typed, bool open_end = true) {
     const auto &syllables = pinyin::mandarin_input_syllables();
     constexpr size_t none = SIZE_MAX;
     std::vector<size_t> count(typed.size() + 1, none), from(typed.size() + 1, 0);
@@ -180,7 +180,7 @@ static std::vector<size_t> pinyin_pieces(std::string_view typed) {
             if (n > end || count[end - n] == none) continue;
             const auto piece = typed.substr(end - n, n);
             const bool fits = syllables.contains(piece) ||
-                              (end == typed.size() && pinyin_openings().contains(std::string(piece)));
+                              (open_end && end == typed.size() && pinyin_openings().contains(std::string(piece)));
             if (fits && count[end - n] + 1 < count[end]) {
                 count[end] = count[end - n] + 1;
                 from[end] = end - n;
@@ -1875,10 +1875,12 @@ struct vime_session {
                                         !(frames_top.front().flags & VIME_SPELLING);
                 const bool strong_prefix = open_py && !full_syl && best_plain && best_plain->words == 1 &&
                                            best_plain->cost < 13500;
-                const bool long_full = full_syl && best_plain &&
-                                       (typed.size() > 8 || pinyin_pieces(typed).size() > 4);
+                // PinyinSpellingCorrection.wantsCorrection limits a complete
+                // sentence reading to four syllables within 4...14 letters.
+                // Preserve the decoder's fallback when no Chinese path survived.
                 const bool short_input = c.size() <= 14;
-                const bool run_short = short_input && !exact_word && !strong_prefix && !long_full;
+                const bool run_short = short_input && !exact_word && !strong_prefix &&
+                    (!full_syl || !best_plain || pinyin_pieces(typed, false).size() <= 4);
                 const bool run_long = !short_input && !exact_word && !strong_prefix &&
                     (!full_syl || frames_top.empty() || all_oov || !best_plain ||
                      (best_plain->flags & VIME_INITIALS) || best_plain->cost > uint32_t(typed.size() * 1100));

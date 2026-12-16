@@ -22,6 +22,40 @@ python3 "$ev/compare.py" --native .build/native/vime-replay .build/native/demo.v
 - `platforms.json` 另存历史的两端候选样例。iOS 参考来自 Vime-Android `789de36` 的 `docs/ios-candidates.txt`，输入源为 iOS `a47e1fa`。Android 来自拆分试验在 arm64 模拟器上的仪器测试，按相同键串、模型开关和日期占位符对比，20 组前五顺序一致。该批使用异步候选与实时转换，和逐键基线分开统计。
 - 设备验收仍需记录真机型号、系统、构建类型、资源版本、冷热启动与内存压力分组，比较同一台设备的旧版与新版。模拟器与桌面数据不能用于判定这些性能门槛。
 
+## 全拼逐键输入体验
+
+[typing.tsv](typing.tsv) 按目标短语分组，开发集 60 条、保留集 20 条。先固定分组，再生成输入。每条分别覆盖完整全拼、退格重输末键、简拼和首音节全拼加其余首字母。另在单个音节内遍历漏键、重键、相邻字母换位、同行邻键替换和跨行邻键替换。相同类型、相同按键序列只计一次。键盘坐标和 1.25 键距沿用 Swift 的 `PinyinSpellingCorrection.neighbours`。
+
+用相同词典、两份 Release 构建运行 [typing_eval.py](typing_eval.py)。`before` 和 `after` 分别指向改动前后的 `vime-replay`，`pack` 指向完整词典。开发阶段先跑 dev，确定改动后再看 holdout。
+
+```sh
+for split in dev holdout; do
+  python3 -B Native/evaluation/typing_eval.py "$before" "$pack" --split "$split" \
+    --output "$split-before.json"
+  python3 -B Native/evaluation/typing_eval.py "$after" "$pack" --split "$split" \
+    --baseline "$split-before.json" --output "$split-after.json"
+done
+```
+
+工具按宿主全拼默认选项启用简拼、中英混输、纠错和部分选词保留。每条路径使用新会话，按键逐个输入。目标必须完全匹配且消耗全部按键。报告保留目标在前 20 名内的排名，0 表示未命中。分组统计首选、前五、前二十的新增和丢失。比较时校验词典、语料、选项和路径集合。报告不输出候选正文。
+
+当首选文字是目标文本的前缀时，下一步计入一次 `prefix_checks`。下一步首选为空或已偏离目标时，计入一次 `prefix_losses`。这项指标用于定位中途跳变，需结合分母判断。路径由人工目标扩展而来，长词会生成更多变体。命中率只描述这批回放，未计入真实输入频率、个人学习、异步模型或真机时延。
+
+### 首轮整词纠错
+
+基线为 `2f4da48`，词典 SHA-256 为 `ebfb204865b1ef6161ca4d56c25047bc0916ad09cf5d3d9b707ea3315f0144f6`。下表对比修正前后的 C++ 解码器。Swift 只参与边界判定测试。
+
+| 分组 | 路径 | 输入操作 | 首选 | 前五 | 前二十 | 前缀丢失 / 检查 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 开发 | 3,485 | 33,496 | 2,211 → 2,217 | 2,818 → 2,921 | 2,826 → 2,929 | 4,331/8,595 → 4,332/8,600 |
+| 保留 | 1,181 | 11,316 | 759 → 763 | 946 → 970 | 951 → 975 | 1,305/2,834 → 1,305/2,834 |
+
+前五新增的 127 条中，邻键替换占 100 条，漏键 22 条，换位 4 条，重键 1 条。完整输入、简拼、混拼、退格重输的命中数均未变化。前二十范围内没有目标排名下降。开发集有一条跨行误触路径多了一次前缀丢失，保留集无新增丢失。保留集在早期邻键实验中也曾评估，后续大规模调参应另留未查看过的样本。
+
+Swift 的 `PinyinSpellingCorrection.wantsCorrection` 在 4～14 个字母内，对已组成完整音节的组句最多允许 4 个音节，完整词条保持原样。C++ 移除了组句额外的 8 字母限制，按完整音节最少切分数判断。保留原有无中文路径兜底以及长句通道。未改变评分权重，也未向 Rime 原本只处理同行替换的音节层加入跨行替换。
+
+[word_correction.tsv](word_correction.tsv) 由旧 Swift 判定测试与 C++ 独立回放共用。各列为输入切分、按音节拆开的字面结果、目标读音、目标词、是否允许整词纠错。用受控词典检查首选保留、纠错召回、按键消耗和选择上屏。执行 `swift test --filter WordCorrectionBoundaryTests` 和 `ctest --test-dir "$build" -R word-correction --output-on-failure`，其中 `build` 指向已构建的 Native CMake 目录。
+
 ## 中文与日语长短句对照
 
 [quality.tsv](quality.tsv) 使用四列，依次为布局、样本分组、按键和可接受的文本。简繁两种目标用 `|` 分隔。每个中文布局输入 15 组，日语假名与罗马字各 15 组。中文四字起归为长组，日语按六个假名起归为长组。每条独立开会话，输入中间不主动选词。形码长组考察连续编码，未模拟逐字按空格。每组样本量仅 5 到 10，适合发现回归。
