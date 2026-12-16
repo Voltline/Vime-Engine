@@ -41,6 +41,7 @@ public struct NativeRanking: Sendable {
     public let language: String
     public let reading: String
     public let candidates: [String]
+    public let mixedCorrections: UInt32
     public let revision: UInt64
 }
 
@@ -157,6 +158,7 @@ public struct NativeFrame: Decodable, Sendable {
     /// Decoder order for rankFinish. The displayed list can include extra rows.
     public let rankCandidates: [String]?
     public let rankReading: String?
+    public let rankMixedCorrections: UInt32?
     public let learningRevision: UInt64?
     public let forget: String?
     public let reconvert: String?
@@ -242,7 +244,8 @@ public final class NativeSession {
             guard let count = current.rankCount, (2...8).contains(count),
                   let words = current.rankCandidates, words.count == count else { throw Failure.request }
             return NativeRanking(language: current.language, reading: current.rankReading ?? "",
-                                 candidates: words, revision: current.revision)
+                                 candidates: words, mixedCorrections: current.rankMixedCorrections ?? 0,
+                                 revision: current.revision)
         } catch Failure.engine(4), Failure.engine(7) {
             return nil
         } catch Failure.stale {

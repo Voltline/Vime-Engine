@@ -2202,6 +2202,8 @@ struct vime_host {
             for (const auto &word : job.candidates) add(candidates, quote(word));
             edits.fields = ",\"rankCount\":" + std::to_string(job.candidates.size())
                 + ",\"rankCandidates\":[" + candidates + "],\"rankReading\":" + quote(job.reading);
+            if (job.mixed_corrections)
+                edits.fields += ",\"rankMixedCorrections\":" + std::to_string(job.mixed_corrections);
             return VIME_OK;
         }
         if (cmd == "rankFinish") {
@@ -3480,10 +3482,13 @@ vime_status vime::rank_input(vime_host *host, uint64_t expected, uint32_t budget
         std::erase(job.reading, ' ');
         job.reading = vime_host::hiragana_of(job.reading);
     }
+    const bool protect_mixed = mixed_initials_lead(s);
     bool overlay_present = false;
     for (uint32_t i = 0; i < batch.count; ++i) {
         if (vime_candidate_at(s, i, &item) != VIME_OK || item.revision != batch.revision ||
             item.consumed != batch.consumed) return VIME_STALE;
+        if (protect_mixed && i && (vime_candidate_flags(s, item.revision, i) & VIME_SPELLING))
+            job.mixed_corrections |= 1u << i;
         if (job.language == VIME_ZH && host->traditional) {
             auto simp = convert_script(host->dict.get(), item.text, VIME_SIMPLIFIED);
             job.candidates.emplace_back(simp.empty() ? std::string(item.text) : std::move(simp));

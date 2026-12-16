@@ -48,6 +48,7 @@ using PersonalFilter = std::function<bool(std::string_view text, uint32_t flags,
 void set_personal_filter(vime_session *session, PersonalFilter filter);
 const JapaneseCorrectionMeta *japanese_correction_meta(const vime_session *session, std::string_view reading);
 std::string chinese_open_raw(const vime_session *session);
+bool mixed_initials_lead(const vime_session *session);
 bool chinese_candidate_detail(const vime_session *session, uint32_t index, std::string &genuine, bool &is_sentence);
 std::string chinese_character_readings(const vime_dictionary *dictionary);
 }

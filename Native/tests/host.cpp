@@ -2200,6 +2200,13 @@ static void test_wave2_c(const std::string &dictc_path) {
     const fs::path vdict = dir / "wave2c.vdict";
     {
         std::ofstream out(tsv);
+        out << "zh\tshou ji ke\t手机壳\t8000\n"
+            << "initials\tshou ji ke\t手机壳\t8000\ts j k\n"
+            << "zh\tshou ji\t手机\t1\n"
+            << "zh\thuan ge di fang\t换个地方\t100\n"
+            << "initials\thuan ge di fang\t换个地方\t100\th g d f\n"
+            << "zh\tzhu yi an quan\t注意安全\t100\n"
+            << "initials\tzhu yi an quan\t注意安全\t100\tz y a q\n";
         out << "zh\txue\t学\t1\n"
             << "zh\txue\t穴\t2\n"
             << "zh\tguo\t国\t1\n"
@@ -2280,6 +2287,16 @@ static void test_wave2_c(const std::string &dictc_path) {
 
     send("startInput");
     send("privateInput", "", 0);
+    send("setMode", "", 0, 0);
+    CHECK(contains(send("type", "huangdf"), "换个地方"));
+    send("clearComposition");
+    CHECK(contains(send("type", "zhuyaq"), "注意安全"));
+    send("clearComposition");
+    send("type", "shoujk");
+    const auto mixed = send("rankBegin", "", 1000000);
+    CHECK(contains(mixed, "\"rankCandidates\":[\"手机壳\",\"手机\""));
+    CHECK(contains(mixed, "\"rankMixedCorrections\":2"));
+    send("clearComposition");
     send("configure", "", VIME_PREF_SUGGESTIONS | VIME_PREF_PINYIN_KANJI | VIME_PREF_KATAKANA | VIME_PREF_TRADITIONAL);
 
     // DIFF-066: rank_input converts Traditional Chinese candidates to Simplified and Japanese reading to Hiragana.

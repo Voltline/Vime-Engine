@@ -96,11 +96,34 @@ void lookup_mixed_initials(const Dictionary &dict, std::string_view keys, uint64
         dict.lookup(VIME_ZH, original_keys, false, true, [&](const Word &word) {
             return check_word(word, 1024);
         });
-        scanned = 0;
     }
-    dict.lookup(initials, {initials_key, count}, false, false, [&](const Word &word) {
-        return check_word(word, 2048);
-    });
+    auto lookup = [&] {
+        scanned = 0;
+        dict.lookup(initials, {initials_key, count}, false, false, [&](const Word &word) {
+            return check_word(word, 2048);
+        });
+    };
+    lookup();
+
+    // The longest split can absorb the next initial (huan-g-d-f becomes
+    // huang-d-f) or join two initials (zhu-y-a-q becomes zhu-ya-q).
+    // Keep the verified word for each complete opening plus initials.
+    const size_t greedy = parts[0].size();
+    const bool single_tail = count == 1 + original_keys.size() - greedy;
+    for (size_t n = 2; n <= greedy && n + 1 < original_keys.size(); ++n) {
+        const auto rest = original_keys.substr(n);
+        if ((n == greedy && single_tail) || rest.size() >= limit ||
+            rest.find_first_of("iuv") != rest.npos || !valid.contains(original_keys.substr(0, n))) continue;
+        parts[0] = original_keys.substr(0, n);
+        count = 1;
+        for (size_t i = 0; i < rest.size(); ++i) {
+            parts[count] = rest.substr(i, 1);
+            initials_key[count++] = rest[i];
+        }
+        full = 1;
+        abbreviated = rest.size();
+        lookup();
+    }
 }
 
 // Positions are byte offsets of complete Unicode scalars in validated text.

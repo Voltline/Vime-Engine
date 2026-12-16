@@ -2410,6 +2410,15 @@ std::string vime::chinese_open_raw(const vime_session *s) {
     return c.caret && !c.caret->prefix.empty() ? c.raw : c.caret ? c.caret->original : c.raw;
 }
 
+bool vime::mixed_initials_lead(const vime_session *s) {
+    if (!s || s->language != VIME_ZH) return false;
+    uint32_t consumed = 0;
+    const auto *lead = s->locate(0, consumed);
+    return lead && consumed == s->composition.size() && lead->words == 1 &&
+           (lead->flags & VIME_INITIALS) && !(lead->flags & VIME_SPELLING) &&
+           mixed_initials(s->composition.raw, lead->reading);
+}
+
 bool vime::chinese_candidate_detail(const vime_session *s, uint32_t index, std::string &genuine, bool &is_sentence) {
     if (!s || !chinese_layout(s->language)) return false;
     uint32_t consumed = 0;
