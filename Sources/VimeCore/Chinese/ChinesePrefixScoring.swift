@@ -46,7 +46,30 @@ nonisolated enum ChinesePrefixScoring {
     /// The shared tokens but the last as the prefix; each row starts with that last one.
     private static func rowScores(_ sequences: [[Int32]], shared: Int, model: VimeKVBatchLanguageModel,
                                   cancelled: () -> Bool) throws -> [[Float]] {
+        guard !cancelled() else { throw VimeLanguageModel.Failure.cancelled }
         let prefix = try model.prefix(Array(sequences[0][..<(shared - 1)]))
+        // Causal scores for identical leading tokens do not depend on the
+        // suffix. Score them once, then extend the KV prefix up to the
+        // last common input. Leave at least one target in every tail.
+        if sequences.count >= 4, model.reusesPrefixes {
+            let first = sequences[0]
+            let limit = sequences.map(\.count).min()! - 1
+            var split = shared
+            while split < limit && sequences.allSatisfy({ $0[split] == first[split] }) { split += 1 }
+            // Splitting adds two model calls. Avoid them when most of
+            // the padded batch would still need to run as a tail.
+            let width = sequences.map(\.count).max()! - shared
+            let saved = (split - shared) * (sequences.count - 1)
+            if saved >= 32, 2 * (split - shared) >= width {
+                let head = try model.scores(after: prefix, rows: [Array(first[(shared - 1)..<split])],
+                                            cancelled: cancelled)[0]
+                guard !cancelled() else { throw VimeLanguageModel.Failure.cancelled }
+                let base = try model.prefix(Array(first.prefix(split - 1)))
+                let tails = try model.scores(after: base, rows: sequences.map { Array($0[(split - 1)...]) },
+                                             cancelled: cancelled)
+                return tails.map { head + $0 }
+            }
+        }
         return try model.scores(after: prefix, rows: sequences.map { Array($0[(shared - 1)...]) }, cancelled: cancelled)
     }
 
