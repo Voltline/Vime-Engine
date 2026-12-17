@@ -32,15 +32,36 @@ import Foundation
             session = ChineseInputSession(engine: RimeEngine(data: data, userDirectory: root, permitsLearning: false))
         }
         #endif
-        session.updateIntelligence(ranking: .engine, suggestionsEnabled: true)
-        session.setChineseLanguageModel(false)
+        let withModel = env["M4_MODEL_BUNDLE"] != nil
+        if let path = env["M4_MODEL_BUNDLE"] {
+            typealias Worker = JapaneseCandidateWorker
+            Worker.LanguageModelStorage.testBundle = try required(Bundle(path: path))
+            let version = Worker.modelQueue.sync { () -> String? in
+                let storage = Worker.LanguageModelStorage.shared
+                return japanese ? storage.japaneseV6Model?.modelVersion : storage.chineseModel?.modelVersion
+            }
+            guard let version else { throw Failure.model }
+            print("Loaded \(version)")
+        }
+        session.updateIntelligence(ranking: withModel && japanese ? .languageModel : .engine, suggestionsEnabled: true)
+        session.setChineseLanguageModel(withModel && !japanese)
         defer { session.onCandidatesChange = nil }
-        var csv = "round,trace,operation,step,sync_us,current_us,read_us,count,rime_us\n"
+        // Paced mode keeps the main queue running even if a session returns
+        // synchronously. A late frame must not be credited to the next key.
+        let paced = env["M4_PACED"] == "1"
+        var csv = "round,trace,operation,step,sync_us,current_us,read_us,count,rime_us,updates,changes,last_change_us,overrun_us\n"
         func now() -> Double { ProcessInfo.processInfo.systemUptime }
         var snapshots = ""
         var published: Double?
         session.onCandidatesChange = {
             if published == nil && session.candidatesAreCurrent { published = now() }
+        }
+        func pump(until deadline: Double) {
+            while true {
+                let remaining = deadline - now()
+                if remaining <= 0 { return }
+                CFRunLoopRunInMode(.defaultMode, remaining, true)
+            }
         }
         func settle() throws {
             let deadline = now() + 5
@@ -60,6 +81,24 @@ import Foundation
                     for (index, key) in keys.enumerated() {
                         if deleting && !session.isComposing { break }
                         let letter = String(key)
+                        var updates = 0, changes = 0
+                        var lastChange: Double?
+                        var previous: [String]?
+                        if paced {
+                            session.onCandidatesChange = {
+                                guard session.candidatesAreCurrent else { return }
+                                let timestamp = now()
+                                if published == nil { published = timestamp }
+                                guard let last = previous else { return }
+                                updates += 1
+                                let next = session.stripPresentations.prefix(5).map { $0.text }
+                                if next != last {
+                                    lastChange = timestamp
+                                    changes += 1
+                                    previous = next
+                                }
+                            }
+                        }
                         published = nil
                         let start = now()
                         let edits = deleting ? session.backspace() : session.type(letter)
@@ -90,12 +129,27 @@ import Foundation
                             core = String(Double(d.seconds) * 1e6 + Double(d.attoseconds) / 1e12)
                         }
                         #endif
+                        var overrun = 0.0
+                        if paced {
+                            previous = strip.prefix(5).map { $0.text }
+                            let pause = !deleting && index == keys.count - 1
+                            let end = start + (pause ? 0.400 : 0.040)
+                            overrun = max(0, now() - end)
+                            pump(until: end)
+                            previous = nil
+                        }
+                        let last = lastChange.map { String(($0 - start) * 1e6) } ?? ""
                         let op = deleting ? "delete" : "type"
-                        csv += "\(round),\(name),\(op),\(index + 1),\((sync-start)*1e6),\((ready-start)*1e6),\(read*1e6),\(count),\(core)\n"
+                        csv += "\(round),\(name),\(op),\(index + 1),\((sync-start)*1e6),\((ready-start)*1e6),\(read*1e6),\(count),\(core),\(updates),\(changes),\(last),\(overrun * 1e6)\n"
                     }
                     guard session.isComposing != deleting else { throw Failure.composition }
                 }
             }
+        }
+        if withModel {
+            let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
+            guard japanese ? storage.japaneseModelVersion != nil : storage.chineseModelVersion != nil
+            else { throw Failure.model }
         }
         if let path = env["M4_SNAPSHOT"] {
             try snapshots.write(toFile: path, atomically: true, encoding: .utf8)
@@ -107,5 +161,5 @@ import Foundation
         guard let value else { throw Failure.config }
         return value
     }
-    private enum Failure: Error { case timeout, config, commit, composition }
+    private enum Failure: Error { case timeout, config, commit, composition, model }
 }
