@@ -79,3 +79,9 @@ M4 在九宫格索引优化后冻结开发。两端锁定引擎 `cc56f41`，iOS 
 [首个 Android 引擎预发布](https://github.com/Voltline/Vime-Engine/releases/tag/android-engine-20a4b402e419-42580e0f3999) 附带加密 AAR 和 [Android 版本清单](https://github.com/Voltline/Vime-Android/blob/f5470de/engine/AndroidRelease.json)。加密包为 118,420,305 字节。构建机运行 [发布脚本](https://github.com/Voltline/Vime-Android/blob/f5470de/scripts/engine_release.py) 自动制包和验包，提交清单后显式执行 publish。密钥由维护者单独保管。错误密钥、篡改密文及摘要不符均被拒绝。
 
 发布后在另一个干净工程中执行 fetch，从 GitHub 下载并解密，按版本清单锁定 AAR。使用缓存的 Gradle 依赖离线构建 Debug APK，25 项测试全部通过，3,492 个引擎文件和 52 个宿主文件逐个校验一致。授权开发者的操作见[接入指南](Integration.md)。
+
+## M6 · 开发主线迁移
+
+迁移前的 dev 提交分别为 Vime-Engine `3ec913a`、iOS `b36db32b` 和 Android `d6b8604`。两端保留经过回放的引擎版本 `20a4b40`。开发主线接收引擎改动后，客户端按需升级，避免构建时跟随分支漂移。旧实验分支保留。
+
+iOS 的 Core ML 缓存清理和测试已迁至 VimeCore。Android 默认消费锁定的 AAR，源码联调显式选择 source。具体命令见两端 README。若需整体回退，先在受影响的客户端通过 PR 撤销迁移合并，恢复原有工程与资源流程。单独回退引擎版本时按[接入指南](Integration.md)同步版本和资源。保留已发布的引擎提交和制品，避免破坏其他版本。

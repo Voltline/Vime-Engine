@@ -7,7 +7,7 @@
 [包清单](../Package.swift) 声明 Swift tools 6.0、iOS 18 和 macOS 15，`VimeCore` 使用 Swift 5 语言模式。下列命令在 macOS 上使用 Swift 6.4 工具链验证过。首次运行时 SwiftPM 需要下载 [Package.resolved](../Package.resolved) 锁定的外部依赖。
 
 ```sh
-git clone -b shared-engine https://github.com/Voltline/Vime-Engine.git
+git clone -b dev https://github.com/Voltline/Vime-Engine.git
 cd Vime-Engine
 swift --version
 swift test --disable-automatic-resolution -j 4
@@ -27,7 +27,7 @@ swift test --disable-automatic-resolution -j 4
 
 ### 客户端使用已发布版本
 
-iOS 的 `shared-engine` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发客户端时，按 iOS 仓库说明恢复宿主资源，直接打开工程。其他 Swift 宿主可以在清单对应位置加入以下依赖。
+iOS 的 `dev` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发客户端时，按 iOS 仓库说明恢复宿主资源，直接打开工程。其他 Swift 宿主可以在清单对应位置加入以下依赖。
 
 ```swift
 // Package.dependencies
@@ -40,7 +40,7 @@ iOS 的 `shared-engine` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。�
 
 根清单直接声明原生目标。修改独立子包设置后，同步根清单并运行 `python3 .github/check_manifest.py`。iOS 的 `Scripts/prepare_engine.sh` 仅用于需要相邻源码的资源工具。切换引擎时运行 `python3 Scripts/engine_pin.py --update <完整提交号>`，核对工程、锁文件和工具版本一致。回退时用旧提交号运行同一命令。仅本地路径可用的 M4 版本需要同时还原当时的客户端工程。
 
-Android 在 [Vime-Android](https://github.com/Voltline/Vime-Android/tree/shared-engine) 获取匹配版本清单，按其 README 配置独立 AAR 密钥后执行以下命令。发布与解包都由 Android 仓库的脚本负责，GitHub 预发布挂在相应引擎提交下。
+Android 在 [Vime-Android](https://github.com/Voltline/Vime-Android/tree/dev) 获取匹配版本清单，按其 README 配置独立 AAR 密钥后执行以下命令。发布与解包都由 Android 仓库的脚本负责，GitHub 预发布挂在相应引擎提交下。
 
 ```sh
 python3 scripts/engine_release.py fetch

@@ -37,7 +37,7 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 
 ## 接入客户端
 
-在 `shared-engine` 分支，iOS 通过远端 SwiftPM 引用固定提交，Android 支持[加密 AAR](https://github.com/Voltline/Vime-Android/blob/shared-engine/README.md#使用已发布的-android-引擎)。两端常规构建均可省去手动检出引擎。编译、资源准备和两端候选差异的排查方法见[宿主接入与验证](Docs/Integration.md)。
+在 `dev` 分支，iOS 通过远端 SwiftPM 引用固定提交，Android 支持[加密 AAR](https://github.com/Voltline/Vime-Android/blob/dev/README.md#使用已发布的-android-引擎)。两端常规构建均可省去手动检出引擎。编译、资源准备和两端候选差异的排查方法见[宿主接入与验证](Docs/Integration.md)。
 
 日常开发在 `dev` 分支，稳定版本在 `main`。[持续集成](.github/workflows/tests.yml)在推送到 `dev` 和向 `dev`、`main` 发起合并请求时运行。
 
