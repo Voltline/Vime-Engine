@@ -1,0 +1,19 @@
+# librime 下游差异
+
+[维护流程](Maintenance.md) · [来源和许可证](../../Dependencies/VimeRime/UPSTREAM.md) · [源码](../../Dependencies/VimeRime/Sources/CRime/vendor/librime/src/rime)
+
+Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改变数据表示。迁移上游修复时，先从输入与预期行为定位对应模块。下表路径相对 librime 的 src/rime。
+
+| 上游位置 | Vime 保留的行为 | 验证重点 |
+|---|---|---|
+| gear/memory.cc | 学习过滤回调 | 禁学词、隐私会话、普通学习 |
+| gear/script_translator.cc | 纠错排序、整句学习条件 | 混拼、合理原输入、重启后用户词 |
+| dict/dictionary.cc | 长词第三音节以后的拼写惩罚、表查找首选顺序 | 长词、简拼、同分次序 |
+| dict/table.cc | b7e129f 优化拼读图的未命中和复制 | 同音、多音、索引边界，比较有序候选 |
+| gear/poet.cc | 74295b6 复用历史并跳过已无机会入选的路径 | 长句切分、同分边界、退格、整句排名 |
+
+前五项行为由 iOS 的 Scripts/vendor_rime.py 注入，后两处性能优化直接维护在引擎。旧脚本会删除并重建导入目录，**不要在已有分叉上直接运行**。需要比较上游新版本时，在隔离目录生成参考树，保留本地独立实现。未来重写后更新本表，记录新入口、替代的行为和测试，避免复活已删除的逻辑。
+
+- C 桥和光标位于 [Bridge.cc](../../Dependencies/VimeRime/Sources/CRime/Bridge.cc) 与 include/VimeRime.h。会话、纠错、个性化和模型排序见 [Chinese](../../Sources/VimeCore/Chinese)。分段选词、音节锁定和中间编辑需走宿主回放。
+- 方案在 [Schema](../../Dependencies/VimeRime/Schema)。词典、OpenCC、Boost 等有独立来源，不随 librime 游标自动更新。格式变化需验证现有资源、全新安装和已有用户词库副本；必要时同步 iOS 构建脚本与 Android 资源包。
+- 测试入口为 [CRimeTests](../../Dependencies/VimeRime/Tests/CRimeTests)、中文会话测试和 [M4 计划](../M4Performance.md)。对优化记录开关模型的首批就绪、首选、有序前五、上屏及学习结果。

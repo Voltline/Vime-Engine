@@ -1,0 +1,18 @@
+name: Upstream records
+on:
+  push:
+    branches: [shared-engine, dev, main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  records:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/upstream/upstream_diff.py --check
+      - run: python3 -m unittest discover -s .github/upstream

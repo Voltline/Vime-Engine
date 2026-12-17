@@ -140,7 +140,7 @@ export VIME_RIME_DATA="$PWD/../Vime/Shared/Resources/RimeData.bundle"
 test -d "$VIME_RIME_DATA" && swift test --package-path Dependencies/VimeRime
 ```
 
-[Swift tests](../.github/workflows/tests.yml) 在推送到 `dev`、面向 `dev` 或 `main` 的拉取请求和手动触发时运行独立包测试。原生子包与客户端测试需要另行运行。需要更新原生依赖时，先看 [Rime 来源与补丁](../Dependencies/VimeRime/UPSTREAM.md)和 [SentencePiece 来源](../Dependencies/VimeSentencePiece/UPSTREAM.md)。目前 `Scripts/vendor_rime.py` 等资源工具位于 iOS 仓库。
+[Swift tests](../.github/workflows/tests.yml) 在推送到 `dev`、面向 `dev` 或 `main` 的拉取请求和手动触发时运行独立包测试。原生子包与客户端测试需要另行运行。跟进 Rime 或 azooKey 时先读[上游交接手册](Upstream/Maintenance.md)。原生依赖的来源见 [Rime 来源与补丁](../Dependencies/VimeRime/UPSTREAM.md)和 [SentencePiece 来源](../Dependencies/VimeSentencePiece/UPSTREAM.md)。目前 `Scripts/vendor_rime.py` 等资源工具位于 iOS 仓库。
 
 ### 同一串按键在两端结果不同
 

@@ -60,6 +60,7 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | 怎样编译、接入 iOS 或 Android、准备资源、排查两端候选差异 | [宿主接入与验证](Docs/Integration.md) |
 | C、C++ 调用共享会话 | [会话接口 v1](Docs/SessionABI.md) |
 | 共享引擎的边界、基线及验收 | [独立化与融合](Docs/SharedEngine.md) |
+| 跟进 Rime 和 azooKey 上游、交接下游改动 | [审计与迁移手册](Docs/Upstream/Maintenance.md) |
 | M4 性能基线、瓶颈定位与验收 | [融合引擎性能优化计划](Docs/M4Performance.md) |
 | 已暂停的全自研试验 | [自研引擎重写计划](Docs/Rewrite.md) |
 
