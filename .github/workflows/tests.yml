@@ -17,4 +17,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
+      - run: python3 .github/check_manifest.py
       - run: swift test --disable-automatic-resolution -j 4
