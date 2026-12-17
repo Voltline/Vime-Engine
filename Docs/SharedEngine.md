@@ -66,6 +66,16 @@ M4 在九宫格索引优化后冻结开发。两端锁定引擎 `cc56f41`，iOS 
 - iOS 通过 GitHub 远端 SwiftPM 固定完整提交号。根清单将三个嵌套包的源码声明为包内目标，[检查脚本](../.github/check_manifest.py) 核对九个目标和独立清单。单独导出客户端并补齐受保护资源后，Xcode 解析远端依赖并完成无签名 Release 构建。扩展包含 RimeData、默认日语词典和两份模型，主应用未重复嵌入。常规构建无需相邻源码，重建词典等工具仍可用 `Scripts/prepare_engine.sh`。
 - iOS 运行 `python3 Scripts/engine_pin.py` 核对工程、解析锁和资源版本。升级用 `--update <完整提交号>`。Android 一起更新 revision 和源码指纹，重新制包和回放。
 
-### 后续验收
+### M5.2 回放与版本切换
 
-补测远端 SwiftPM 版 iOS 输入回放，确定 Android 的发布渠道，锁定客户端桥接、资源版本和整包摘要，验证切回上一版本。AAR 尚未公开发布。
+2026-12-17，M5 验收完成。客户端继续锁定引擎 `20a4b40`。iOS `fabfa79a`，Android `f5470de`。工作分支仍为 `shared-engine`。
+
+- [iOS 模拟器回放](M5Replay.md) 143 项通过、4 项按配置跳过。中文和日语各 125 条模型参考用例的统计和差异记录与 M4 一致。
+- iOS 在同一构建目录用远端 SwiftPM 从 `20a4b40` 升到 `715219a`，回退到 `20a4b40`，再升级到 `715219a`。每轮核对实际检出并完成无签名 Release 构建。两个提交仅文档不同，验证范围是版本解析与构建。解析失败或锁未更新的两项恢复测试通过。
+- Android 在同一干净工程按 `cc56f41 → 20a4b40 → cc56f41 → 20a4b40` 切换两个本地 AAR。每次构建都核对 APK 中 3,492 个引擎文件及 52 个客户端文件。旧版早于首次加密发布。两端均未测试已安装应用的用户数据降级。
+
+### M5.3 加密分发
+
+[首个 Android 引擎预发布](https://github.com/Voltline/Vime-Engine/releases/tag/android-engine-20a4b402e419-42580e0f3999) 附带加密 AAR 和 [Android 版本清单](https://github.com/Voltline/Vime-Android/blob/f5470de/engine/AndroidRelease.json)。加密包为 118,420,305 字节。构建机运行 [发布脚本](https://github.com/Voltline/Vime-Android/blob/f5470de/scripts/engine_release.py) 自动制包和验包，提交清单后显式执行 publish。密钥由维护者单独保管。错误密钥、篡改密文及摘要不符均被拒绝。
+
+发布后在另一个干净工程中执行 fetch，从 GitHub 下载并解密，按版本清单锁定 AAR。使用缓存的 Gradle 依赖离线构建 Debug APK，25 项测试全部通过，3,492 个引擎文件和 52 个宿主文件逐个校验一致。授权开发者的操作见[接入指南](Integration.md)。
