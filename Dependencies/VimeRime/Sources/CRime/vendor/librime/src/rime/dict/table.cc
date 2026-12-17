@@ -593,9 +593,9 @@ bool Table::Query(const SyllableGraph& syll_graph,
       }
       continue;
     }
-    for (const auto& spellings : index->second) {
-      SyllableId syll_id = spellings.first;
-      for (auto props : spellings.second) {
+    const auto& spellings = index->second;
+    auto visit = [&](SyllableId syll_id, const SpellingPropertiesList& paths) {
+      for (auto props : paths) {
         size_t end_pos = props->end_pos;
 
         double penalty = 0.0;
@@ -630,6 +630,20 @@ bool Table::Query(const SyllableGraph& syll_graph,
           query.Backdate();
         }
       }
+    };
+    // Both indices have unique, ascending syllable IDs. Iterating the smaller
+    // side preserves traversal order, including all paths for each match.
+    // Ambiguous spellings can otherwise probe a tiny trunk hundreds of times.
+    const auto* trunk = query.trunk_index();
+    if (trunk && trunk->size < spellings.size()) {
+      for (const auto& node : *trunk) {
+        auto match = spellings.find(node.key);
+        if (match != spellings.end())
+          visit(match->first, match->second);
+      }
+    } else {
+      for (const auto& spelling : spellings)
+        visit(spelling.first, spelling.second);
     }
   }
   return !result->empty();

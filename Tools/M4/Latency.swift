@@ -9,7 +9,7 @@ import Foundation
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let japanese = env["M4_LANGUAGE"] == "ja"
-        let traces: [(String, ChineseKeyboardLayout, String)] = japanese ? [
+        var traces: [(String, ChineseKeyboardLayout, String)] = japanese ? [
             ("romaji", .fullPinyin, "kyouhaiitenkidesune"),
             ("kana", .fullPinyin, "きょうはいいてんきですね")
         ] : [
@@ -19,6 +19,20 @@ import Foundation
             ("nine", .nineKey, "64426744543"),
             ("flypy", .shuangpin, "nihcuijp")
         ]
+        // Keep the standard M4 set unchanged unless the extended T9 run is requested.
+        if !japanese, env["M4_NINE_SET"] == "1", let index = traces.firstIndex(where: { $0.0 == "nine" }) {
+            let inputs = [
+                "64426744543", "54684268426749436426", "969426478", "887484826",
+                "646484267426498", "92674264426", "9262674845426", "94394364",
+                "9694482643242", "94484375426", "9674498374364", "9245426",
+                "966369474244326", "6247484486", "7445426", "267247445426",
+                "52432647445426", "94298543426", "946898786254", "9466498244743663",
+                "94343744468", "546842692674264", "966367846649826", "96926787483426",
+            ]
+            traces.replaceSubrange(index...index, with: inputs.enumerated().map {
+                (String(format: "n%02d", $0.offset), .nineKey, $0.element)
+            })
+        }
         let session: any KeyboardInputSession
         #if canImport(VimeNative)
         let dictionary = URL(fileURLWithPath: try required(env["VIME_TEST_PACK"]))
