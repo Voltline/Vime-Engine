@@ -280,12 +280,21 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
       auto& target_state = states[end_pos];
 
       for (const auto& source_line : source_state) {
+        // Every outgoing word on this edge uses the same history.
+        const string context = grammar_ && !source_line.empty()
+                                   ? source_line.context()
+                                   : string();
+        const string& history = source_line.empty() ? preceding_text : context;
         for (const auto& entry : entries) {
-          const string& context =
-              source_line.empty() ? preceding_text : source_line.context();
           double weight = source_line.weight +
-                          Grammar::Evaluate(context, entry->text, entry->weight,
+                          Grammar::Evaluate(history, entry->text, entry->weight,
                                             is_rear, grammar_.get());
+          // The beam is descending and inserts after ties. At capacity a
+          // line no heavier than the tail cannot improve a duplicate or
+          // survive pop_back. Keep the same width, weights and tie order.
+          if (beam_width && target_state.size() == beam_width &&
+              weight <= target_state.back().weight)
+            continue;
           size_t new_hash = source_line.text_hash;
           for (char c : entry->text) {
             new_hash = new_hash * 31 + c;
