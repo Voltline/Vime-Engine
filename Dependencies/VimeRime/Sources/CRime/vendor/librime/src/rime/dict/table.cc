@@ -580,7 +580,7 @@ bool Table::Query(const SyllableGraph& syll_graph,
   q.push({start_pos, initial_state});
   while (!q.empty()) {
     size_t current_pos = q.front().first;
-    TableQuery query(q.front().second);
+    TableQuery query(std::move(q.front().second));
     q.pop();
     auto index = syll_graph.indices.find(current_pos);
     if (index == syll_graph.indices.end()) {
@@ -589,7 +589,7 @@ bool Table::Query(const SyllableGraph& syll_graph,
     if (query.level() == Code::kIndexCodeMaxLength) {
       TableAccessor accessor(query.Access(-1));
       if (!accessor.exhausted()) {
-        (*result)[current_pos].push_back(accessor);
+        (*result)[current_pos].push_back(std::move(accessor));
       }
       continue;
     }
@@ -615,8 +615,13 @@ bool Table::Query(const SyllableGraph& syll_graph,
             (is_normal_spelling ? 1.0 : 0.0) * (end_pos - current_pos);
         TableAccessor accessor =
             query.Access(syll_id, next_credibility, delta_quality_len);
+        // Access returns an empty code only on an index miss. Walk would
+        // repeat that same lookup. A prefix with no entries but with children
+        // still has a code and must be allowed to advance.
+        if (accessor.index_code().empty())
+          continue;
         if (!accessor.exhausted()) {
-          (*result)[end_pos].push_back(accessor);
+          (*result)[end_pos].push_back(std::move(accessor));
         }
         if (end_pos < syll_graph.interpreted_length &&
             query.Advance(syll_id, next_credibility, delta_quality_len,
