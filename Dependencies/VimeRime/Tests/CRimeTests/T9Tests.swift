@@ -37,6 +37,41 @@ final class T9Tests: XCTestCase {
         XCTAssertEqual(state.candidates.first?.comment, "ni hao", "the spelling hint gives the reading")
     }
 
+    func testLongReadingSurvivesHintLimits() throws {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        // Older bundles limit spelling hints to 8 or 64 syllables.
+        for pairs in [4, 32] {
+            let prefix = String(repeating: "64426", count: pairs)
+            XCTAssertTrue(vime_rime_set_input(session, prefix))
+            let before = snapshot(session)
+            XCTAssertEqual(before.candidates.first?.comment.split(separator: " ").count, pairs * 2)
+            let suffix = "64426"
+            for digit in suffix {
+                type(String(digit), into: session)
+                let first = try XCTUnwrap(snapshot(session).candidates.first)
+                XCTAssertGreaterThan(first.text.count, pairs * 2)
+                XCTAssertEqual(first.comment.split(separator: " ").count, first.text.count)
+            }
+            XCTAssertEqual(snapshot(session).input, prefix + suffix)
+            for _ in suffix {
+                XCTAssertTrue(vime_rime_process_key(session, 0xff08, 0))
+                XCTAssertFalse(try XCTUnwrap(snapshot(session).candidates.first).comment.isEmpty)
+            }
+            let restored = snapshot(session)
+            XCTAssertEqual(restored.input, prefix)
+            XCTAssertEqual(restored.candidates.first?.comment, before.candidates.first?.comment)
+            XCTAssertEqual(restored.candidates.map { $0.text }, before.candidates.map { $0.text })
+        }
+        type("64426", into: session)
+        let first = try XCTUnwrap(snapshot(session).candidates.first)
+        XCTAssertTrue(vime_rime_select_candidate(session, 0))
+        var raw = vime_rime_snapshot(session, 1)
+        defer { vime_rime_snapshot_free(&raw) }
+        XCTAssertEqual(raw.commit.map { String(cString: $0) }, first.text)
+        XCTAssertNil(raw.input)
+    }
+
     func testSentenceAndAbbreviation() {
         let session = session()
         defer { vime_rime_destroy_session(session) }

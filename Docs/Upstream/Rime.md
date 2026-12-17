@@ -7,7 +7,7 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 | 上游位置 | Vime 保留的行为 | 验证重点 |
 |---|---|---|
 | gear/memory.cc | 学习过滤回调 | 禁学词、隐私会话、普通学习 |
-| gear/script_translator.cc | 纠错排序、整句学习条件 | 混拼、合理原输入、重启后用户词 |
+| gear/script_translator.cc、script_translator.h | 纠错排序、整句学习条件。vime_t9 用候选读音显示未上屏输入，不受 spelling_hints 限制 | 混拼、合理原输入、重启后用户词。T9Tests 用 8 和 64 音节配置检查长串输入、退格和选词，其他方案沿用原提示上限 |
 | dict/dictionary.cc | 长词第三音节以后的拼写惩罚、表查找首选顺序 | 长词、简拼、同分次序 |
 | dict/table.cc、table.h | b7e129f 减少未命中后的重复查找和复制。M4.12 按较小集合求拼读与词典子节点的交集 | 确认两侧仍按音节 ID 唯一递增，同音、多音、空前缀节点与退格顺序见 T9Tests 和 M4_NINE_SET 回放 |
 | gear/poet.cc | 74295b6 复用历史并跳过已无机会入选的路径 | 长句切分、同分边界、退格、整句排名 |

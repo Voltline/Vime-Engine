@@ -200,6 +200,8 @@ ScriptTranslator::ScriptTranslator(const Ticket& ticket)
   if (!engine_)
     return;
   if (Config* config = engine_->schema()->config()) {
+    // Nine-key preedit needs the spelling itself, not an optional annotation.
+    spelling_required_ = engine_->schema()->schema_id() == "vime_t9";
     config->GetInt(name_space_ + "/spelling_hints", &spelling_hints_);
     config->GetInt(name_space_ + "/max_word_length", &max_word_length_);
     config->GetInt(name_space_ + "/core_word_length", &core_word_length_);
@@ -464,8 +466,7 @@ string ScriptSyllabifier::GetPreeditString(const Phrase& cand) const {
 }
 
 string ScriptSyllabifier::GetOriginalSpelling(const Phrase& cand) const {
-  if (translator_ &&
-      static_cast<int>(cand.code().size()) <= translator_->spelling_hints()) {
+  if (translator_ && translator_->should_spell(cand.code().size())) {
     return translator_->Spell(cand.code());
   }
   return string();
