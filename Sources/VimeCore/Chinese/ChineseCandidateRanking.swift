@@ -208,6 +208,7 @@ nonisolated enum ChineseCandidateRanking {
     /// main queue: nil when the model is not ready in time. A cold model
     /// loads for later requests but never holds this one.
     static func score(_ texts: [String], context: String, request: Request,
+                      reuse: ChineseScoreHistory.Batch? = nil,
                       completion: @escaping @MainActor ([Double]?) -> Void) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         let warm = storage.isReady(for: .chinese)
@@ -216,7 +217,12 @@ nonisolated enum ChineseCandidateRanking {
             let cancelled = { request.isCancelled || storage.isSuspended }
             if !cancelled(), let model = storage.chineseModel, warm, !texts.isEmpty {
                 do {
-                    let result = try model.scores(context: context, candidates: texts, cancelled: cancelled)
+                    let result: [Double]
+                    if let reuse, storage.readyChineseGeneration == reuse.generation {
+                        result = reuse.scores
+                    } else {
+                        result = try model.scores(context: context, candidates: texts, cancelled: cancelled)
+                    }
                     if result.count == texts.count, !result.isEmpty, result.allSatisfy(\.isFinite) {
                         scores = result
                     }
@@ -254,5 +260,60 @@ nonisolated enum ChineseCandidateRanking {
             JapaneseCandidateWorker.LanguageModelStorage.shared.releaseBuffers(for: .chinese)
             ChineseSentenceGeneration.Storage.shared.forgetSession()
         }
+    }
+}
+
+/// Raw scores for the current composition only. Ranking and personal
+/// adjustments are recomputed even when a delete retraces a typed prefix.
+struct ChineseScoreHistory {
+    enum Edit { case append, delete }
+    struct Batch: Sendable {
+        let generation: UInt64
+        let scores: [Double]
+    }
+    private struct Entry {
+        let input: String
+        let context: String
+        let texts: [String]
+        let batch: Batch
+        let bytes: Int
+    }
+    private var entries: [Entry] = []
+    private var bytes = 0
+    private static let budget = 64 * 1024
+
+    private mutating func pop() -> Entry {
+        let entry = entries.removeLast()
+        bytes -= entry.bytes
+        return entry
+    }
+
+    mutating func advance(to input: String) {
+        while let last = entries.last, !input.utf8.starts(with: last.input.utf8) {
+            _ = pop()
+        }
+    }
+
+    mutating func save(input: String, context: String, texts: [String], batch: Batch) {
+        guard !input.isEmpty, texts.count == batch.scores.count else { return }
+        advance(to: input)
+        if entries.last?.input.utf8.count == input.utf8.count { _ = pop() }
+        let size = input.utf8.count + context.utf8.count + texts.reduce(0) { $0 + $1.utf8.count }
+            + batch.scores.count * MemoryLayout<Double>.stride
+        guard size <= Self.budget else { return }
+        while entries.count >= 64 || bytes + size > Self.budget { bytes -= entries.removeFirst().bytes }
+        entries.append(Entry(input: input, context: context, texts: texts, batch: batch, bytes: size))
+        bytes += size
+    }
+
+    mutating func take(input: String, context: String, texts: [String], generation: UInt64?) -> Batch? {
+        advance(to: input)
+        guard entries.last?.input.utf8.count == input.utf8.count else { return nil }
+        let entry = pop()
+        // Swift String equality folds canonical equivalents. Tokenization may not.
+        guard entry.batch.generation == generation, entry.context.utf8.elementsEqual(context.utf8),
+              entry.texts.count == texts.count,
+              zip(entry.texts, texts).allSatisfy({ $0.utf8.elementsEqual($1.utf8) }) else { return nil }
+        return entry.batch
     }
 }

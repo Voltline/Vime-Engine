@@ -44,6 +44,11 @@ public final class JapaneseCandidateWorker {
         private var suspended = false
         private var handledRetryID: String?
         private var readyLanguage: Language?
+        private var generation: UInt64 = 0
+        var readyChineseGeneration: UInt64? {
+            lock.lock(); defer { lock.unlock() }
+            return readyLanguage == .chinese && !suspended ? generation : nil
+        }
         var isSuspended: Bool { lock.lock(); defer { lock.unlock() }; return suspended }
         /// The Japanese model is loaded and usable.
         var isReady: Bool { isReady(for: .japanese) }
@@ -59,6 +64,7 @@ public final class JapaneseCandidateWorker {
         private var lastPressureAt: TimeInterval?
         func setSuspended(_ value: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
             lock.lock()
+            if value { generation &+= 1 }
             suspended = value; suspendedAt = value ? now : nil
             if value {
                 let recent = lastPressureAt.map { now - $0 < Self.pressureWindow } ?? false
@@ -129,6 +135,7 @@ public final class JapaneseCandidateWorker {
         private func setReady(_ value: Language?, chineseVersion: ChineseLanguageModel.Version? = nil,
                               japaneseVersion: JapaneseLanguageModelV6.Version? = nil) {
             lock.lock()
+            generation &+= 1
             readyLanguage = value
             loadedChineseVersion = value == .chinese ? chineseVersion : nil
             loadedJapaneseVersion = value == .japanese ? japaneseVersion : nil

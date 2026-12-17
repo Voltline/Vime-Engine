@@ -36,6 +36,13 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// commits when they are.
     private var spaceWaits = false
     private var sent = 0
+    private var scoreHistory = ChineseScoreHistory()
+    private var scoreEdit: ChineseScoreHistory.Edit?
+
+    private func clearScoreHistory() {
+        scoreHistory = ChineseScoreHistory()
+        scoreEdit = nil
+    }
     private var received = 0
     /// Bumped by reset; results from before it are discarded.
     private var era = 0
@@ -761,16 +768,19 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     private func modelRankingChanged(from wasRanking: Bool) {
         guard usesModel != wasRanking else { return }
+        clearScoreHistory()
         if usesModel { JapaneseCandidateWorker.LanguageModelStorage.shared.setSuspended(false) }
         else { settleRound(); ChineseCandidateRanking.release() }
     }
 
     public func retryLanguageModel(requestID: String) {
         guard usesModel, JapaneseCandidateWorker.LanguageModelStorage.shared.retry(requestID: requestID) else { return }
+        clearScoreHistory()
         onCandidatesChange?()
     }
 
     public func handleMemoryPressure() {
+        clearScoreHistory()
         settleRound()
         JapaneseCandidateWorker.LanguageModelStorage.shared.setSuspended(true)
         ChineseCandidateRanking.release()
@@ -778,6 +788,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// The reranking model, the sentence scoring package and the score cache.
     public func releaseLanguageModels() {
+        clearScoreHistory()
         settleRound()
         ChineseCandidateRanking.release()
     }
@@ -785,6 +796,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// The model stays loaded while hidden, as Japanese's does, but its cached
     /// prefix KV is dropped so it does not linger in memory.
     public func releaseInactiveResources() {
+        clearScoreHistory()
         settleRound()
         ChineseCandidateRanking.forgetPrefix()
     }
@@ -876,6 +888,11 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Sends a command and returns at once; its result arrives in order.
     private func enqueue(_ command: RimeEngine.Command, echo count: Int = 0) {
+        switch command {
+        case .type: scoreEdit = .append
+        case .backspace: scoreEdit = .delete
+        default: clearScoreHistory()
+        }
         dropLate()
         cancelSentenceGeneration()
         sent += 1
@@ -891,6 +908,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Runs a command and waits, returning its commit and any earlier one.
     private func run(_ command: RimeEngine.Command) -> [KeyboardEdit] {
+        clearScoreHistory()
         dropLate()
         cancelSentenceGeneration()
         sent += 1
@@ -1053,6 +1071,12 @@ public final class ChineseInputSession: KeyboardInputSession {
         for (ticket, result) in inbox.take() {
             received = max(received, ticket.sequence)
             guard ticket.era == era else { continue }
+            // Even coalesced frames may have crossed a composition boundary.
+            if result.commit?.isEmpty == false || result.caret != nil {
+                scoreHistory = ChineseScoreHistory()
+            } else {
+                scoreHistory.advance(to: result.input)
+            }
             echo.removeFirst(min(ticket.echo, echo.count))
             // Letters committed or cleared leave only the echo's.
             if result.input.isEmpty { cased = String(cased.suffix(Self.letters(echo).count)) }
@@ -1298,9 +1322,24 @@ public final class ChineseInputSession: KeyboardInputSession {
         let texts = round.slots.all.map { round.candidates[$0].genuine } + (round.options ?? []).map(\.genuine)
             + (round.stitched.map { [$0.genuine] } ?? [])
         guard round.scores, texts.count > 1 else { return finishRound(round, scores: nil) }
-        ChineseCandidateRanking.score(texts, context: round.context, request: round.model) { [weak self] scores in
+        let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
+        let generation = storage.readyChineseGeneration
+        let sequence = sent
+        let eligible = received == sent && echo.isEmpty && state.caret == nil && !state.input.isEmpty
+            && !english && open.chosen.isEmpty
+        let edit = eligible ? scoreEdit : nil
+        let reuse = edit == .delete ? scoreHistory.take(input: state.input, context: round.context,
+                                                        texts: texts, generation: generation) : nil
+        ChineseCandidateRanking.score(texts, context: round.context, request: round.model, reuse: reuse) { [weak self] scores in
             guard let self else { return }
-            if self.round === round, !round.missedWindow { return self.finishRound(round, scores: scores) }
+            if self.round === round, !round.missedWindow {
+                if edit == .append, self.scoreEdit == .append, self.sent == sequence,
+                   let scores, !round.model.isCancelled, let generation, storage.readyChineseGeneration == generation {
+                    self.scoreHistory.save(input: self.state.input, context: round.context, texts: texts,
+                                           batch: .init(generation: generation, scores: scores))
+                }
+                return self.finishRound(round, scores: scores, reused: reuse != nil)
+            }
             guard let late = self.late, late.round === round else { return }
             self.late = nil
             guard let scores else {
@@ -1341,7 +1380,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Shows a round's list: `scores` (for Rime's slots, then the readings)
     /// when the model came in time, else the order without it.
-    private func finishRound(_ round: Round, scores: [Double]?) {
+    private func finishRound(_ round: Round, scores: [Double]?, reused: Bool = false) {
         guard self.round === round else { return }
         self.round = nil
         // Shown without the model in time: its scores may still come late.
@@ -1359,8 +1398,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         let weighed = round.slots.sentences.count
         if round.missedWindow, !goesLate {
             weighedSentences = max(ChineseCandidateRanking.fewestSentences, weighedSentences / 2)
-        } else if scores != nil, weighed >= weighedSentences, elapsed < ChineseCandidateRanking.window * 0.4 {
-            // Twice as many would still have come in time.
+        } else if !reused, scores != nil, weighed >= weighedSentences, elapsed < ChineseCandidateRanking.window * 0.4 {
+            // Only actual inference time can justify a larger sentence budget.
             weighedSentences = min(ChineseCandidateRanking.sentenceLimit, weighedSentences * 2)
         }
         let order: [Int]
@@ -2095,6 +2134,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Text chosen before it is committed first, since Rime takes a new input
     /// whole.
     public func chooseLeadingSyllable(_ syllable: String) -> [KeyboardEdit] {
+        clearScoreHistory()
         if nineKey { return chooseNineKeySyllable(syllable) }
         let column = leadingColumn
         guard candidatesAreCurrent, let anchor = column.anchor,
