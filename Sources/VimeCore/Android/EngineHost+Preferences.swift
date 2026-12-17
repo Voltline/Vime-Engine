@@ -11,7 +11,7 @@ extension EngineHost {
         "vime.pinyinLookupInJapanese", "vime.fullWidthSpace",
         "vime.japaneseFullWidthSymbols", "vime.liveConversion", "vime.fuzzyRetroflex", "vime.fuzzyNasal",
         "vime.fuzzyInitials", "vime.correctionSpellingHints", "vime.chineseRadicalLookup",
-        "vime.chinesePunctuation", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts",
+        "vime.chinesePunctuation", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts", "vime.taiwanTraditional",
         "vime.japaneseNumberForms", "vime.katakanaEnglish", "vime.koreanEnglish",
     ]
     static let stringPreferences: Set<String> = [
@@ -60,6 +60,7 @@ extension EngineHost {
         session.setKatakanaEnglishEnabled(preferences.katakanaEnglish)
         session.setKoreanEnglishEnabled(preferences.koreanEnglish)
         session.setTraditionalChinese(preferences.traditionalChinese)
+        session.setTaiwanTraditional(preferences.taiwanTraditional)
         session.setChineseLanguageModel(models && preferences.chineseLanguageModel)
         session.setFuzzyPinyin(preferences.fuzzyPinyin)
         session.setCorrectionSpellingHints(preferences.correctionSpellingHints)

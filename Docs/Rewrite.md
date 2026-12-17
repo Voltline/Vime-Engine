@@ -1,6 +1,6 @@
 # Vime 自研输入引擎重写计划
 
-**状态为设计提案，待评审。** 当前公开的源码仍采用[现有架构](Architecture.md)。本计划以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 为拆分起点。动工前将两端后续修复纳入回归样例，并重新记录比较基线。
+**全自研试验已暂停，代码保留在 `feat/native-engine`。** 当前工作见[独立化与融合](SharedEngine.md)。 当前公开的源码仍采用[现有架构](Architecture.md)。本计划以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 为拆分起点。动工前将两端后续修复纳入回归样例，并重新记录比较基线。
 
 ## 1. 目标与完成标准
 

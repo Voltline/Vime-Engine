@@ -732,14 +732,27 @@ int vimeml_score(
             }
         }
     } else {
-        std::atomic<int> err{0};
-        model->pool.parallel_for(M, [&](int m0, int m1) {
+        // At a shared prompt, different target tokens often follow the
+        // exact same normalized state. Project it once. Compare actual bytes
+        // (not hashes or approximate distances) and keep groups call-local.
+        std::vector<int> jobs;
+        jobs.reserve(M);
+        std::vector<int> next(M, -1);
+        for (int m = 0; m < M; ++m) {
+            const int32_t target = targets[(m / T) * tgt_strides[0] + (m % T) * tgt_strides[1]];
+            if (target < 0 || target >= V) return -2;
+            const float* row = model->norm_buf.data() + static_cast<size_t>(m) * D;
+            int prev = m - T;
+            while (prev >= 0 && std::memcmp(row, model->norm_buf.data() + static_cast<size_t>(prev) * D,
+                                            sizeof(float) * D) != 0)
+                prev -= T;
+            if (prev < 0) jobs.push_back(m);
+            else next[prev] = m;
+        }
+        model->pool.parallel_for(static_cast<int>(jobs.size()), [&](int m0, int m1) {
             std::vector<float> row_logits(V);
-            for (int m = m0; m < m1; ++m) {
-                const int b = m / T;
-                const int t = m % T;
-                const int32_t tgt = targets[b * tgt_strides[0] + t * tgt_strides[1]];
-                if (tgt < 0 || tgt >= V) { err.store(-2); return; }
+            for (int job = m0; job < m1; ++job) {
+                const int m = jobs[job];
                 const float* x_row = model->norm_buf.data() + static_cast<size_t>(m) * D;
                 float mx = -1e30f;
                 for (int v = 0; v < V; ++v) {
@@ -752,10 +765,12 @@ int vimeml_score(
                 double sum = 0.0;
                 for (int v = 0; v < V; ++v) sum += std::exp(static_cast<double>(row_logits[v] - mx));
                 float lse = mx + static_cast<float>(std::log(sum));
-                out_target_logprobs[m] = row_logits[tgt] - lse;
+                for (int i = m; i >= 0; i = next[i]) {
+                    const int32_t target = targets[(i / T) * tgt_strides[0] + (i % T) * tgt_strides[1]];
+                    out_target_logprobs[i] = row_logits[target] - lse;
+                }
             }
         });
-        if (err.load() != 0) return err.load();
     }
     return 0;
 }

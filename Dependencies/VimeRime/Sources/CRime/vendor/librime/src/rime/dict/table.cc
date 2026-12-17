@@ -580,7 +580,7 @@ bool Table::Query(const SyllableGraph& syll_graph,
   q.push({start_pos, initial_state});
   while (!q.empty()) {
     size_t current_pos = q.front().first;
-    TableQuery query(q.front().second);
+    TableQuery query(std::move(q.front().second));
     q.pop();
     auto index = syll_graph.indices.find(current_pos);
     if (index == syll_graph.indices.end()) {
@@ -589,13 +589,13 @@ bool Table::Query(const SyllableGraph& syll_graph,
     if (query.level() == Code::kIndexCodeMaxLength) {
       TableAccessor accessor(query.Access(-1));
       if (!accessor.exhausted()) {
-        (*result)[current_pos].push_back(accessor);
+        (*result)[current_pos].push_back(std::move(accessor));
       }
       continue;
     }
-    for (const auto& spellings : index->second) {
-      SyllableId syll_id = spellings.first;
-      for (auto props : spellings.second) {
+    const auto& spellings = index->second;
+    auto visit = [&](SyllableId syll_id, const SpellingPropertiesList& paths) {
+      for (auto props : paths) {
         size_t end_pos = props->end_pos;
 
         double penalty = 0.0;
@@ -615,8 +615,13 @@ bool Table::Query(const SyllableGraph& syll_graph,
             (is_normal_spelling ? 1.0 : 0.0) * (end_pos - current_pos);
         TableAccessor accessor =
             query.Access(syll_id, next_credibility, delta_quality_len);
+        // Access returns an empty code only on an index miss. Walk would
+        // repeat that same lookup. A prefix with no entries but with children
+        // still has a code and must be allowed to advance.
+        if (accessor.index_code().empty())
+          continue;
         if (!accessor.exhausted()) {
-          (*result)[end_pos].push_back(accessor);
+          (*result)[end_pos].push_back(std::move(accessor));
         }
         if (end_pos < syll_graph.interpreted_length &&
             query.Advance(syll_id, next_credibility, delta_quality_len,
@@ -625,6 +630,20 @@ bool Table::Query(const SyllableGraph& syll_graph,
           query.Backdate();
         }
       }
+    };
+    // Both indices have unique, ascending syllable IDs. Iterating the smaller
+    // side preserves traversal order, including all paths for each match.
+    // Ambiguous spellings can otherwise probe a tiny trunk hundreds of times.
+    const auto* trunk = query.trunk_index();
+    if (trunk && trunk->size < spellings.size()) {
+      for (const auto& node : *trunk) {
+        auto match = spellings.find(node.key);
+        if (match != spellings.end())
+          visit(match->first, match->second);
+      }
+    } else {
+      for (const auto& spelling : spellings)
+        visit(spelling.first, spelling.second);
     }
   }
   return !result->empty();

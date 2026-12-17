@@ -1,0 +1,14 @@
+# azooKey 下游差异
+
+[维护流程](Maintenance.md) · [SwiftPM 清单](../../Package.swift) · [解析锁](../../Package.resolved)
+
+当前直接锁定 AzooKeyKanaKanjiConverter 提交，没有修改 SwiftPM 检出。升级可选择更新整包或在 Vime 层迁移单项行为。不要直接改 .build/checkouts。若以后确需长期改写依赖内部实现，将源码或独立分叉纳入版本管理，同步调整来源记录、校验工具和测试，保留对原上游的审计游标。
+
+| 上游变化 | Vime 对应位置 | 核对内容 |
+|---|---|---|
+| 输入、读音与文节 | [KeyboardSession](../../Sources/VimeCore/Input/KeyboardSession.swift) | 假名、罗马字、分段选词、连续退格 |
+| 候选、预测与学习 | [JapaneseCandidateEngine](../../Sources/VimeCore/Candidates/Engine) | 词典证据、用户词、候选顺序、剩余组合 |
+| 异步转换与模型 | [JapaneseCandidateWorker](../../Sources/VimeCore/Candidates/Engine/JapaneseCandidateWorker.swift)、[V6](../../Sources/VimeCore/Models/JapaneseLanguageModelV6.swift) | 取消、过期回调、停顿生成、读音与普通双评分、da3d685 的同批提示词复用 |
+| 字典与表情资源 | [AzooKeyResources](../../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) | 资源目录、字典格式、iOS 键盘扩展链接及 Android 派生索引 |
+
+升级时先核实 Swift 工具链、传递依赖、授权和 Android 可编译性。SwiftPM 的精确提交和解析锁必须一致。检查 Android 的 scripts/sync_assets.sh 及 build_kana_index.py 是否仍能生成词典和 KanaReading.bin。用日常读音验证确有汉字候选，例如输入「てんき」应能找到「天気」；只有假名回退时不要采信性能结果。Mac 命令行回放注意资源包的 Contents/Resources 层级。分别回放有左文和无左文、模型开关、学习关闭和允许学习的临时会话。

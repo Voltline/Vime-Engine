@@ -1,6 +1,12 @@
 # Upstream sources
 
-Copied by `Scripts/vendor_rime.py`; do not edit files under `Sources/CRime/vendor`.
+Vime maintains a downstream source tree. See the [review workflow](../../Docs/Upstream/Maintenance.md)
+and [Rime divergence map](../../Docs/Upstream/Rime.md) before updating it.
+The iOS repository's `Scripts/vendor_rime.py` imports the original subset.
+Run it only in an isolated staging directory. Replacing this tree with its
+output would discard the downstream changes to `table.cc` and `poet.cc`.
+Record future rewrites in the divergence map and retain regression coverage.
+
 Five changes to upstream code are applied by the script: a learning filter
 hook in `librime/src/rime/gear/memory.cc`; in
 `librime/src/rime/gear/script_translator.cc`, how spelling corrections rank

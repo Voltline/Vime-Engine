@@ -56,6 +56,25 @@ final class T9Tests: XCTestCase {
         XCTAssertFalse(state.candidates.prefix(5).contains { $0.text == "中国" })
     }
 
+    func testAmbiguousPrefixSurvivesCompletionAndBackspace() {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        // Several spellings lead to the same position at the ninth digit.
+        type("644267445", into: session)
+        let before = snapshot(session, limit: 60)
+        XCTAssertGreaterThan(before.candidates.count, 1)
+        type("43", into: session)
+        XCTAssertEqual(snapshot(session).candidates.first?.text, "你好世界")
+        for _ in 0..<2 { XCTAssertTrue(vime_rime_process_key(session, 0xff08, 0)) }
+        let restored = snapshot(session, limit: 60)
+        XCTAssertEqual(restored.input, before.input)
+        XCTAssertEqual(restored.preedit, before.preedit)
+        XCTAssertEqual(restored.candidates.map { $0.text }, before.candidates.map { $0.text })
+        XCTAssertEqual(restored.candidates.map { $0.comment }, before.candidates.map { $0.comment })
+        type("43", into: session)
+        XCTAssertEqual(snapshot(session).candidates.first?.text, "你好世界")
+    }
+
     func testSpeed() {
         let session = session()
         defer { vime_rime_destroy_session(session) }

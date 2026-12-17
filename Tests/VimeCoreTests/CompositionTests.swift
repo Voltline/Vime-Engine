@@ -33,3 +33,17 @@ final class CompositionTests: XCTestCase {
         XCTAssertFalse(words.isLoaded)
     }
 }
+
+extension CompositionTests {
+    func testCaretSurvivesSnapshotAndDefaultsToEnd() {
+        XCTAssertNil(RimeState(input: "nihao").caret)
+        XCTAssertEqual(RimeState(input: "nihao", caret: 2).caret, 2)
+    }
+
+    func testSharedToolbarOrderAndUnknownItems() {
+        XCTAssertEqual(KeyboardToolbarItem.items(from: nil), KeyboardToolbarItem.defaults)
+        let items = KeyboardToolbarItem.items(from: ["edit", "unknown", "edit", "dismiss", "emoji"])
+        XCTAssertEqual(items, [.edit, .dismiss, .emoji])
+        XCTAssertEqual(KeyboardToolbarItem.trailingOrder(items), [.emoji, .edit])
+    }
+}

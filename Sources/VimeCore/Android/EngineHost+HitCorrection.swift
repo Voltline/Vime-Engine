@@ -29,7 +29,28 @@ extension EngineHost {
 
     private struct LetterBody { let letter: Character; let body: CGRect }
 
-    /// `{"x","y","touched","iki","prior","landscape","prolonged","keys":[{"l","x","y","w","h"}]}`
+    /// The pads (Chinese nine-key, kana, 천지인) learn in the same buckets as
+    /// the letter rows: their keys are named by digits, kana and Korean
+    /// strokes, which no letter key uses. They have no prolonged-sound row,
+    /// and 천지인 stays out of the 2-beolsik bucket ("pad" in the request).
+    /// Their offsets also apply more slowly (effectiveModel's `pad`).
+    private func padFlags(_ input: [String: Any]) -> (prolonged: Bool, korean: Bool) {
+        if (input["pad"] as? Bool) == true { return (false, false) }
+        return ((input["prolonged"] as? Bool) == true, session.inputTraits.language == .korean)
+    }
+
+    /// KeyboardView.hitCalibrationBucket, named by Kotlin: portrait,
+    /// landscape, oneHandedLeft or oneHandedRight.
+    private static func bucket(_ input: [String: Any]) -> KeyHitCalibration.LayoutBucket {
+        switch input["bucket"] as? String {
+        case "landscape": return .landscape
+        case "oneHandedLeft": return .oneHandedLeft
+        case "oneHandedRight": return .oneHandedRight
+        default: return .portrait
+        }
+    }
+
+    /// `{"x","y","touched","iki","prior","bucket","prolonged","pad","keys":[{"l","x","y","w","h"}]}`
     /// → `{"letter","raw","calibrated","corrected","body":[x,y,w,h]}`.
     public func resolveLetterTap(_ json: String) -> String {
         guard let data = json.data(using: .utf8),
@@ -43,11 +64,11 @@ extension EngineHost {
                                                            width: Self.number(item["w"]), height: Self.number(item["h"])))
         }
         guard let raw = keys.first(where: { $0.letter == touched }) else { return "{}" }
-        let bucket: KeyHitCalibration.LayoutBucket = (input["landscape"] as? Bool) == true ? .landscape : .portrait
-        let prolonged = (input["prolonged"] as? Bool) == true
-        let korean = session.inputTraits.language == .korean
+        let bucket = Self.bucket(input)
+        let (prolonged, korean) = padFlags(input)
         let model: (Character) -> KeyHitCalibration.EffectiveModel = { letter in
-            self.hitCalibration.effectiveModel(for: letter, in: bucket, prolongedRow: prolonged, korean: korean)
+            self.hitCalibration.effectiveModel(for: letter, in: bucket, prolongedRow: prolonged, korean: korean,
+                                               pad: (input["pad"] as? Bool) == true)
         }
 
         // resolvedRegion: the calibrated key under the touch.
@@ -157,7 +178,7 @@ extension EngineHost {
         }
     }
 
-    /// recordCalibratedLetterTap: `{"letter","raw","x","y","body":[..],"calibrated","corrected","landscape","prolonged"}`.
+    /// recordCalibratedLetterTap: `{"letter","raw","x","y","body":[..],"calibrated","corrected","bucket","prolonged","pad"}`.
     public func letterTapDone(_ json: String) {
         guard let data = json.data(using: .utf8),
               let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -167,9 +188,8 @@ extension EngineHost {
         let point = CGPoint(x: Self.number(input["x"]), y: Self.number(input["y"]))
         let calibrated = (input["calibrated"] as? Bool) == true
         let corrected = (input["corrected"] as? Bool) == true
-        let bucket: KeyHitCalibration.LayoutBucket = (input["landscape"] as? Bool) == true ? .landscape : .portrait
-        let prolonged = (input["prolonged"] as? Bool) == true
-        let korean = session.inputTraits.language == .korean
+        let bucket = Self.bucket(input)
+        let (prolonged, korean) = padFlags(input)
         let now = Date().timeIntervalSince1970
         let tracker = Self.hitTracker
 

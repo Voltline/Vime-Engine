@@ -1,0 +1,16 @@
+{
+  "rime": {
+    "url": "https://github.com/rime/librime.git",
+    "branch": "master",
+    "source_revision": "2bae6b59b5ebbf2a8af7ffae5b22fbf090f91841",
+    "reviewed_through": "2bae6b59b5ebbf2a8af7ffae5b22fbf090f91841",
+    "report": "2026-12-17-baseline.md"
+  },
+  "azookey": {
+    "url": "https://github.com/azooKey/AzooKeyKanaKanjiConverter.git",
+    "branch": "main",
+    "source_revision": "d59a28e4c7ca049aef04f29a91eae9677a7753f2",
+    "reviewed_through": "d59a28e4c7ca049aef04f29a91eae9677a7753f2",
+    "report": "2026-12-17-baseline.md"
+  }
+}

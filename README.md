@@ -17,7 +17,7 @@ Vime-Engine 是 [Vime iOS](https://github.com/Voltline/Vime) 和 [Vime Android](
 - **韩语**：两套式和天地人组字，支持补全、纠错和词频学习。入口是 [KoreanInputSession](Sources/VimeCore/Korean/KoreanInputSession.swift)。
 - **英文**：直输、缩写、补全和滑行输入，由[输入组件](Sources/VimeCore/Input)和各语言会话共同完成。
 
-三种会话都实现 [KeyboardInputSession](Sources/VimeCore/Input/KeyboardInputSession.swift)。Swift 包提供两个库：`VimeCore` 是引擎本身；`VimeDictionary` 带上 azooKey 默认词典，只由 iOS 键盘扩展链接。
+三种会话都实现 [KeyboardInputSession](Sources/VimeCore/Input/KeyboardInputSession.swift)。Swift 包提供 `VimeCore` 会话、`VimeABI` C 接口和 `VimeDictionary` 默认日语词典。仅 iOS 键盘扩展链接默认词典。
 
 ## 快速开始
 
@@ -37,7 +37,7 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 
 ## 接入客户端
 
-两端以本地路径包的方式引用引擎，并记录所用的引擎提交、依赖锁和资源版本。编译、资源准备和两端候选差异的排查方法见[宿主接入与验证](Docs/Integration.md)。
+在 `dev` 分支，iOS 通过远端 SwiftPM 引用固定提交，Android 支持[加密 AAR](https://github.com/Voltline/Vime-Android/blob/dev/README.md#使用已发布的-android-引擎)。两端常规构建均可省去手动检出引擎。编译、资源准备和两端候选差异的排查方法见[宿主接入与验证](Docs/Integration.md)。
 
 日常开发在 `dev` 分支，稳定版本在 `main`。[持续集成](.github/workflows/tests.yml)在推送到 `dev` 和向 `dev`、`main` 发起合并请求时运行。
 
@@ -58,7 +58,11 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | --- | --- |
 | 一次按键怎样变成候选，选中前缀后为什么还能继续输入 | [输入流程与架构](Docs/Architecture.md) |
 | 怎样编译、接入 iOS 或 Android、准备资源、排查两端候选差异 | [宿主接入与验证](Docs/Integration.md) |
-| 如何独立实现转换、词典、排序和学习，逐步移除 Rime 与 azooKey | [自研引擎重写计划](Docs/Rewrite.md) |
+| C、C++ 调用共享会话 | [会话接口 v1](Docs/SessionABI.md) |
+| 共享引擎的边界、基线及验收 | [独立化与融合](Docs/SharedEngine.md) |
+| 跟进 Rime 和 azooKey 上游、交接下游改动 | [审计与迁移手册](Docs/Upstream/Maintenance.md) |
+| M4 性能基线、瓶颈定位与验收 | [融合引擎性能优化计划](Docs/M4Performance.md) |
+| 已暂停的全自研试验 | [自研引擎重写计划](Docs/Rewrite.md) |
 
 ## 许可与致谢
 

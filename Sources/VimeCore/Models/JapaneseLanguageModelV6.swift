@@ -169,6 +169,9 @@ public nonisolated final class JapaneseLanguageModelV6 {
     /// Exact task-mode score inputs matching `prepare_ja_v6_20m.task_score_inputs`.
     func taskScoreInputs(reading: String, context: String, candidates: [String]) throws -> [TaskScoreInput?] {
         let hira = Self.toHiragana(reading)
+        // A batch shares one reading and context. Only output length affects
+        // how much left context fits. Keep prompts local to this request.
+        var prompts: [Int: [Int32]] = [:]
         var out: [TaskScoreInput?] = []
         out.reserveCapacity(candidates.count)
         for cand in candidates {
@@ -176,8 +179,14 @@ public nonisolated final class JapaneseLanguageModelV6 {
             let ids = try tokenizer.encode(cand)
             guard (try? tokenizer.decode(ids)) == cand else { out.append(nil); continue }
             let output = ids + [Self.eos]
-            let base = try promptIDs(reading: hira, context: context,
+            let base: [Int32]
+            if let prompt = prompts[output.count] {
+                base = prompt
+            } else {
+                base = try promptIDs(reading: hira, context: context,
                                      limit: Self.contextLength + 1, minOutputRoom: output.count)
+                prompts[output.count] = base
+            }
             if base.count + output.count - 1 > Self.contextLength {
                 out.append(nil)
             } else {

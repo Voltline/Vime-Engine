@@ -7,7 +7,7 @@
 [包清单](../Package.swift) 声明 Swift tools 6.0、iOS 18 和 macOS 15，`VimeCore` 使用 Swift 5 语言模式。下列命令在 macOS 上使用 Swift 6.4 工具链验证过。首次运行时 SwiftPM 需要下载 [Package.resolved](../Package.resolved) 锁定的外部依赖。
 
 ```sh
-git clone https://github.com/Voltline/Vime-Engine.git
+git clone -b dev https://github.com/Voltline/Vime-Engine.git
 cd Vime-Engine
 swift --version
 swift test --disable-automatic-resolution -j 4
@@ -25,15 +25,29 @@ swift test --disable-automatic-resolution -j 4
 | [VimeSentencePiece](../Dependencies/VimeSentencePiece/Package.swift) | C++ 分词运行时与 C 接口 | 模型输入的分词与词元编号 |
 | [AndroidSupport](../AndroidSupport/Package.swift) | 平台兼容模块和 `VimeMLRuntime` | Android 条件依赖。范围详见[兼容层说明](../AndroidSupport/Sources/AndroidShims/README.md) |
 
-目前采用**本地路径包**。先将引擎检出到指定目录，再交给 Xcode 或 SwiftPM。包内部还引用三个相对路径依赖，接入时要保留完整目录结构。在相邻的 Swift 包中，将下面两行分别放入包和宿主目标的依赖数组。
+### 客户端使用已发布版本
+
+iOS 的 `dev` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发客户端时，按 iOS 仓库说明恢复宿主资源，直接打开工程。其他 Swift 宿主可以在清单对应位置加入以下依赖。
 
 ```swift
-// Package.swift 的 dependencies 数组
-.package(name: "VimeEngine", path: "../Vime-Engine")
+// Package.dependencies
+.package(url: "https://github.com/Voltline/Vime-Engine.git",
+         revision: "20a4b402e4195ecfac54604c7aa7c4ee0e16f64e")
 
-// 宿主 target 的 dependencies 数组
-.product(name: "VimeCore", package: "VimeEngine")
+// Target.dependencies
+.product(name: "VimeCore", package: "Vime-Engine")
 ```
+
+根清单直接声明原生目标。修改独立子包设置后，同步根清单并运行 `python3 .github/check_manifest.py`。iOS 的 `Scripts/prepare_engine.sh` 仅用于需要相邻源码的资源工具。切换引擎时运行 `python3 Scripts/engine_pin.py --update <完整提交号>`，核对工程、锁文件和工具版本一致。回退时用旧提交号运行同一命令。仅本地路径可用的 M4 版本需要同时还原当时的客户端工程。
+
+Android 在 [Vime-Android](https://github.com/Voltline/Vime-Android/tree/dev) 获取匹配版本清单，按其 README 配置独立 AAR 密钥后执行以下命令。发布与解包都由 Android 仓库的脚本负责，GitHub 预发布挂在相应引擎提交下。
+
+```sh
+python3 scripts/engine_release.py fetch
+./gradlew -PvimeEngineAar=locked :app:assembleDebug
+```
+
+升级与回退需一起切换 Android 版本清单、引擎提交、源码指纹和 JNI 代码。使用对应版本的密钥重新获取 AAR。详见[发布验收](SharedEngine.md)。
 
 ## 运行第一个会话
 
@@ -94,7 +108,7 @@ func replayHangul() -> [String] {
 
 ### Android
 
-[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。客户端负责 C 入口、JNI、动态库打包、资源解包和主线程调度。拆分分支里的 Android 宿主通过 `VIME_ENGINE_PATH` 读取本地引擎包。以下命令从两个仓库的共同父目录执行，适用于含 `scripts/verify_engine.py` 的接入分支。
+[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。[HostABI](../Sources/VimeCore/Android/HostABI.swift) 提供版本化 C 入口。客户端负责 JNI、动态库打包、资源解包和主线程调度。拆分分支里的 Android 宿主通过 `VIME_ENGINE_PATH` 读取本地引擎包。以下命令从两个仓库的共同父目录执行，适用于含 `scripts/verify_engine.py` 的接入分支。
 
 ```sh
 export VIME_ENGINE_PATH="$PWD/Vime-Engine"
@@ -107,8 +121,8 @@ python3 -B -m unittest discover -s scripts
 
 **调用顺序**
 
-1. 解包资源后调用 `EngineHost.configure(data:resources:cache:)`。三个参数分别指向持久数据、资源包和缓存目录。Android 模型在各自的 `.mlmodelc` 目录下读取 `model.vimeml`。
-2. 在主执行器创建 `EngineHost`，绑定 `onUpdate`。按输入框设置 `setPrivateInput(_:)`，再设置语言与布局。`startInput()` 清空上一输入框的左侧上下文，重置会话并预热。随后根据当前光标更新 `setLeftContext(_:)`。
+1. 解包资源后检查 `vime_v1_version() == 1`，调用 `vime_v1_host_start`。包内执行 `EngineHost.configure(data:resources:cache:)`。三个参数分别指向持久数据、资源包和缓存目录。Android 模型在各自的 `.mlmodelc` 目录下读取 `model.vimeml`。
+2. 启动函数在主执行器创建 `EngineHost`，绑定 `onUpdate`。后续 JNI 调用统一发送到 `vime_v1_host_send`。按输入框设置 `setPrivateInput(_:)`，再设置语言与布局。`startInput()` 清空上一输入框的左侧上下文，重置会话并预热。随后根据当前光标更新 `setLeftContext(_:)`。
 3. `setMode(language:layout:)` 的语言编码为中文 0、日语 1、韩语 2。中文布局 0 至 7 依次为全拼、九宫格、双拼、注音、仓颉、速成、五笔、粤拼。日语和韩语传入布局 0。
 4. 同步返回值和 `onUpdate` 都可能携带编辑。按到达顺序将编辑交给输入框，并刷新预编辑。只合并纯展示更新。外部光标变化用 `hostChanged()` 通知。
 
@@ -140,7 +154,7 @@ export VIME_RIME_DATA="$PWD/../Vime/Shared/Resources/RimeData.bundle"
 test -d "$VIME_RIME_DATA" && swift test --package-path Dependencies/VimeRime
 ```
 
-[Swift tests](../.github/workflows/tests.yml) 在推送到 `dev`、面向 `dev` 或 `main` 的拉取请求和手动触发时运行独立包测试。原生子包与客户端测试需要另行运行。需要更新原生依赖时，先看 [Rime 来源与补丁](../Dependencies/VimeRime/UPSTREAM.md)和 [SentencePiece 来源](../Dependencies/VimeSentencePiece/UPSTREAM.md)。目前 `Scripts/vendor_rime.py` 等资源工具位于 iOS 仓库。
+[Swift tests](../.github/workflows/tests.yml) 在推送到 `dev`、面向 `dev` 或 `main` 的拉取请求和手动触发时运行独立包测试。原生子包与客户端测试需要另行运行。跟进 Rime 或 azooKey 时先读[上游交接手册](Upstream/Maintenance.md)。原生依赖的来源见 [Rime 来源与补丁](../Dependencies/VimeRime/UPSTREAM.md)和 [SentencePiece 来源](../Dependencies/VimeSentencePiece/UPSTREAM.md)。目前 `Scripts/vendor_rime.py` 等资源工具位于 iOS 仓库。
 
 ### 同一串按键在两端结果不同
 

@@ -156,6 +156,10 @@ class TableQuery {
 
   size_t level() const { return level_; }
 
+  const table::TrunkIndex* trunk_index() const {
+    return level_ == 1 ? lv2_index_ : level_ == 2 ? lv3_index_ : nullptr;
+  }
+
   double credibility_sum() const {
     return credibility_.empty() ? 0 : credibility_.back();
   }

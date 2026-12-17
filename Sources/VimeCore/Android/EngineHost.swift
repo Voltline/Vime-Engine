@@ -8,6 +8,7 @@ import Foundation
 ///               {"insert": s} {"delete": n} {"return": true} {"move": n}
 ///   composing   whether a composition is open
 ///   preedit     the marked text to show in the field
+///   caret       where the caret stands in it (UTF-16), when not at its end
 ///   candidates  [{"text", "note"?}] the strip: candidates while composing,
 ///               next-word suggestions after a commit
 ///   syllables   leading readings supplied by the composing session
@@ -40,6 +41,12 @@ public final class EngineHost {
     var expandedTokens: [CandidateSelectionToken] = []
     var kanaToggle: (key: Int, output: Character, time: TimeInterval)?
     var leftContext = ""
+    /// What the delete key's stepwise swipe took, the latest last, so a step
+    /// back gives it back (EngineHost+DeleteSteps).
+    var deleteStepsTaken: [DeleteStepItem] = []
+    /// The composition's keys still left while the stepwise swipe works on a
+    /// composition, nil otherwise.
+    var deleteStepsKeys: String?
     private(set) var privateInput = false
 
     /// Learning policy is immutable for the lifetime of each session, so
@@ -166,12 +173,7 @@ public final class EngineHost {
         ChineseCandidateRanking.forgetPrefix()
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
-            if storage.isReady(for: .japanese) {
-                storage.japaneseV6Model?.batch.releaseTransientBuffers()
-            }
-            if storage.isReady(for: .chinese) {
-                storage.chineseModel?.batch.releaseTransientBuffers()
-            }
+            storage.releaseBuffers(for: .japanese)
         }
     }
 
@@ -192,20 +194,20 @@ public final class EngineHost {
 
     // MARK: Keys
 
-    public func type(_ text: String) -> String { kanaToggle = nil; return run(session.type(text)) }
-    public func backspace() -> String { kanaToggle = nil; calibrationBackspace(bulk: false); return run(session.backspace()) }
-    public func space() -> String { kanaToggle = nil; return run(session.space()) }
-    public func enter() -> String { kanaToggle = nil; return run(session.enter()) }
-    public func confirm() -> String { kanaToggle = nil; return run(session.confirmAll()) }
-    public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.insertLiteral(text)) }
+    public func type(_ text: String) -> String { kanaToggle = nil; return run(session.perform(.type(text))) }
+    public func backspace() -> String { kanaToggle = nil; calibrationBackspace(bulk: false); return run(session.perform(.backspace)) }
+    public func space() -> String { kanaToggle = nil; return run(session.perform(.space)) }
+    public func enter() -> String { kanaToggle = nil; return run(session.perform(.enter)) }
+    public func confirm() -> String { kanaToggle = nil; return run(session.perform(.confirmAll)) }
+    public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.perform(.literal(text))) }
 
     public func select(_ index: Int) -> String {
         kanaToggle = nil
         guard tokens.indices.contains(index) else { return state([]) }
-        return run(session.chooseCandidate(tokens[index]))
+        return run(session.perform(.choose(tokens[index])))
     }
 
-    public func chooseSyllable(_ syllable: String) -> String { run(session.chooseLeadingSyllable(syllable)) }
+    public func chooseSyllable(_ syllable: String) -> String { run(session.perform(.syllable(syllable))) }
 
     /// A key of the 12-key kana pad: `key` 0–9 is あ…わ, `flick` 0–4 centre,
     /// left, up, right, down. A centre tap on the same key within the toggle
@@ -222,7 +224,7 @@ public final class EngineHost {
         }
         let text = KeyboardKanaLayout.keys[key][flick]
         guard !text.isEmpty else { return state([]) }
-        let edits = session.type(text)
+        let edits = session.perform(.type(text))
         kanaToggle = flick == 0 ? (key, Character(text), now) : nil
         return run(edits)
     }
@@ -239,7 +241,7 @@ public final class EngineHost {
         kanaToggle = nil
         let marks = KeyboardKanaLayout.punctuation
         guard marks.indices.contains(flick) else { return state([]) }
-        return run(session.insertLiteral(marks[flick]))
+        return run(session.perform(.literal(marks[flick])))
     }
 
     // MARK: Sessions
@@ -316,6 +318,10 @@ public final class EngineHost {
             "preedit": session.markedText?.text ?? (session.isComposing ? session.composition : ""),
             "candidates": strip.map(Self.encode),
         ]
+        if let marked = session.markedText, session.isComposing, marked.selectedRange.length == 0,
+           marked.selectedRange.location < marked.text.utf16.count {
+            value["caret"] = marked.selectedRange.location
+        }
         if session.isComposing, session.inputTraits.language == .chinese {
             value["syllables"] = session.leadingSyllables
             if let current = session.currentLeadingSyllable { value["syllable"] = current }
