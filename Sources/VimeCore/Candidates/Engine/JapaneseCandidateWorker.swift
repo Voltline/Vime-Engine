@@ -140,6 +140,14 @@ public final class JapaneseCandidateWorker {
         private var cachedLanguage: Language = .japanese
         private var attempted = false
         private var loadCount = 0
+        /// Cleanup must never switch languages or instantiate a cold model.
+        func releaseBuffers(for language: Language) {
+            dispatchPrecondition(condition: .onQueue(JapaneseCandidateWorker.modelQueue))
+            switch language {
+            case .chinese: cachedChinese?.batch.releaseTransientBuffers()
+            case .japanese: cachedJapaneseV6?.batch.releaseTransientBuffers()
+            }
+        }
         func release() {
             dispatchPrecondition(condition: .onQueue(JapaneseCandidateWorker.modelQueue))
             setReady(nil)

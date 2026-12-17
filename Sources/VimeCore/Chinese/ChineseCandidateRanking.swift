@@ -251,7 +251,7 @@ nonisolated enum ChineseCandidateRanking {
     /// keeping the model loaded.
     static func forgetPrefix() {
         JapaneseCandidateWorker.modelQueue.async {
-            JapaneseCandidateWorker.LanguageModelStorage.shared.chineseModel?.batch.releaseTransientBuffers()
+            JapaneseCandidateWorker.LanguageModelStorage.shared.releaseBuffers(for: .chinese)
             ChineseSentenceGeneration.Storage.shared.forgetSession()
         }
     }

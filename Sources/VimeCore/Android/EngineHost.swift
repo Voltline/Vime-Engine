@@ -173,12 +173,7 @@ public final class EngineHost {
         ChineseCandidateRanking.forgetPrefix()
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
-            if storage.isReady(for: .japanese) {
-                storage.japaneseV6Model?.batch.releaseTransientBuffers()
-            }
-            if storage.isReady(for: .chinese) {
-                storage.chineseModel?.batch.releaseTransientBuffers()
-            }
+            storage.releaseBuffers(for: .japanese)
         }
     }
 
