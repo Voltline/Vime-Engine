@@ -49,7 +49,7 @@ import Foundation
         // Paced mode keeps the main queue running even if a session returns
         // synchronously. A late frame must not be credited to the next key.
         let paced = env["M4_PACED"] == "1"
-        var csv = "round,trace,operation,step,sync_us,current_us,read_us,count,rime_us,updates,changes,last_change_us,overrun_us\n"
+        var csv = "round,trace,operation,step,sync_us,current_us,read_us,count,rime_us,updates,changes,last_change_us,overrun_us,first_changes\n"
         func now() -> Double { ProcessInfo.processInfo.systemUptime }
         var snapshots = ""
         var published: Double?
@@ -70,9 +70,68 @@ import Foundation
                 CFRunLoopRunInMode(.defaultMode, 0.01, true)
             }
         }
+        if let path = env["M4_EDIT_SNAPSHOT"] {
+            guard !japanese else { throw Failure.config }
+            var result = [[String]]()
+            var committed = ""
+            session.onCommittedEdits = { batch in
+                for case .insert(let text) in batch.edits { committed += text }
+            }
+            defer { session.onCommittedEdits = nil }
+            func capture() throws {
+                try settle()
+                let marked = session.markedText
+                result.append([marked?.text ?? "", String(marked?.selectedRange.location ?? -1), committed]
+                              + session.stripPresentations.prefix(5).map { $0.text })
+            }
+            for keys in ["nihaoshijie", "jtw", "jintianwh", "pipa", "nihoa", "woaichifan"] {
+                session.reset(preservingContext: false)
+                committed = ""
+                try settle()
+                for key in keys {
+                    _ = session.type(String(key))
+                    try capture()
+                }
+                if keys == "nihaoshijie" {
+                    let text = try required(session.markedText?.text)
+                    let end = try required(text.range(of: "hao")).upperBound
+                    let offset = text.utf16.distance(from: text.startIndex, to: end)
+                    _ = try required(session.moveCaret(toPreeditOffset: offset))
+                    try capture()
+                    _ = session.backspace()
+                    try capture()
+                    _ = session.type("i")
+                    try capture()
+                    for target in ["你还", "世界"] {
+                        let token = try required(session.candidatePresentations.first { $0.text == target }?.selectionToken)
+                        _ = session.chooseCandidate(token)
+                        try capture()
+                    }
+                    guard !session.isComposing, committed == "你还世界" else { throw Failure.commit }
+                }
+            }
+            try JSONEncoder().encode(result).write(to: URL(fileURLWithPath: path))
+        }
         let rounds = Int(env["M4_ROUNDS"] ?? "") ?? 3
         guard rounds > 0 else { throw Failure.config }
+        var cpuStart = clock()
+        var wallStart = now()
+        var peak = VimeLanguageModel.footprintMB()
+        func reportModel() {
+            guard withModel else { return }
+            JapaneseCandidateWorker.modelQueue.sync {
+                let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
+                if let m = japanese ? storage.japaneseV6Model?.batch : storage.chineseModel?.batch {
+                    print("model predictions=\(m.predictions) prefix_s=\(m.prefixSeconds) scores_s=\(m.scoreSeconds) prefix_tokens=\(m.prefixTokensRun) reused=\(m.prefixesReused) row_tokens=\(m.scoreTokensRun) used=\(m.scoreTokensUsed)")
+                }
+            }
+        }
         for round in 0...rounds {
+            if round == 1 {
+                reportModel()
+                cpuStart = clock()
+                wallStart = now()
+            }
             for (name, layout, keys) in traces where env["M4_TRACE"] == nil || name == env["M4_TRACE"] {
                 session.reset(preservingContext: false)
                 if !japanese { session.setChineseLayout(layout, shuangpin: .flypy) }
@@ -81,7 +140,7 @@ import Foundation
                     for (index, key) in keys.enumerated() {
                         if deleting && !session.isComposing { break }
                         let letter = String(key)
-                        var updates = 0, changes = 0
+                        var updates = 0, changes = 0, firstChanges = 0
                         var lastChange: Double?
                         var previous: [String]?
                         if paced {
@@ -92,6 +151,7 @@ import Foundation
                                 guard let last = previous else { return }
                                 updates += 1
                                 let next = session.stripPresentations.prefix(5).map { $0.text }
+                                if next.first != last.first { firstChanges += 1 }
                                 if next != last {
                                     lastChange = timestamp
                                     changes += 1
@@ -140,12 +200,15 @@ import Foundation
                         }
                         let last = lastChange.map { String(($0 - start) * 1e6) } ?? ""
                         let op = deleting ? "delete" : "type"
-                        csv += "\(round),\(name),\(op),\(index + 1),\((sync-start)*1e6),\((ready-start)*1e6),\(read*1e6),\(count),\(core),\(updates),\(changes),\(last),\(overrun * 1e6)\n"
+                        csv += "\(round),\(name),\(op),\(index + 1),\((sync-start)*1e6),\((ready-start)*1e6),\(read*1e6),\(count),\(core),\(updates),\(changes),\(last),\(overrun * 1e6),\(firstChanges)\n"
                     }
+                    peak = max(peak, VimeLanguageModel.footprintMB())
                     guard session.isComposing != deleting else { throw Failure.composition }
                 }
             }
         }
+        print("warm cpu_s=\(Double(clock() - cpuStart) / Double(CLOCKS_PER_SEC)) wall_s=\(now() - wallStart) max_sampled_mib=\(peak)")
+        reportModel()
         if withModel {
             let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
             guard japanese ? storage.japaneseModelVersion != nil : storage.chineseModelVersion != nil
