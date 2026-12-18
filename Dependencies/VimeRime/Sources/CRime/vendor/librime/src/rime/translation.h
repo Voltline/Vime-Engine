@@ -124,8 +124,6 @@ class DistinctTranslation : public CacheTranslation {
   virtual bool Next();
 
  protected:
-  bool AlreadyHas(const string& text) const;
-
   set<string> candidate_set_;
 };
 

@@ -42,6 +42,26 @@ final class RimeSmokeTests: XCTestCase {
         XCTAssertNil(snapshot(session).commit, "a commit is taken once")
     }
 
+    func testTraditionalConversionPreservesDistinctMenuAndSelection() throws {
+        for option in ["traditionalization", "traditionalization_tw"] {
+            let id = vime_rime_create_session()
+            defer { vime_rime_destroy_session(id) }
+            XCTAssertTrue(vime_rime_select_schema(id, "vime_pinyin"))
+            vime_rime_set_option(id, option, true)
+            type("xuexi", into: id)
+            let prefix = snapshot(id).candidates
+            var raw = vime_rime_snapshot(id, 300)
+            defer { vime_rime_snapshot_free(&raw) }
+            let words = (0..<Int(raw.candidateCount)).map { String(cString: raw.candidates[$0].text) }
+            XCTAssertEqual(Array(words.prefix(prefix.count)), prefix)
+            XCTAssertEqual(Set(words.map { Data($0.utf8) }).count, words.count)
+            let index = try XCTUnwrap(words.firstIndex(of: "學習"))
+            XCTAssertEqual(raw.candidates[index].genuine.map { String(cString: $0) }, "学习")
+            XCTAssertTrue(vime_rime_select_candidate(id, index))
+            XCTAssertEqual(snapshot(id).commit, "學習")
+        }
+    }
+
     func testSentencePreeditAcrossInlineStorageBoundary() throws {
         let session = vime_rime_create_session()
         defer { vime_rime_destroy_session(session) }

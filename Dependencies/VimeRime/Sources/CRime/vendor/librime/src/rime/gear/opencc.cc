@@ -57,21 +57,21 @@ bool Opencc::ConvertWord(const string& text, vector<string>* forms) {
         // There is no exact match, but still need to convert partially
         // matched in a chain conversion. Here apply default (max. seg.)
         // match to get the most probable conversion result
-        std::ostringstream buffer;
+        string converted_word;
         for (const char* wstr = original_word.c_str(); *wstr != '\0';) {
           opencc::Optional<const opencc::DictEntry*> matched =
               dict->MatchPrefix(wstr);
           size_t matched_length;
           if (matched.IsNull()) {
             matched_length = opencc::UTF8Util::NextCharLength(wstr);
-            buffer << opencc::UTF8Util::FromSubstr(wstr, matched_length);
+            converted_word.append(wstr, matched_length);
           } else {
             matched_length = matched.Get()->KeyLength();
-            buffer << matched.Get()->GetDefault();
+            converted_word.append(matched.Get()->GetDefault());
           }
           wstr += matched_length;
         }
-        const string& converted_word = buffer.str();
+
         // Even if current dictionary doesn't convert the word
         // (converted_word == original_word), we still need to keep it for
         // subsequent dicts in the chain. e.g. s2t.json expands 里 to 里 and

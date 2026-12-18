@@ -8,6 +8,8 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 
 | 上游位置 | Vime 保留的行为 | 验证重点 |
 |---|---|---|
+| translation.cc、translation.h | [译码候选单次查重](../Research/CandidatePipeline.md)，保留首次出现的顺序 | 首次推进时登记首项，之后用插入结果跳过重复项。核对脚本和表码译码器，过滤前的文字须保持稳定 |
+| gear/opencc.cc | 未整词命中时直接追加前缀转换结果，保留后续词典与整句回退 | 复测两套繁体方案、原文、候选顺序与上屏，见 RimeSmokeTests。转换后的同文合并仍由 Uniquifier 处理 |
 | gear/uniquifier.cc | [按位置索引同文候选](../Research/HomophoneExpansion.md)，保留首次匹配和原有合并逻辑 | Menu 只追加，已发布位置的文字须保持稳定。若引入重排、删除或原地改字，先失效索引。复测 T9Tests 的 8、384 项边界及深页上屏 |
 | gear/memory.cc | 学习过滤回调 | 禁学词、隐私会话、普通学习 |
 | gear/script_translator.cc、script_translator.h | 纠错排序、整句学习条件。vime_t9 用候选读音显示未上屏输入，不受 spelling_hints 限制。九键在原简拼限制后仅保留能组成完整路径的边，断路回到原图。Apple 和显式启用 VIME_RIME_USE_DISPATCH 的 Swift Android 构建按拼读宽度调度组句系统词查询，独立 NDK 构建保持串行。GetPreeditString 依 DFS 深度保存回溯长度，8 个音节以内用局部数组，超过后按匹配音节数分配 | 混拼、合理原输入、重启后用户词。T9Tests 用 8 和 64 音节配置检查长串输入、退格和选词，其他方案沿用原提示上限。核对系统词典并发只读、用户词串行、每行单写及 Poet 汇合顺序。RimeSmokeTests 覆盖 8、9 音节边界退格、重输和上屏 |

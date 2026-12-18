@@ -194,16 +194,15 @@ DistinctTranslation::DistinctTranslation(an<Translation> translation)
 bool DistinctTranslation::Next() {
   if (exhausted())
     return false;
-  candidate_set_.insert(Peek()->text());
+  // Seed the first item on the first advance. Later items were recorded
+  // by the loop that found them, so each text needs only one set lookup.
+  if (candidate_set_.empty())
+    candidate_set_.insert(Peek()->text());
   do {
     CacheTranslation::Next();
   } while (!exhausted() &&
-           AlreadyHas(Peek()->text()));  // skip duplicate candidates
+           !candidate_set_.insert(Peek()->text()).second);
   return true;
-}
-
-bool DistinctTranslation::AlreadyHas(const string& text) const {
-  return candidate_set_.find(text) != candidate_set_.end();
 }
 
 // PrefetchTranslation
