@@ -83,6 +83,19 @@ final class T9Tests: XCTestCase {
         XCTAssertEqual(snapshot(session).candidates.first?.text, "静态")
     }
 
+    func testDisconnectedLeanGraphStillBuildsSentences() {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        // 5 has only j/k/l. This prefix requires abbreviations before
+        // the last four digits, so the full graph must remain available.
+        type("55564426744543", into: session)
+        var raw = vime_rime_snapshot(session, 60)
+        defer { vime_rime_snapshot_free(&raw) }
+        XCTAssertTrue((0..<Int(raw.candidateCount)).contains {
+            raw.candidates[$0].coversInput && raw.candidates[$0].sentence
+        })
+    }
+
     func testPickedSyllableNarrowsTheReading() {
         let session = session()
         defer { vime_rime_destroy_session(session) }

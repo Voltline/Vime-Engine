@@ -47,8 +47,9 @@ class ScriptTranslator : public Translator,
 
   // options
   int max_homophones() const { return max_homophones_; }
+  bool nine_key() const { return nine_key_; }
   bool should_spell(size_t syllables) const {
-    return spelling_required_ ||
+    return nine_key_ ||
            (spelling_hints_ >= 0 && syllables <= static_cast<size_t>(spelling_hints_));
   }
   bool always_show_comments() const { return always_show_comments_; }
@@ -68,7 +69,7 @@ class ScriptTranslator : public Translator,
   int max_word_length_ = 0;
   int core_word_length_ = 0;
   int sentence_abbreviation_cutoff_ = 0;
-  bool spelling_required_ = false;
+  bool nine_key_ = false;
   bool always_show_comments_ = false;
   bool enable_correction_ = false;
   bool enable_word_completion_ = false;

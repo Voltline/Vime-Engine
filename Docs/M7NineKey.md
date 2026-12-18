@@ -56,3 +56,35 @@ swift test --package-path Dependencies/VimeRime --filter T9Tests.testLongReading
 ```
 
 客户端仍需分别更新 SwiftPM 锁定版本和 Android AAR 才能使用修复。恢复 M7 时先核对真机长输入显示和选词，再决定是否继续简拼实验。
+
+## 2026-12-18 · P0、P1 九键查词和编辑
+
+基线为 Vime-Engine dev 93aebf2，iOS dev 88d6e134 的 RimeData.bundle。只在引擎实验分支验证。以下参考用于理解设计，未引入第三方代码、词典或运行依赖。
+
+|方向|参考和取舍|本次结果|
+|---|---|---|
+|P0 双音节索引|[青简的词典前缀搜索](https://github.com/qingjian-team/qingjian/blob/402a71c8e2ef88c5dec18d4c0f98471f2899be5d/crates/qingjian-core/src/sentence/viterbi/lattice.rs)提示先降低未命中开销。Rime 的第二层已经是有序子节点，可直接按音节对定位。|在 vime_t9 创建主词典索引，Access 和 Walk 共用。每格存从 1 起的序号，0 表示缺失。没有词条但还有子节点的前缀保留。414 个音节约 335 KiB / Dictionary。超过 512 个音节、重复键或键越界时走原查找。用户词和扩展词包不变。|
+|P0 跨键缓存|[青简的区间缓存](https://github.com/qingjian-team/qingjian/blob/402a71c8e2ef88c5dec18d4c0f98471f2899be5d/crates/qingjian-core/src/sentence/span/cache.rs)按拼写模式复用词图格子。Rime 的路径还依赖音节终点、类型、可信度和输入边界。|仅做隔离实验。在同一词典映射内按起点保存静态匹配，逐项验证读过的图，触及末尾则放弃保存。前 32 个起点各一格，限制匹配数。相比仅索引版，四项累计中位数改善约 0.5%–2.3%，留出组输入 P95 从 3.219 升至 3.352 ms。收益不足以承担复制和失效成本，不接入。|
+|P1 音节图|[青简的九键图](https://github.com/qingjian-team/qingjian/blob/402a71c8e2ef88c5dec18d4c0f98471f2899be5d/crates/qingjian-core/src/nine_key/lattice.rs)区分可达路径与完整拼写。Vime 保留原有简拼、混拼及候选评分。|只在已有的精简组句图上，从末尾逆推可达性，再从首位向前复制有效边。精简图不通直接用完整图。原方案 10 键门槛和末 4 键简拼不变。与仅索引版交错六对，留出组输入、退格累计均六次更快，中位数分别从 121.455 降至 114.997、99.422 降至 93.867 ms。主组未见稳定增益。|
+|P1 退格撤销|[Xime 的分段撤销](https://github.com/ximeiorg/Xime/blob/64fe88377ce703f852bdf9ff3913c02cf14aee3b/app/src/main/jni/librime-t9/src/t9_undo_model.h)区分锁定、尾部消费和选词。Vime 已将锁定编码在原始输入中。|在 Rime 串行队列对当前输入判断末段锁定，沿用已有分段模型。输入 64426 后选 ni，连退四次，原版留下 ni，逐次等待则回到 64。修复后两者均回到 64。中间光标、已转换汉字前缀、仍有尾数时交回 Rime。之前已上屏的选词不跨段撤回。|
+
+### 复测方法
+
+按 [M4 测量流程](M4FirstRun.md) 用相同版本的 Tools/M4/Latency.swift 链接两份 Release 引擎，设置 VIME_RIME_DATA 和 VIME_M4_CSV。M7_NINE_SET=primary 仅跑 24 条九键轨迹，held 跑额外 16 条。保持原 M4 开关语义。设置 M4_ROUNDS=1 和 M4_SNAPSHOT 比较两轮逐键预编辑、光标和有序候选。计时关闭快照和模型，交替先后顺序启动六对进程，每进程预热一轮后计四轮。表中累计为每轮均值的跨进程中位数，P95 为单键跨进程 P95 中位数，单位均为毫秒。Mac arm64 结果不代表手机端耗时。
+
+|无模型|累计基线 → 实验|降幅|单键 P95 基线 → 实验|累计更快的进程对|
+|---|---:|---:|---:|---:|
+|主组输入|164.056 → 153.498|6.4%|2.129 → 1.859|5/6|
+|主组退格|155.286 → 147.015|5.3%|2.087 → 1.821|5/6|
+|留出组输入|133.851 → 117.315|12.4%|3.351 → 3.157|6/6|
+|留出组退格|109.248 → 96.782|11.4%|3.204 → 2.956|6/6|
+
+两组分别 1,168 和 480 帧，预编辑、光标与候选栏文本顺序一致。另用临时驱动比较原始输入、候选及其属性、选词和提交。学习关/开的编辑场景分别 586/582 个状态，学习记录一致。短串压力回放分别 2,360/2,350 个状态，另有 1,000 组 9–31 键输入、部分选词和退格合计 2,950 个状态，均与基线一致。快速连退是单独验证的故障修复。
+
+设置 VIME_RIME_DATA 和 M4_MODEL_BUNDLE 后运行 swift test --disable-automatic-resolution -j 4，VimeCore 26 项通过。独立 CRime 优化构建运行 35 项，32 项通过、3 项可选诊断跳过。新增 T9Tests.testDisconnectedLeanGraphStillBuildsSentences、NineKeyPinyinTests.testUndoOnlyTrailingPick 和 testQueuedBackspacesUndoPick。
+
+### 模型发布时序
+
+设置 M7_NINE_SET=model、M4_PACED=1、M4_MODEL_BUNDLE、M4_ROUNDS=1 和 M4_SNAPSHOT。三条轨迹逐键输入和退格，共两轮 120 步。每步取首次可选和下一键前的候选，共 240 次采样。普通键间隔 40 ms，输入最后一键后停 400 ms。首批若超过间隔则立即进入下一步。
+
+最终构建交错跑三对。首选、光标、预编辑全部一致。两对只在冷启动首轮输入 64 时出现次选排序差异，首批和下一键前均有差异，候选集合相同。两次实验版首次可选分别为 62.15 和 63.00 ms，顺序与无模型相同。基线分别为 56.33 和 5.37 ms。第三对实验版 4.30 ms、基线 5.39 ms，240 次快照完全一致。三对的第二轮均一致。该现象符合 ChineseCandidateRanking.window 的 60 ms 时限，但无法据此确定模型冷启动耗时的变化来自哪一层。未调整模型、发布窗口、纠错或排名权重。下一步在同设备分别测冷、热启动，记录模型就绪与首批发布时间，再评估接入。

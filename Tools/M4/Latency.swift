@@ -20,7 +20,8 @@ import Foundation
             ("flypy", .shuangpin, "nihcuijp")
         ]
         // Keep the standard M4 set unchanged unless the extended T9 run is requested.
-        if !japanese, env["M4_NINE_SET"] == "1", let index = traces.firstIndex(where: { $0.0 == "nine" }) {
+        let nineSet = japanese ? nil : env["M7_NINE_SET"]
+        if !japanese, env["M4_NINE_SET"] == "1" || nineSet == "primary", let index = traces.firstIndex(where: { $0.0 == "nine" }) {
             let inputs = [
                 "64426744543", "54684268426749436426", "969426478", "887484826",
                 "646484267426498", "92674264426", "9262674845426", "94394364",
@@ -32,6 +33,27 @@ import Foundation
             traces.replaceSubrange(index...index, with: inputs.enumerated().map {
                 (String(format: "n%02d", $0.offset), .nineKey, $0.element)
             })
+        }
+        if let nineSet {
+            switch nineSet {
+            case "primary":
+                traces = traces.filter { $0.1 == .nineKey }
+            case "model":
+                traces = [
+                    ("short9", .nineKey, "64426"),
+                    ("long9", .nineKey, "546842694298784242326"),
+                    ("mix9", .nineKey, "7464")
+                ]
+            case "held":
+                let held = [
+                    "64", "94", "742", "7464", "9464", "266", "526", "5468",
+                    "926426", "94296", "9466426", "526742626", "64684269426", "9642624474326",
+                    "546842694298784242326", "94686649663694675429426"
+                ]
+                traces = held.enumerated().map { ("h" + String($0.offset), .nineKey, $0.element) }
+            default:
+                throw Failure.config
+            }
         }
         let session: any KeyboardInputSession
         #if canImport(VimeNative)
@@ -210,6 +232,11 @@ import Foundation
                             let end = start + (pause ? 0.400 : 0.040)
                             overrun = max(0, now() - end)
                             pump(until: end)
+                            if nineSet == "model", env["M4_SNAPSHOT"] != nil {
+                                // Pair each first publication with the order just before the next key.
+                                let settled = session.stripPresentations.map { $0.text }
+                                snapshots += try JSONEncoder().encode(settled).base64EncodedString() + "\n"
+                            }
                             previous = nil
                         }
                         let last = lastChange.map { String(($0 - start) * 1e6) } ?? ""

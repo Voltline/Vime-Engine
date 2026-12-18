@@ -487,7 +487,15 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
                 }
                 _ = vime_rime_process_key(session, Int32(scalar.value), 0)
             }
-        case .backspace: _ = vime_rime_process_key(session, 0xFF08, 0)
+        case .backspace:
+            // Resolve the lock against the worker's current composition. A
+            // preceding delete may still be waiting for UI delivery.
+            if layoutSchema == Self.nineKeySchema, vime_rime_is_composing(session),
+               let restored = NineKeyPinyin.undoPick(in: Self.snapshot(session, limit: 0).0) {
+                _ = vime_rime_set_input(session, restored)
+            } else {
+                _ = vime_rime_process_key(session, 0xFF08, 0)
+            }
         case .select(let index):
             if shown.indices.contains(index) { select(shown: shown[index]) }
             else if index >= shown.count { selectSplit(index - shown.count) }

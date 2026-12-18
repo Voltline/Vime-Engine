@@ -70,6 +70,7 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
   bool Exists() const;
   RIME_DLL bool Remove();
   RIME_DLL bool Load();
+  void EnablePairIndex();
 
   RIME_DLL an<DictEntryCollector> Lookup(
       const SyllableGraph& syllable_graph,
@@ -100,6 +101,7 @@ class Dictionary : public Class<Dictionary, const Ticket&> {
   string name_;
   vector<string> packs_;
   vector<of<Table>> tables_;
+  vector<uint16_t> pair_index_;
   an<Prism> prism_;
 };
 

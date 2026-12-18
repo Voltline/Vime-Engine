@@ -244,9 +244,10 @@ static void lookup_table(Table* table,
                          const SyllableGraph& syllable_graph,
                          size_t start_pos,
                          bool predict_word,
-                         double initial_credibility) {
+                         double initial_credibility,
+                         const uint16_t* pairs) {
   TableQueryResult result;
-  if (!table->Query(syllable_graph, start_pos, &result)) {
+  if (!table->Query(syllable_graph, start_pos, &result, pairs)) {
     return;
   }
   // copy result
@@ -285,7 +286,9 @@ an<DictEntryCollector> Dictionary::Lookup(const SyllableGraph& syllable_graph,
     if (!table->IsOpen())
       continue;
     lookup_table(table.get(), collector.get(), syllable_graph, start_pos,
-                 predict_word, initial_credibility);
+                 predict_word, initial_credibility,
+                 table == primary_table() && !pair_index_.empty()
+                     ? pair_index_.data() : nullptr);
   }
   // for each group of equal code length, sort it and filter words.
   // prune empty iters upfront because it is assumed that each
@@ -392,7 +395,13 @@ bool Dictionary::Remove() {
   return true;
 }
 
+void Dictionary::EnablePairIndex() {
+  if (loaded() && pair_index_.empty())
+    pair_index_ = primary_table()->BuildPairIndex();
+}
+
 bool Dictionary::Load() {
+  pair_index_.clear();
   LOG(INFO) << "loading dictionary '" << name_ << "'.";
   if (tables_.empty()) {
     LOG(ERROR) << "Cannot load dictionary '" << name_

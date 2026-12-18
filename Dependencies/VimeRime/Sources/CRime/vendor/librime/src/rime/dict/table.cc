@@ -149,6 +149,40 @@ static table::TrunkIndexNode* find_node(table::TrunkIndexNode* first,
   return it == last || key < it->key ? last : it;
 }
 
+// Vime: the ambiguous second syllable is probed many times per key.
+// Store one-based child ordinals, including prefixes with no word of
+// their own. Zero means absent. Bound the optional index to 512 KiB.
+vector<uint16_t> Table::BuildPairIndex() const {
+  if (!index_ || index_->size > 512)
+    return {};
+  const size_t width = index_->size;
+  vector<uint16_t> pairs(width * width);
+  for (size_t i = 0; i < width; ++i) {
+    const auto& next = index_->at[i].next_level;
+    if (!next)
+      continue;
+    const auto& trunk = next->trunk();
+    if (trunk.size > width)
+      return {};
+    for (size_t j = 0; j < trunk.size; ++j) {
+      const auto key = static_cast<size_t>(trunk.at[j].key);
+      if (key >= width || pairs[i * width + key])
+        return {};
+      pairs[i * width + key] = static_cast<uint16_t>(j + 1);
+    }
+  }
+  return pairs;
+}
+
+inline table::TrunkIndexNode* TableQuery::Find(table::TrunkIndex* index,
+                                              SyllableId id) const {
+  if (level_ == 1 && pairs_ && static_cast<size_t>(id) < lv1_index_->size) {
+    const auto slot = pairs_[index_code_.front() * lv1_index_->size + id];
+    return slot ? &index->at[slot - 1] : index->end();
+  }
+  return find_node(index->begin(), index->end(), id);
+}
+
 bool TableQuery::Walk(SyllableId syllable_id) {
   if (level_ == 0) {
     if (!lv1_index_ || syllable_id < 0 ||
@@ -161,7 +195,7 @@ bool TableQuery::Walk(SyllableId syllable_id) {
   } else if (level_ == 1) {
     if (!lv2_index_)
       return false;
-    auto node = find_node(lv2_index_->begin(), lv2_index_->end(), syllable_id);
+    auto node = Find(lv2_index_, syllable_id);
     if (node == lv2_index_->end())
       return false;
     if (!node->next_level)
@@ -203,7 +237,7 @@ TableAccessor TableQuery::Access(SyllableId syllable_id,
     auto index = (level_ == 1) ? lv2_index_ : lv3_index_;
     if (!index)
       return TableAccessor();
-    auto node = find_node(index->begin(), index->end(), syllable_id);
+    auto node = Find(index, syllable_id);
     if (node == index->end())
       return TableAccessor();
     return TableAccessor(add_syllable(index_code_, syllable_id), &node->entries,
@@ -571,12 +605,13 @@ const double kPenaltyForAmbiguousSyllable = -2.995732274;
 
 bool Table::Query(const SyllableGraph& syll_graph,
                   size_t start_pos,
-                  TableQueryResult* result) {
+                  TableQueryResult* result,
+                  const uint16_t* pairs) {
   if (!result || !index_ || start_pos >= syll_graph.interpreted_length)
     return false;
   result->clear();
   std::queue<pair<size_t, TableQuery>> q;
-  TableQuery initial_state(index_);
+  TableQuery initial_state(index_, pairs);
   q.push({start_pos, initial_state});
   while (!q.empty()) {
     size_t current_pos = q.front().first;

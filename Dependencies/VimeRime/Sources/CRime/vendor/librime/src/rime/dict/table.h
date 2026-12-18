@@ -136,7 +136,8 @@ struct SyllableGraph;
 
 class TableQuery {
  public:
-  TableQuery(table::Index* index) : lv1_index_(index) { Reset(); }
+  TableQuery(table::Index* index, const uint16_t* pairs = nullptr)
+      : lv1_index_(index), pairs_(pairs) { Reset(); }
 
   TableAccessor Access(SyllableId syllable_id,
                        double credibility = 0.0,
@@ -176,9 +177,11 @@ class TableQuery {
   vector<size_t> last_pos_;
 
  private:
+  table::TrunkIndexNode* Find(table::TrunkIndex* index, SyllableId id) const;
   bool Walk(SyllableId syllable_id);
 
   table::HeadIndex* lv1_index_ = nullptr;
+  const uint16_t* pairs_;
   table::TrunkIndex* lv2_index_ = nullptr;
   table::TrunkIndex* lv3_index_ = nullptr;
   table::TailIndex* lv4_index_ = nullptr;
@@ -200,9 +203,11 @@ class Table : public MappedFile {
   RIME_DLL string GetSyllableById(int syllable_id);
   RIME_DLL TableAccessor QueryWords(int syllable_id);
   RIME_DLL TableAccessor QueryPhrases(const Code& code);
+  vector<uint16_t> BuildPairIndex() const;
   RIME_DLL bool Query(const SyllableGraph& syll_graph,
                       size_t start_pos,
-                      TableQueryResult* result);
+                      TableQueryResult* result,
+                      const uint16_t* pairs = nullptr);
   RIME_DLL string GetEntryText(const table::Entry& entry);
 
   uint32_t dict_file_checksum() const;

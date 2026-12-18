@@ -201,7 +201,9 @@ ScriptTranslator::ScriptTranslator(const Ticket& ticket)
     return;
   if (Config* config = engine_->schema()->config()) {
     // Nine-key preedit needs the spelling itself, not an optional annotation.
-    spelling_required_ = engine_->schema()->schema_id() == "vime_t9";
+    nine_key_ = engine_->schema()->schema_id() == "vime_t9";
+    if (nine_key_ && dict_)
+      dict_->EnablePairIndex();
     config->GetInt(name_space_ + "/spelling_hints", &spelling_hints_);
     config->GetInt(name_space_ + "/max_word_length", &max_word_length_);
     config->GetInt(name_space_ + "/core_word_length", &core_word_length_);
@@ -788,12 +790,49 @@ const SyllableGraph& ScriptTranslation::SentenceGraph(bool full) {
   lean.vertices = graph.vertices;
   lean.edges.clear();
   lean.indices.clear();
-  for (const auto& start : graph.edges)
-    for (const auto& end : start.second)
-      for (const auto& spelling : end.second)
-        if (spelling.second.type != kAbbreviation ||
-            start.first + kAbbreviatedTail >= graph.interpreted_length)
+  // Vime: after dropping abbreviations, a disconnected first pass
+  // cannot make a sentence. Keep only edges on a complete path.
+  const auto length = graph.interpreted_length;
+  const bool prune = translator_->nine_key();
+  vector<bool> reaches_end, reachable;
+  auto allowed = [&](size_t start, const auto& spelling) {
+    return spelling.second.type != kAbbreviation ||
+           start + kAbbreviatedTail >= length;
+  };
+  if (prune) {
+    reaches_end.resize(length + 1);
+    reachable.resize(length + 1);
+    reaches_end[length] = true;
+    for (const auto& start : boost::adaptors::reverse(graph.edges)) {
+      for (const auto& end : start.second) {
+        if (end.first > length || !reaches_end[end.first])
+          continue;
+        if (std::any_of(end.second.begin(), end.second.end(),
+                        [&](const auto& s) { return allowed(start.first, s); })) {
+          reaches_end[start.first] = true;
+          break;
+        }
+      }
+    }
+    if (!reaches_end[0])
+      return graph;
+    reachable[0] = true;
+  }
+  for (const auto& start : graph.edges) {
+    if (prune && (start.first >= length || !reachable[start.first]))
+      continue;
+    for (const auto& end : start.second) {
+      if (prune && (end.first > length || !reaches_end[end.first]))
+        continue;
+      for (const auto& spelling : end.second) {
+        if (allowed(start.first, spelling)) {
           lean.edges[start.first][end.first].insert(spelling);
+          if (prune)
+            reachable[end.first] = true;
+        }
+      }
+    }
+  }
   for (const auto& start : lean.edges)  // Syllabifier::Transpose
     for (const auto& end : boost::adaptors::reverse(start.second))
       for (const auto& spelling : end.second)

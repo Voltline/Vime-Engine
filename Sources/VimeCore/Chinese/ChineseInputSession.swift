@@ -438,12 +438,6 @@ public final class ChineseInputSession: KeyboardInputSession {
             if before != "'", at > 0, at <= cased.count { cased.remove(at: cased.index(cased.startIndex, offsetBy: at - 1)) }
             return run(.backspace)
         }
-        // A picked syllable with nothing after it goes back to its digits.
-        if nineKey, isComposing, echo.isEmpty, candidatesAreCurrent, open.chosen.isEmpty,
-           let input = NineKeyPinyin.unpickingLast(state.input) {
-            enqueue(.setInput(input))
-            return []
-        }
         if isComposing { enqueue(.backspace); return [] }
         let edits = settle()
         if isComposing { enqueue(.backspace); return edits }

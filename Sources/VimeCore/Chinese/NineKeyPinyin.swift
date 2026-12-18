@@ -168,12 +168,19 @@ nonisolated enum NineKeyPinyin {
         return pieces.joined(separator: "'") + (rest.isEmpty && index == segments.count - 1 ? "'" : "")
     }
 
-    /// `input` with its last picked syllable typed again as digits, when
-    /// nothing but breaks follows it; nil otherwise.
+    /// A middle caret or a converted prefix belongs to Rime. Replacing
+    /// the whole input there would also undo the user's selection.
+    static func undoPick(in state: RimeState) -> String? {
+        guard state.caret == nil, state.preedit.first?.isASCII == true else { return nil }
+        return unpickingLast(state.input)
+    }
+
+    /// Restore just the last lock, leaving earlier locks and breaks intact.
     static func unpickingLast(_ input: String) -> String? {
         var trimmed = Substring(input)
         while trimmed.last == "'" { trimmed = trimmed.dropLast() }
-        guard let last = trimmed.last, !isDigit(last), case .letters(let letters)? = segments(input).last else { return nil }
+        guard let last = trimmed.last, !isDigit(last), case .letters(let letters)? = segments(input).last,
+              letters.allSatisfy({ digit(for: $0) != nil }) else { return nil }
         return String(trimmed.dropLast(letters.count)) + digits(for: letters)
     }
 
