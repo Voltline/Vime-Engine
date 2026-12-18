@@ -19,10 +19,12 @@ import CryptoKit
         precondition(loaded)
         let map = Dictionary(uniqueKeysWithValues: zip("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999"))
         let lines = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8).split(separator: "\n")
+        let pairs = lines.count > 24
         func now() -> Double { ProcessInfo.processInfo.systemUptime }
         for (id, line) in (["nihao nihap 你好"] + lines.map(String.init)).enumerated() {
             let fields = line.split(separator: " ").map(String.init)
             for nine in [false,true] {
+                if id > 24 && nine { continue }
                 for typo in [false,true] {
                     session.reset(preservingContext: false)
                     session.setChineseLayout(nine ? .nineKey : .fullPinyin, shuangpin: .flypy)
@@ -56,7 +58,8 @@ import CryptoKit
                     }
                     let final = session.stripPresentations
                     var selected = -1
-                    if let index = final.prefix(5).firstIndex(where: { $0.source == .typoCorrection }) {
+                    let corrections = final.prefix(5).indices.filter { final[$0].source == .typoCorrection }
+                    if let index = pairs ? corrections.last : corrections.first {
                         let candidate = final[index]
                         let token = candidate.selectionToken!
                         precondition(token.index == index)

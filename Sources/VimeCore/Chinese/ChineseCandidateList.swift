@@ -15,12 +15,28 @@ nonisolated enum ChineseCandidateList {
 
     /// On the same Rime snapshot, a new pause result can enter third
     /// without moving the second word. Keep promotions of visible words,
-    /// lead changes and multi-result insertions in their ranked order.
+    /// lead changes and the strongest of two corrections in their ranked order.
     static func stabilizePauseUpdate(_ next: inout [Slot], previous: [Slot],
                                      wasVisible: (Slot) -> Bool) {
         guard next.count >= 3, previous.count >= 2,
-              next[0] == previous[0], case .rime = next[0],
-              next[2] == previous[1], case .rime = next[2] else { return }
+              next[0] == previous[0], case .rime = next[0] else { return }
+        // Two new corrections would push both retained words two places.
+        // Leave the stronger one second and keep both in the first five.
+        if next.count >= 5, previous.count >= 3,
+           case .correction = next[1], case .correction = next[2],
+           case .rime = next[3], case .rime = next[4] {
+            let inserted = next[3] == previous[1] && next[4] == previous[2]
+                && !wasVisible(next[1]) && !wasVisible(next[2])
+            // A later refresh of the same slots must not undo the placement.
+            let retained = previous.count >= 5 && next[1] == previous[1] && next[2] == previous[4]
+                && next[3] == previous[2] && next[4] == previous[3]
+            if inserted || retained {
+                next.swapAt(2, 3)
+                next.swapAt(3, 4)
+            }
+            return
+        }
+        guard next[2] == previous[1], case .rime = next[2] else { return }
         switch next[1] {
         case .correction, .generated:
             if !wasVisible(next[1]) { next.swapAt(1, 2) }

@@ -30,12 +30,20 @@ objects=()
 for obj in "$out"/*.o; do
     if [[ "$obj" != "$out/VimeCore.o" ]]; then objects+=("$obj"); fi
 done
-if [[ ${2:-pilot} == motion ]]; then
+if [[ ${2:-pilot} == motion || ${2:-pilot} == pairs ]]; then
     swiftc -O -parse-as-library -I "$tmp" -I "$out" "${flags[@]}" Tools/M7/Motion.swift \
         "$tmp/core.o" "${objects[@]}" -lc++ -o "$tmp/Motion"
     cat Tools/M7/publish.txt Tools/M7/motion-extra.txt > "$tmp/inputs"
+    if [[ $2 == pairs ]]; then
+        cat Tools/M7/pairs.txt >> "$tmp/inputs"
+        for pair in 1 0; do
+            M7_MODE=B M7_STEADY=1 M7_PAIR=$pair "$tmp/Motion" "$tmp/inputs" > "$results/$pair.jsonl"
+        done
+        python3 Tools/M7/motion.py "$results/0.jsonl" "$results/1.jsonl" --pairs
+        exit 0
+    fi
     for steady in 0 1; do
-        M7_MODE=B M7_STEADY=$steady "$tmp/Motion" "$tmp/inputs" > "$results/$steady.jsonl"
+        M7_MODE=B M7_PAIR=0 M7_STEADY=$steady "$tmp/Motion" "$tmp/inputs" > "$results/$steady.jsonl"
     done
     python3 Tools/M7/motion.py "$results/0.jsonl" "$results/1.jsonl"
     exit 0

@@ -15,6 +15,9 @@ def overlay(name, changes):
         text = text.replace(anchor, addition)
     (out / name).write_text(text)
 
+overlay("ChineseCandidateList.swift", [
+    ("if next.count >= 5, previous.count >= 3,", 'if ProcessInfo.processInfo.environment["M7_PAIR"] != "0", next.count >= 5, previous.count >= 3,')
+])
 overlay("ChineseCandidateRanking.swift", [
     ("func slots(_ candidates: [RimeCandidate],", "func slots(_ candidates: [RimeCandidate], candidateLimit: Int = candidateLimit,")
 ])
