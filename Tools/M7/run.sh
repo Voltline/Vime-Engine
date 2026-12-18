@@ -30,6 +30,16 @@ objects=()
 for obj in "$out"/*.o; do
     if [[ "$obj" != "$out/VimeCore.o" ]]; then objects+=("$obj"); fi
 done
+if [[ ${2:-pilot} == publication ]]; then
+    for source in Start Publish; do
+        swiftc -O -parse-as-library -I "$tmp" -I "$out" "${flags[@]}" "Tools/M7/$source.swift" \
+            "$tmp/core.o" "${objects[@]}" -lc++ -o "$tmp/$source"
+    done
+    bash Tools/M7/start.sh "$tmp/Start" "$results"
+    M7_MODE=B "$tmp/Publish" Tools/M7/publish.txt > "$results/publish.jsonl"
+    python3 Tools/M7/publication.py "$results"
+    exit 0
+fi
 if [[ ${2:-pilot} == stress ]]; then
     for source in Context Pilot; do
         swiftc -O -parse-as-library -I "$tmp" -I "$out" "${flags[@]}" "Tools/M7/$source.swift" \

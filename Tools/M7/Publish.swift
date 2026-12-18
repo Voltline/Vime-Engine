@@ -1,0 +1,60 @@
+import Foundation
+@testable import VimeCore
+
+@main @MainActor struct Publish {
+    static func main() throws {
+        let env = ProcessInfo.processInfo.environment
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = URL(fileURLWithPath: env["VIME_RIME_DATA"]!)
+        let session = ChineseInputSession(engine: RimeEngine(data: data, userDirectory: root, permitsLearning: false))
+        typealias Worker = JapaneseCandidateWorker
+        Worker.LanguageModelStorage.testBundle = Bundle(path: env["M4_MODEL_BUNDLE"]!)!
+        session.updateIntelligence(ranking: .engine, suggestionsEnabled: false)
+        session.setChineseLanguageModel(true)
+        let storage = Worker.LanguageModelStorage.shared
+        let loaded = Worker.modelQueue.sync { storage.chineseModel != nil }
+        precondition(loaded)
+        let map = Dictionary(uniqueKeysWithValues: zip("abcdefghijklmnopqrstuvwxyz", "22233344455566677778889999"))
+        let lines = try String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8).split(separator: "\n")
+        func now() -> Double { ProcessInfo.processInfo.systemUptime }
+        for (id, line) in (["nihao nihap 你好"] + lines.map(String.init)).enumerated() {
+            let fields = line.split(separator: " ").map(String.init)
+            for nine in [false,true] {
+                for typo in [false,true] {
+                    session.reset(preservingContext: false)
+                    session.setChineseLayout(nine ? .nineKey : .fullPinyin, shuangpin: .flypy)
+                    let letters = fields[typo ? 1 : 0]
+                    let input = nine ? String(letters.map { map[$0]! }) : letters
+                    var frames = [[String]]()
+                    var times = [Double]()
+                    let t = now()
+                    func sample() {
+                        guard session.candidatesAreCurrent else { return }
+                        let list = session.stripPresentations.prefix(5).map { $0.text }
+                        if !list.isEmpty && list != frames.last {
+                            frames.append(list)
+                            times.append((now() - t) * 1000)
+                        }
+                    }
+                    session.onCandidatesChange = { sample() }
+                    let edits = session.type(input)
+                    precondition(edits.isEmpty)
+                    sample()
+                    while now() - t < 0.4 {
+                        CFRunLoopRunInMode(.defaultMode, max(0, t + 0.4 - now()), true)
+                    }
+                    sample()
+                    session.onCandidatesChange = nil
+                    precondition(!frames.isEmpty && session.candidatesAreCurrent)
+                    if id == 0 { continue }
+                    let ranks = frames.map { frame in frame.firstIndex(of: fields[2]).map { $0 + 1 } ?? 0 }
+                    let row: [String:Any] = ["id":id,"nine":nine,"typo":typo,"ranks":ranks,"times":times,
+                        "leadChanged":frames.first!.first != frames.last!.first]
+                    print(String(decoding: try JSONSerialization.data(withJSONObject: row), as: UTF8.self))
+                }
+            }
+        }
+    }
+}
