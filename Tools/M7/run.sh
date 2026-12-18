@@ -8,6 +8,14 @@ results=${1:?Provide an unused results directory}
 mkdir "$results"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Rime opens the explicit path, but sentence correction resolves its
+# character readings through Bundle.main beside the replay executable.
+VIME_RIME_DATA="$(cd "$VIME_RIME_DATA" && pwd -P)"
+if [[ ! -s "$VIME_RIME_DATA/vime_pinyin.table.bin" ]]; then
+    echo "Missing vime_pinyin.table.bin in VIME_RIME_DATA" >&2
+    exit 1
+fi
+ln -s "$VIME_RIME_DATA" "$tmp/RimeData.bundle"
 out=.build/out/Products/Release
 swift build --build-tests -c release
 python3 Tools/M7/overlay.py "$PWD" "$tmp"
