@@ -37,6 +37,36 @@ final class T9Tests: XCTestCase {
         XCTAssertEqual(state.candidates.first?.comment, "ni hao", "the spelling hint gives the reading")
     }
 
+    func testHomophoneReadingsAndSnapshotOwnership() throws {
+        let id = session()
+        defer { vime_rime_destroy_session(id) }
+        type("64", into: id)
+        var first = vime_rime_snapshot(id, 60)
+        defer { vime_rime_snapshot_free(&first) }
+        let count = Int(first.candidateCount)
+        XCTAssertGreaterThan(count, 9)
+        let expanded = snapshot(id, limit: 300)
+        let prefix = expanded.candidates.prefix(count)
+        XCTAssertEqual(prefix.count, count)
+        for (word, reading) in [("你", "ni"), ("米", "mi")] {
+            let item = try XCTUnwrap(prefix.first { $0.text == word })
+            XCTAssertEqual(item.comment, reading)
+        }
+
+        // A new translation and dictionary reads must not overwrite strings
+        // owned by a snapshot retained across menu replacement.
+        vime_rime_clear(id)
+        type("9458746426", into: id)
+        XCTAssertTrue(snapshot(id, limit: 300).candidates.contains {
+            $0.text == "一路平安" && $0.comment == "yi lu ping an"
+        })
+        for (index, item) in prefix.enumerated() {
+            let saved = first.candidates[index]
+            XCTAssertEqual(String(cString: saved.text), item.text)
+            XCTAssertEqual(saved.comment.map { String(cString: $0) } ?? "", item.comment)
+        }
+    }
+
     func testLongWordReadingAfterExpandingMenu() throws {
         let session = session()
         defer { vime_rime_destroy_session(session) }

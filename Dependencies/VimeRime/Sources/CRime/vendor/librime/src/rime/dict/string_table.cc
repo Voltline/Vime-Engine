@@ -51,7 +51,10 @@ void StringTable::Predict(const string& query, vector<StringId>* result) {
 }
 
 string StringTable::GetString(StringId string_id) {
-  marisa::Agent agent;
+  // Each parallel lookup needs its own scratch space. set_query resets
+  // the search and reverse_lookup clears the key buffer. Copy the result
+  // before the next lookup on this thread, including across dictionaries.
+  thread_local marisa::Agent agent;
   agent.set_query(string_id);
   try {
     trie_.reverse_lookup(agent);

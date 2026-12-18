@@ -174,6 +174,30 @@ class ScriptTranslation : public Translation {
   an<UserDictEntryCollector> user_phrase_;
   deque<an<Sentence>> sentences_;
 
+  // A translation owns a single input and syllable graph. Adjacent
+  // homophones may share derived strings, never the candidate's own labels.
+  // Predictive phrases can match only a prefix of their full code.
+  struct DisplayCache {
+    Code code;
+    size_t start = 0;
+    size_t end = 0;
+    size_t matched = 0;
+    string preedit;
+    string spelling;
+
+    void Select(const Phrase& phrase) {
+      if (start == phrase.start() && end == phrase.end() &&
+          matched == phrase.matching_code_size() && code == phrase.code())
+        return;
+      start = phrase.start();
+      end = phrase.end();
+      matched = phrase.matching_code_size();
+      code = phrase.code();
+      preedit.clear();
+      spelling.clear();
+    }
+  } display_;
+
   an<Phrase> candidate_ = nullptr;
   size_t candidate_index_ = 0;
   enum CandidateSource {
@@ -655,14 +679,19 @@ an<Candidate> ScriptTranslation::Peek() {
   if (candidate_source_ == kUninitialized && !PrepareCandidate()) {
     return nullptr;
   }
+  display_.Select(*candidate_);
   if (candidate_->preedit().empty()) {
-    candidate_->set_preedit(syllabifier_->GetPreeditString(*candidate_));
+    if (display_.preedit.empty())
+      display_.preedit = syllabifier_->GetPreeditString(*candidate_);
+    candidate_->set_preedit(display_.preedit);
   }
   if (candidate_->comment().empty()) {
-    auto spelling = syllabifier_->GetOriginalSpelling(*candidate_);
-    if (!spelling.empty() && (translator_->always_show_comments() ||
-                              spelling != candidate_->preedit())) {
-      candidate_->set_comment(/*quote_left + */ spelling /* + quote_right*/);
+    if (display_.spelling.empty())
+      display_.spelling = syllabifier_->GetOriginalSpelling(*candidate_);
+    if (!display_.spelling.empty() &&
+        (translator_->always_show_comments() ||
+         display_.spelling != candidate_->preedit())) {
+      candidate_->set_comment(display_.spelling);
     }
   }
   candidate_->set_syllabifier(syllabifier_);
