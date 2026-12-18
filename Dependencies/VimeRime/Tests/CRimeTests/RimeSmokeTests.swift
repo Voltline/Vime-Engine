@@ -42,6 +42,39 @@ final class RimeSmokeTests: XCTestCase {
         XCTAssertNil(snapshot(session).commit, "a commit is taken once")
     }
 
+    func testSentencePreeditAcrossInlineStorageBoundary() throws {
+        let session = vime_rime_create_session()
+        defer { vime_rime_destroy_session(session) }
+        XCTAssertTrue(vime_rime_select_schema(session, "vime_pinyin"))
+
+        func readMenu() throws -> (String, [String]) {
+            var raw = vime_rime_snapshot(session, 32)
+            defer { vime_rime_snapshot_free(&raw) }
+            let preedit = try XCTUnwrap(raw.preedit.map { String(cString: $0) })
+            let menu = (0..<Int(raw.candidateCount)).map { String(cString: raw.candidates[$0].text) }
+            return (preedit, menu)
+        }
+
+        // Four pairs fit inline. A ninth syllable needs the longer path.
+        type(String(repeating: "nihao", count: 4), into: session)
+        let eight = try readMenu()
+        XCTAssertEqual(eight.0, "ni hao ni hao ni hao ni hao")
+        type("ma", into: session)
+        let nine = try readMenu()
+        XCTAssertEqual(nine.0, eight.0 + " ma")
+        let first = try XCTUnwrap(nine.1.first)
+        for _ in "ma" { XCTAssertTrue(vime_rime_process_key(session, 0xff08, 0)) }
+        let restored = try readMenu()
+        XCTAssertEqual(restored.0, eight.0)
+        XCTAssertEqual(restored.1, eight.1)
+        type("ma", into: session)
+        let repeated = try readMenu()
+        XCTAssertEqual(repeated.0, nine.0)
+        XCTAssertEqual(repeated.1, nine.1)
+        XCTAssertTrue(vime_rime_select_candidate(session, 0))
+        XCTAssertEqual(snapshot(session).commit, first)
+    }
+
     func testAbbreviationAndSentence() {
         let session = vime_rime_create_session()
         defer { vime_rime_destroy_session(session) }

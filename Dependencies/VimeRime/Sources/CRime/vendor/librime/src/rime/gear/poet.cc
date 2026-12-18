@@ -19,8 +19,8 @@ namespace rime {
 // internal data structure used during the sentence making process.
 // the output line of the algorithm is transformed to an<Sentence>.
 struct Line {
-  // be sure the pointer to predecessor Line object is stable. it works since
-  // pointer to values stored in std::map and std::unordered_map are stable.
+  // A predecessor belongs to a completed state and must stay at a stable
+  // address until the sentence has been reconstructed.
   const Line* predecessor;
   // as long as the word graph lives, pointers to entries are valid.
   const DictEntry* entry;
@@ -262,7 +262,9 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
                                         double cutoff_threshold) {
   size_t beam_width =
       max_sentences * 3;  // allow more possibilities during search
-  using State = std::list<Line>;
+  // WordGraph visits start positions in ascending order. Only later states
+  // can be edited, so a vector is frozen before any Line points into it.
+  using State = vector<Line>;
   map<int, State> states;
   states[0].push_back(Line::kEmpty);
   for (const auto& sv : graph) {
@@ -272,6 +274,8 @@ deque<an<Sentence>> Poet::MakeSentences(const WordGraph& graph,
 
     const auto& source_state = states[start_pos];
     for (const auto& ev : sv.second) {
+      if (ev.first <= sv.first)
+        continue;
       size_t end_pos = ev.first;
       if (start_pos == 0 && end_pos == total_length)
         continue;

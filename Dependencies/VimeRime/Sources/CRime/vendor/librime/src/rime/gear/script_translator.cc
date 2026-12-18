@@ -12,7 +12,7 @@
 #include <dispatch/dispatch.h>
 #endif
 #include <algorithm>
-#include <stack>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <boost/algorithm/string/join.hpp>
@@ -447,9 +447,17 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
 
 string ScriptSyllabifier::GetPreeditString(const Phrase& cand) const {
   const auto& delimiters = translator_->delimiters();
-  std::stack<size_t> lengths;
+  const auto code = cand.matching_code();
+  // DFS writes a checkpoint before descending and reads it on backtracking.
+  // Its maximum depth is the number of matched syllables.
+  std::array<size_t, 8> local_lengths;
+  vector<size_t> long_lengths;
+  if (code.size() > local_lengths.size())
+    long_lengths.resize(code.size());
+  auto* lengths = long_lengths.empty() ? local_lengths.data()
+                                       : long_lengths.data();
   string output;
-  SyllabifyTask task{cand.matching_code(), syllable_graph_, cand.end() - start_,
+  SyllabifyTask task{code, syllable_graph_, cand.end() - start_,
                      [&](SyllabifyTask* task, size_t depth, size_t current_pos,
                          size_t next_pos) {
                        size_t len = output.length();
@@ -459,11 +467,10 @@ string ScriptSyllabifier::GetPreeditString(const Phrase& cand) const {
                        }
                        output +=
                            input_.substr(current_pos, next_pos - current_pos);
-                       lengths.push(len);
+                       lengths[depth] = len;
                      },
                      [&](SyllabifyTask* task, size_t depth) {
-                       output.resize(lengths.top());
-                       lengths.pop();
+                       output.resize(lengths[depth]);
                      }};
   if (syllabify_dfs(&task, 0, cand.start() - start_)) {
     return translator_->FormatPreedit(output);
