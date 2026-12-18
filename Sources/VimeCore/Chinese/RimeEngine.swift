@@ -829,7 +829,10 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         let syllables = syllableCount(preedit)
         var shown: [Int] = []
         var candidates: [RimeCandidate] = []
-        for index in 0..<Int(raw.candidateCount) {
+        let count = Int(raw.candidateCount)
+        shown.reserveCapacity(count)
+        candidates.reserveCapacity(count)
+        for index in 0..<count {
             let candidate = raw.candidates[index]
             let text = string(candidate.text) ?? ""
             if candidate.completion, !completionFits(text, syllables: syllables) { continue }

@@ -1,5 +1,7 @@
 # azooKey 下游差异
 
+[文档首页](../README.md) · [实验方法](../Research/Methods.md)
+
 [维护流程](Maintenance.md) · [SwiftPM 清单](../../Package.swift) · [解析锁](../../Package.resolved)
 
 当前直接锁定 AzooKeyKanaKanjiConverter 提交，没有修改 SwiftPM 检出。升级可选择更新整包或在 Vime 层迁移单项行为。不要直接改 .build/checkouts。若以后确需长期改写依赖内部实现，将源码或独立分叉纳入版本管理，同步调整来源记录、校验工具和测试，保留对原上游的审计游标。

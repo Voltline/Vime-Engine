@@ -424,7 +424,8 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
         snapshot.candidates = static_cast<VimeRimeCandidate *>(
             std::calloc(size_t(candidateLimit), sizeof(VimeRimeCandidate)));
         if (!snapshot.candidates) return true;
-        // The C API leaves out a candidate's type, so read it from the menu.
+        // Read each menu entry once. The public snapshot still owns its strings
+        // even if a later key replaces the menu before the client frees it.
         rime::an<rime::Menu> menu;
         size_t inputLength = 0;
         if (auto owner = rime::Service::instance().GetSession(session)) {
@@ -432,26 +433,24 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
             if (ctx && ctx->HasMenu()) menu = ctx->composition().back().menu;
             if (ctx) inputLength = ctx->input().length();
         }
-        RimeCandidateListIterator iterator = {};
-        if (api()->candidate_list_begin(session, &iterator)) {
-            while (snapshot.candidateCount < candidateLimit && api()->candidate_list_next(&iterator)) {
-                VimeRimeCandidate &out = snapshot.candidates[snapshot.candidateCount];
-                out.text = copy(iterator.candidate.text);
-                out.comment = copy(iterator.candidate.comment);
-                if (menu) {
-                    if (auto candidate = menu->GetCandidateAt(size_t(snapshot.candidateCount))) {
-                        auto genuine = rime::Candidate::GetGenuineCandidate(candidate);
-                        out.completion = genuine->type() == "completion";
-                        out.userPhrase = genuine->type() == "user_phrase" || genuine->type() == "user_table";
-                        out.coversInput = candidate->end() >= inputLength;
-                        out.sentence = genuine->type() == "sentence";
-                        out.quality = genuine->quality();
-                        if (genuine->text() != iterator.candidate.text) out.genuine = copy(genuine->text().c_str());
-                    }
-                }
-                ++snapshot.candidateCount;
+        while (menu && snapshot.candidateCount < candidateLimit) {
+            auto candidate = menu->GetCandidateAt(size_t(snapshot.candidateCount));
+            if (!candidate) break;
+            auto genuine = rime::Candidate::GetGenuineCandidate(candidate);
+            const auto text = candidate->text();
+            const auto comment = candidate->comment();
+            auto &out = snapshot.candidates[snapshot.candidateCount++];
+            out.text = copy(text.c_str());
+            if (!comment.empty()) out.comment = copy(comment.c_str());
+            out.completion = genuine->type() == "completion";
+            out.userPhrase = genuine->type() == "user_phrase" || genuine->type() == "user_table";
+            out.coversInput = candidate->end() >= inputLength;
+            out.sentence = genuine->type() == "sentence";
+            out.quality = genuine->quality();
+            if (genuine != candidate) {
+                const auto original = genuine->text();
+                if (original != text) out.genuine = copy(original.c_str());
             }
-            api()->candidate_list_end(&iterator);
         }
         return true;
     });

@@ -1,5 +1,9 @@
 # 会话接口 v1
 
+[文档首页](README.md) · [宿主接入](Integration.md) · [输入流程](Architecture.md)
+
+一次操作按 `send → read → ack` 处理。只有携带非零回执的编辑需要确认。文本长度按 UTF-8 字节计算，预编辑光标按 UTF-16 码元计算。
+
 SwiftPM 引用 `VimeABI` 产品，C 或 C++ 代码包含 [VimeABI.h](../Sources/CVimeABI/include/VimeABI.h)。运行时仍需 Swift、Rime、azooKey 和对应资源。这个接口与 `feat/native-engine` 里的独立 C++ 实验分开维护。
 
 ## 输入一次按键

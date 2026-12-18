@@ -1,4 +1,10 @@
-# M5 远端 SwiftPM 输入回放
+# 远端 SwiftPM 接入的一致性验证
+
+[研究目录](README.md) · [测量方法](Methods.md)
+
+从相邻源码切换到固定远端提交后，中文 V2、日语 V6 两份参考输出均一致。该实验覆盖 iOS 模拟器，Android 制品交付见[迁移记录](../SharedEngine.md)。
+
+## 对照设计
 
 2026-12-17，iOS 模拟器 Debug。通过 simlease 分配设备，使用 Scripts/test.sh，关闭自动依赖更新。测试用的应用源码从 Git 导出，补入受保护的过滤资源。M5 目录没有相邻引擎，Xcode 从 GitHub 锁定提交的 SwiftPM 检出构建。对照版从 M4 提交单独导出，使用相邻源码。未调整模型、候选顺序或测试门槛。
 
