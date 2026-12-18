@@ -13,6 +13,22 @@ nonisolated enum ChineseCandidateList {
         case rime(Int), correction(Int), generated(Int), phrase(Int), mixed(Int), special(Int), contact(Int), emoji(Int)
     }
 
+    /// On the same Rime snapshot, a new pause result can enter third
+    /// without moving the second word. Keep promotions of visible words,
+    /// lead changes and multi-result insertions in their ranked order.
+    static func stabilizePauseUpdate(_ next: inout [Slot], previous: [Slot],
+                                     wasVisible: (Slot) -> Bool) {
+        guard next.count >= 3, previous.count >= 2,
+              next[0] == previous[0], case .rime = next[0],
+              next[2] == previous[1], case .rime = next[2] else { return }
+        switch next[1] {
+        case .correction, .generated:
+            if !wasVisible(next[1]) { next.swapAt(1, 2) }
+        default:
+            break
+        }
+    }
+
     /// Emoji for the first few words go fourth and on, so they are in view
     /// without pushing the first few words aside.
     static let emojiPosition = 3

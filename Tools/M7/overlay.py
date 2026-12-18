@@ -19,6 +19,7 @@ overlay("ChineseCandidateRanking.swift", [
     ("func slots(_ candidates: [RimeCandidate],", "func slots(_ candidates: [RimeCandidate], candidateLimit: Int = candidateLimit,")
 ])
 overlay("ChineseInputSession.swift", [
+    ("if pauseUpdate {", 'if pauseUpdate && ProcessInfo.processInfo.environment["M7_STEADY"] != "0" {'),
     ("var rankingWindow = ChineseCandidateRanking.window", """private let experiment = ProcessInfo.processInfo.environment["M7_MODE"]
     var rankingWindow = ChineseCandidateRanking.window"""),
     ("let slots = ranks ? ChineseCandidateRanking.slots(\n            next.candidates,", """let expand = experiment == "D" || (experiment == "E"

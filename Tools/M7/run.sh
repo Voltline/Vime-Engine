@@ -30,6 +30,16 @@ objects=()
 for obj in "$out"/*.o; do
     if [[ "$obj" != "$out/VimeCore.o" ]]; then objects+=("$obj"); fi
 done
+if [[ ${2:-pilot} == motion ]]; then
+    swiftc -O -parse-as-library -I "$tmp" -I "$out" "${flags[@]}" Tools/M7/Motion.swift \
+        "$tmp/core.o" "${objects[@]}" -lc++ -o "$tmp/Motion"
+    cat Tools/M7/publish.txt Tools/M7/motion-extra.txt > "$tmp/inputs"
+    for steady in 0 1; do
+        M7_MODE=B M7_STEADY=$steady "$tmp/Motion" "$tmp/inputs" > "$results/$steady.jsonl"
+    done
+    python3 Tools/M7/motion.py "$results/0.jsonl" "$results/1.jsonl"
+    exit 0
+fi
 if [[ ${2:-pilot} == publication ]]; then
     for source in Start Publish; do
         swiftc -O -parse-as-library -I "$tmp" -I "$out" "${flags[@]}" "Tools/M7/$source.swift" \
