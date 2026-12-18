@@ -32,6 +32,7 @@ class RIME_DLL DictEntryIterator : public DictEntryFilterBinder {
   DictEntryIterator(DictEntryIterator&& other) = default;
   DictEntryIterator& operator=(DictEntryIterator&& other) = default;
 
+  void ReserveChunks(size_t additional);
   void AddChunk(dictionary::Chunk&& chunk);
   void Sort();
   void AddFilter(DictEntryFilter filter) override;

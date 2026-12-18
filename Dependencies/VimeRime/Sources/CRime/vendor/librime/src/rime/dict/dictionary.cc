@@ -4,6 +4,7 @@
 //
 // 2011-07-05 GONG Chen <chen.sst@gmail.com>
 //
+#include <algorithm>
 #include <filesystem>
 #include <rime/algo/syllabifier.h>
 #include <rime/common.h>
@@ -20,7 +21,9 @@ namespace dictionary {
 
 struct Chunk {
   Table* table = nullptr;
-  Code code;
+  TableIndexCode prefix;
+  // Borrows the same mapping as entries. Never retain a TableAccessor.
+  const table::Code* suffix = nullptr;
   const table::Entry* entries = nullptr;
   size_t size = 0;
   size_t cursor = 0;
@@ -31,14 +34,14 @@ struct Chunk {
 
   Chunk() = default;
   Chunk(Table* t,
-        const Code& c,
-        const table::Entry* e,
+        const TableAccessor& a,
         size_t m,
-        double cr = 0.0,
-        double q = 0.0)
+        double cr,
+        double q)
       : table(t),
-        code(c),
-        entries(e),
+        prefix(a.index_code()),
+        suffix(a.extra_code()),
+        entries(a.entry()),
         size(1),
         cursor(0),
         matching_code_size(m),
@@ -52,18 +55,22 @@ struct Chunk {
         double cr = 0.0,
         double q = 0.0)
       : table(t),
-        code(a.index_code()),
+        prefix(a.index_code()),
         entries(a.entry()),
         size(a.remaining()),
         cursor(0),
         remaining_code(r),
-        matching_code_size(a.index_code().size()),
+        matching_code_size(a.index_code().length),
         credibility(cr),
         quality_len(q) {}
 
-  bool is_exact_match() const { return matching_code_size == code.size(); }
+  size_t code_size() const {
+    return prefix.length + (suffix ? suffix->size : 0);
+  }
 
-  bool is_predictive_match() const { return matching_code_size < code.size(); }
+  bool is_exact_match() const { return matching_code_size == code_size(); }
+
+  bool is_predictive_match() const { return matching_code_size < code_size(); }
 };
 
 struct QueryResult {
@@ -131,6 +138,11 @@ CodeMatch match_extra_code(const table::Code* extra_code,
 DictEntryIterator::DictEntryIterator()
     : query_result_(New<dictionary::QueryResult>()) {}
 
+void DictEntryIterator::ReserveChunks(size_t additional) {
+  auto& chunks = query_result_->chunks;
+  chunks.reserve(chunks.size() + additional);
+}
+
 void DictEntryIterator::AddChunk(dictionary::Chunk&& chunk) {
   query_result_->chunks.push_back(std::move(chunk));
   entry_count_ += chunk.size;
@@ -162,7 +174,7 @@ an<DictEntry> DictEntryIterator::Peek() {
     DLOG(INFO) << "creating temporary dict entry '"
                << chunk.table->GetEntryText(e) << "'.";
     entry_ = New<DictEntry>();
-    entry_->code = chunk.code;
+    entry_->code = chunk.prefix.Expand(chunk.suffix);
     entry_->text = chunk.table->GetEntryText(e);
     const double kS = 18.420680743952367;  // log(1e8)
     entry_->weight = e.weight - kS + chunk.credibility;
@@ -253,6 +265,13 @@ static void lookup_table(Table* table,
   // copy result
   for (auto& v : result) {
     size_t end_pos = v.first;
+    // Each short match adds exactly one chunk at this position. Long
+    // matches may fail or end elsewhere, so never budget them here.
+    const size_t count = std::count_if(v.second.begin(), v.second.end(),
+        [](const TableAccessor& a) { return !a.extra_code(); });
+    auto* short_matches = count ? &(*collector)[end_pos] : nullptr;
+    if (short_matches)
+      short_matches->ReserveChunks(count);
     for (TableAccessor& a : v.second) {
       double cr = initial_credibility + a.credibility();
       double q = a.quality_len();
@@ -262,13 +281,13 @@ static void lookup_table(Table* table,
               a.extra_code(), 0, syllable_graph, end_pos, predict_word);
           if (!match.success)
             continue;
-          size_t matching_code_size = a.index_code().size() + match.depth;
+          size_t matching_code_size = a.index_code().length + match.depth;
           (*collector)[match.end_pos].AddChunk(
-              {table, a.code(), a.entry(), matching_code_size,
+              {table, a, matching_code_size,
                cr + match.credibility, q});
         } while (a.Next());
       } else {
-        (*collector)[end_pos].AddChunk({table, a, cr, q});
+        short_matches->AddChunk({table, a, cr, q});
       }
     }
   }

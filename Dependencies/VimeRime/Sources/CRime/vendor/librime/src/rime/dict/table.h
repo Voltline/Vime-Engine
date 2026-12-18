@@ -93,18 +93,27 @@ struct Metadata {
 
 }  // namespace table
 
+// The dictionary stores at most three syllables in its trie. Any suffix
+// remains in the mapped tail until the selected entry needs a full Code.
+struct TableIndexCode {
+  SyllableId ids[Code::kIndexCodeMaxLength] = {};
+  uint32_t length = 0;
+
+  Code Expand(const table::Code* suffix = nullptr) const;
+};
+
 class TableAccessor {
  public:
   TableAccessor() = default;
-  TableAccessor(Code index_code,
+  TableAccessor(TableIndexCode index_code,
                 const List<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(Code index_code,
+  TableAccessor(TableIndexCode index_code,
                 const Array<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(Code index_code,
+  TableAccessor(TableIndexCode index_code,
                 const table::TailIndex* code_map,
                 double credibility = 0.0,
                 double quality_len = 0.0);
@@ -115,13 +124,13 @@ class TableAccessor {
   RIME_DLL size_t remaining() const;
   RIME_DLL const table::Entry* entry() const;
   RIME_DLL const table::Code* extra_code() const;
-  const Code& index_code() const { return index_code_; }
+  const TableIndexCode& index_code() const { return index_code_; }
   Code code() const;
   double credibility() const { return credibility_; }
   double quality_len() const { return quality_len_; }
 
  private:
-  Code index_code_;
+  TableIndexCode index_code_;
   const table::Entry* entries_ = nullptr;
   const table::LongEntry* long_entries_ = nullptr;
   size_t size_ = 0;
@@ -181,7 +190,7 @@ class TableQuery {
   Step path_[Code::kIndexCodeMaxLength] = {};
   size_t level_ = 0;
 
-  Code MakeCode(SyllableId next) const;
+  TableIndexCode MakeCode(SyllableId next) const;
   table::TrunkIndexNode* Find(table::TrunkIndex* index, SyllableId id) const;
   friend class Table;
   struct Match {

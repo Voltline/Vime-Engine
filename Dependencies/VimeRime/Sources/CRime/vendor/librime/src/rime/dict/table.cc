@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <cstring>
 #include <algorithm>
+#include <cassert>
 #include <queue>
 #include <utility>
 #include <rime/common.h>
@@ -21,31 +22,31 @@ const int kTableFormatLowestCompatible = 4.0;
 const char kTableFormatPrefix[] = "Rime::Table/";
 const size_t kTableFormatPrefixLen = sizeof(kTableFormatPrefix) - 1;
 
-TableAccessor::TableAccessor(Code index_code,
+TableAccessor::TableAccessor(TableIndexCode index_code,
                              const List<table::Entry>* list,
                              double credibility,
                              double quality_len)
-    : index_code_(std::move(index_code)),
+    : index_code_(index_code),
       entries_(list->at.get()),
       size_(list->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(Code index_code,
+TableAccessor::TableAccessor(TableIndexCode index_code,
                              const Array<table::Entry>* array,
                              double credibility,
                              double quality_len)
-    : index_code_(std::move(index_code)),
+    : index_code_(index_code),
       entries_(array->at),
       size_(array->size),
       credibility_(credibility),
       quality_len_(quality_len) {}
 
-TableAccessor::TableAccessor(Code index_code,
+TableAccessor::TableAccessor(TableIndexCode index_code,
                              const table::TailIndex* code_map,
                              double credibility,
                              double quality_len)
-    : index_code_(std::move(index_code)),
+    : index_code_(index_code),
       long_entries_(code_map->at),
       size_(code_map->size),
       credibility_(credibility),
@@ -80,16 +81,17 @@ const table::Code* TableAccessor::extra_code() const {
   return &long_entries_[cursor_].extra_code;
 }
 
-Code TableAccessor::code() const {
-  auto extra = extra_code();
-  if (!extra) {
-    return index_code();
-  }
-  Code code(index_code());
-  for (auto p = extra->begin(); p != extra->end(); ++p) {
-    code.push_back(*p);
-  }
+Code TableIndexCode::Expand(const table::Code* suffix) const {
+  Code code;
+  code.reserve(size_t(length) + (suffix ? suffix->size : 0));
+  code.insert(code.end(), ids, ids + length);
+  if (suffix)
+    code.insert(code.end(), suffix->begin(), suffix->end());
   return code;
+}
+
+Code TableAccessor::code() const {
+  return index_code_.Expand(extra_code());
 }
 
 bool TableAccessor::Next() {
@@ -201,13 +203,13 @@ TableQuery::Match TableQuery::Lookup(SyllableId id) const {
   return {&node->entries, node->next_level.get()};
 }
 
-Code TableQuery::MakeCode(SyllableId next) const {
-  Code code;
-  code.reserve(level_ + (next >= 0));
+TableIndexCode TableQuery::MakeCode(SyllableId next) const {
+  assert(level_ + (next >= 0) <= Code::kIndexCodeMaxLength);
+  TableIndexCode code;
   for (size_t i = 0; i < level_; ++i)
-    code.push_back(path_[i].id);
+    code.ids[code.length++] = path_[i].id;
   if (next >= 0)
-    code.push_back(next);
+    code.ids[code.length++] = next;
   return code;
 }
 

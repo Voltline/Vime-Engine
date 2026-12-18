@@ -37,6 +37,23 @@ final class T9Tests: XCTestCase {
         XCTAssertEqual(state.candidates.first?.comment, "ni hao", "the spelling hint gives the reading")
     }
 
+    func testLongWordReadingAfterExpandingMenu() throws {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        type("9458746426", into: session)  // yi lu ping an
+        let first = try XCTUnwrap(snapshot(session, limit: 1).candidates.first)
+        let expanded = snapshot(session, limit: 64)
+        XCTAssertEqual(expanded.candidates.first?.text, first.text)
+        XCTAssertEqual(expanded.candidates.first?.comment, first.comment)
+        let index = try XCTUnwrap(expanded.candidates.firstIndex { $0.text == "一路平安" })
+        XCTAssertEqual(expanded.candidates[index].comment, "yi lu ping an")
+        XCTAssertTrue(vime_rime_select_candidate(session, index))
+        var raw = vime_rime_snapshot(session, 1)
+        defer { vime_rime_snapshot_free(&raw) }
+        XCTAssertEqual(raw.commit.map { String(cString: $0) }, "一路平安")
+        XCTAssertNil(raw.input)
+    }
+
     func testLongReadingSurvivesHintLimits() throws {
         let session = session()
         defer { vime_rime_destroy_session(session) }
