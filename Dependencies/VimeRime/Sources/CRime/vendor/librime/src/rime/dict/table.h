@@ -96,15 +96,15 @@ struct Metadata {
 class TableAccessor {
  public:
   TableAccessor() = default;
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const List<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const Array<table::Entry>* entries,
                 double credibility = 0.0,
                 double quality_len = 0.0);
-  TableAccessor(const Code& index_code,
+  TableAccessor(Code index_code,
                 const table::TailIndex* code_map,
                 double credibility = 0.0,
                 double quality_len = 0.0);
@@ -162,23 +162,35 @@ class TableQuery {
   }
 
   double credibility_sum() const {
-    return credibility_.empty() ? 0 : credibility_.back();
+    return level_ ? path_[level_ - 1].credibility : 0;
   }
   double quality_len_sum() const {
-    return quality_len_.empty() ? 0 : quality_len_.back();
+    return level_ ? path_[level_ - 1].quality_len : 0;
   }
-  size_t last_pos() const { return last_pos_.empty() ? 0 : last_pos_.back(); }
-
- protected:
-  size_t level_ = 0;
-  Code index_code_;
-  vector<double> credibility_;
-  vector<double> quality_len_;
-  vector<size_t> last_pos_;
+  size_t last_pos() const { return level_ ? path_[level_ - 1].last_pos : 0; }
 
  private:
+  // Only the indexed prefix is walked. Longer words live in the tail.
+  // Keep queue copies self-contained, with no per-branch heap storage.
+  struct Step {
+    SyllableId id;
+    double credibility;
+    double quality_len;
+    size_t last_pos;
+  };
+  Step path_[Code::kIndexCodeMaxLength] = {};
+  size_t level_ = 0;
+
+  Code MakeCode(SyllableId next) const;
   table::TrunkIndexNode* Find(table::TrunkIndex* index, SyllableId id) const;
-  bool Walk(SyllableId syllable_id);
+  friend class Table;
+  struct Match {
+    const List<table::Entry>* entries = nullptr;
+    table::PhraseIndex* next = nullptr;
+  };
+  Match Lookup(SyllableId id) const;
+  bool Descend(table::PhraseIndex* next, SyllableId id, double credibility,
+               double quality_len, size_t last_pos);
 
   table::HeadIndex* lv1_index_ = nullptr;
   const uint16_t* pairs_;

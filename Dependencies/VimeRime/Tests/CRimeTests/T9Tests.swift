@@ -123,6 +123,43 @@ final class T9Tests: XCTestCase {
         XCTAssertEqual(snapshot(session).candidates.first?.text, "你好世界")
     }
 
+    func testAbbreviationLookupPreservesEveryReadingAfterRestore() {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        for digits in ["64", "644", "6442"] {
+            XCTAssertTrue(vime_rime_set_input(session, digits))
+            let before = snapshot(session, limit: 60)
+            XCTAssertFalse(before.candidates.isEmpty)
+            let split = digits.map(String.init).joined(separator: "'")
+            XCTAssertTrue(vime_rime_set_input(session, split))
+            XCTAssertFalse(snapshot(session, limit: 12).candidates.isEmpty)
+            XCTAssertTrue(vime_rime_set_input(session, digits))
+            let after = snapshot(session, limit: 60)
+            XCTAssertEqual(before.candidates.map { $0.text }, after.candidates.map { $0.text })
+            XCTAssertEqual(before.candidates.map { $0.comment }, after.candidates.map { $0.comment })
+        }
+    }
+
+    func testLongAmbiguousTailMatchesFreshLookup() {
+        let session = session()
+        defer { vime_rime_destroy_session(session) }
+        let digits = "94686649663694675429426"
+        type(digits, into: session)
+        let typed = snapshot(session, limit: 60)
+        XCTAssertFalse(typed.candidates.isEmpty)
+        for _ in 0..<4 { XCTAssertTrue(vime_rime_process_key(session, 0xff08, 0)) }
+        type(String(digits.suffix(4)), into: session)
+        let restored = snapshot(session, limit: 60)
+        vime_rime_clear(session)
+        XCTAssertTrue(vime_rime_set_input(session, digits))
+        let fresh = snapshot(session, limit: 60)
+        for state in [typed, restored] {
+            XCTAssertEqual(state.preedit, fresh.preedit)
+            XCTAssertEqual(state.candidates.map { $0.text }, fresh.candidates.map { $0.text })
+            XCTAssertEqual(state.candidates.map { $0.comment }, fresh.candidates.map { $0.comment })
+        }
+    }
+
     func testSpeed() {
         let session = session()
         defer { vime_rime_destroy_session(session) }
