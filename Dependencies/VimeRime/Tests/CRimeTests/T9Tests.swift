@@ -67,6 +67,24 @@ final class T9Tests: XCTestCase {
         }
     }
 
+    func testDeepMenuPreservesOrderAndSelectionAcrossDeduplication() throws {
+        let id = session()
+        defer { vime_rime_destroy_session(id) }
+        type("7", into: id)
+        var prefix: [String] = []
+        for limit: Int32 in [7, 8, 60, 300, 384, 385, 600] {
+            let words = snapshot(id, limit: limit).candidates.map { $0.text }
+            XCTAssertEqual(Array(words.prefix(prefix.count)), prefix)
+            XCTAssertEqual(Set(words.map { Data($0.utf8) }).count, words.count)
+            prefix = words
+        }
+        let expected = try XCTUnwrap(prefix.dropFirst(400).first)
+        XCTAssertTrue(vime_rime_select_candidate(id, 400))
+        var selected = vime_rime_snapshot(id, 1)
+        defer { vime_rime_snapshot_free(&selected) }
+        XCTAssertEqual(selected.commit.map { String(cString: $0) }, expected)
+    }
+
     func testLongWordReadingAfterExpandingMenu() throws {
         let session = session()
         defer { vime_rime_destroy_session(session) }
