@@ -1471,7 +1471,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    private func show(_ candidates: [RimeCandidate], order: [Int]) {
+    private func show(_ candidates: [RimeCandidate], order: [Int], pauseUpdate: Bool = false) {
         generation += 1
         self.order = order
         shownCandidates = candidates
@@ -1487,7 +1487,18 @@ public final class ChineseInputSession: KeyboardInputSession {
             phrases: phrases.map(\.text), specials: specials.map(\.text), contacts: contactCandidates,
             generated: generatedCandidates, generatedLeads: generatedLeads)
         emojiCandidates = whole ? wordEmoji(words.prefix(Self.emojiWords), candidates: candidates) : []
-        let slots = ChineseCandidateList.inserting(emoji: emojiCandidates.count, into: words)
+        var slots = ChineseCandidateList.inserting(emoji: emojiCandidates.count, into: words)
+        if pauseUpdate {
+            ChineseCandidateList.stabilizePauseUpdate(&slots, previous: self.slots) { slot in
+                let text: String
+                switch slot {
+                case .correction(let i): text = corrections[i].candidate.text
+                case .generated(let i): text = generatedCandidates[i]
+                default: return true
+                }
+                return presentations.prefix(5).contains { $0.text == text }
+            }
+        }
         self.slots = slots
         // Keep the continuity/stitch anchor aligned with the actual displayed lead
         // so pause-generated, corrected, or phrase leads do not snap back to the old Rime lead on the next key.
@@ -2336,7 +2347,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private func refreshCorrections() {
         collectCorrections()
         guard round == nil else { return }
-        show(shownCandidates, order: order)
+        show(shownCandidates, order: order, pauseUpdate: true)
         if received == sent { onCandidatesChange?() }
     }
 
@@ -2747,7 +2758,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // Scored under generationContext, as the sentence correction is.
         generatedLeadScore = generatedLeads ? decision.candidate.modelScore : nil
         if generatedLeads { leadBeforeLateCorrection = presentations.first?.text }
-        show(shownCandidates, order: order)
+        show(shownCandidates, order: order, pauseUpdate: true)
         if received == sent { onCandidatesChange?() }
     }
 }
