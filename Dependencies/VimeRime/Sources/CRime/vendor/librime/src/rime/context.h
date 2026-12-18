@@ -25,6 +25,30 @@ class RIME_DLL Context {
   using KeyEventNotifier =
       signal<void(Context* ctx, const KeyEvent& key_event)>;
 
+  // A synchronous, read-only candidate preview can borrow the active
+  // settings without decoding the original composition a second time.
+  class Preview {
+   public:
+    explicit Preview(Context& ctx) : ctx_(ctx), caret_(ctx.caret_pos_) {
+      input_.swap(ctx_.input_);
+      composition_.Swap(ctx_.composition_);
+      ctx_.caret_pos_ = 0;
+    }
+    Preview(const Preview&) = delete;
+    Preview& operator=(const Preview&) = delete;
+    ~Preview() {
+      input_.swap(ctx_.input_);
+      composition_.Swap(ctx_.composition_);
+      ctx_.caret_pos_ = caret_;
+    }
+
+   private:
+    Context& ctx_;
+    size_t caret_;
+    string input_;
+    Composition composition_;
+  };
+
   Context() = default;
   ~Context() = default;
 

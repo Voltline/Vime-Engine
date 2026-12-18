@@ -745,11 +745,16 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// them, so the whole-syllable readings rank as they would without them.
     private func addAbbreviations(to state: inout RimeState) {
         guard layoutSchema == Self.nineKeySchema,
-              let spelling = NineKeyPinyin.abbreviationSpelling(of: state.input),
-              let original = currentInput() else { return }
-        _ = vime_rime_set_input(session, spelling)
-        let (found, _) = Self.snapshot(session, limit: 12)
-        _ = vime_rime_set_input(session, original)
+              let spelling = NineKeyPinyin.abbreviationSpelling(of: state.input) else { return }
+        let found: RimeState
+        if state.preedit.allSatisfy({ $0.isASCII }) {
+            found = Self.snapshot(session, limit: 12, initials: spelling).0
+        } else {
+            // A partial selection needs the original segment history.
+            _ = vime_rime_set_input(session, spelling)
+            found = Self.snapshot(session, limit: 12).0
+            _ = vime_rime_set_input(session, state.input)
+        }
         let place = min(Self.abbreviationPlace, state.candidates.count)
         var seen = Set(state.candidates.prefix(place).map(\.genuine))
         let words = found.candidates.filter {
@@ -815,8 +820,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     }
 
     /// The session's state and Rime's index for each candidate it shows.
-    private static func snapshot(_ session: VimeRimeSession, limit: Int) -> (RimeState, [Int]) {
-        var raw = vime_rime_snapshot(session, Int32(limit))
+    private static func snapshot(_ session: VimeRimeSession, limit: Int, initials: String? = nil) -> (RimeState, [Int]) {
+        var raw = initials.map { vime_rime_preview_initials(session, $0, Int32(limit)) }
+            ?? vime_rime_snapshot(session, Int32(limit))
         defer { vime_rime_snapshot_free(&raw) }
         func string(_ pointer: UnsafeMutablePointer<CChar>?) -> String? { pointer.map { String(cString: $0) } }
         let preedit = string(raw.preedit) ?? ""

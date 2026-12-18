@@ -21,6 +21,10 @@ struct Preedit {
 class Composition : public Segmentation {
  public:
   Composition() = default;
+  void Swap(Composition& other) noexcept {
+    swap(other);
+    input_.swap(other.input_);
+  }
 
   bool HasFinishedComposition() const;
   Preedit GetPreedit(const string& full_input,

@@ -140,6 +140,55 @@ final class T9Tests: XCTestCase {
         }
     }
 
+    func testPreviewKeepsOriginalMenuAndSelection() throws {
+        let live = session()
+        let reference = session()
+        defer {
+            vime_rime_destroy_session(live)
+            vime_rime_destroy_session(reference)
+        }
+        for digits in ["64", "644", "6442"] {
+            XCTAssertTrue(vime_rime_set_input(live, digits))
+            let before = snapshot(live, limit: 60)
+            let split = digits.map(String.init).joined(separator: "'")
+            XCTAssertTrue(vime_rime_set_input(reference, split))
+            let expected = snapshot(reference, limit: 12)
+            var preview = vime_rime_preview_initials(live, split, 12)
+            defer { vime_rime_snapshot_free(&preview) }
+            XCTAssertEqual(preview.input.map { String(cString: $0) }, split)
+            XCTAssertEqual((0..<Int(preview.candidateCount)).map {
+                String(cString: preview.candidates[$0].text)
+            }, expected.candidates.map { $0.text })
+            let after = snapshot(live, limit: 60)
+            XCTAssertEqual(after.input, digits)
+            XCTAssertEqual(after.preedit, before.preedit)
+            XCTAssertEqual(after.candidates.map { $0.text }, before.candidates.map { $0.text })
+            XCTAssertEqual(after.candidates.map { $0.comment }, before.candidates.map { $0.comment })
+        }
+        let first = try XCTUnwrap(snapshot(live).candidates.first)
+        XCTAssertTrue(vime_rime_select_candidate(live, 0))
+        var commit = vime_rime_snapshot(live, 1)
+        defer { vime_rime_snapshot_free(&commit) }
+        XCTAssertEqual(commit.commit.map { String(cString: $0) }, first.text)
+    }
+
+    func testPreviewRejectsMiddleCaretAndMismatchedDigits() {
+        let live = session()
+        defer { vime_rime_destroy_session(live) }
+        type("64", into: live)
+        var wrong = vime_rime_preview_initials(live, "6'5", 12)
+        defer { vime_rime_snapshot_free(&wrong) }
+        XCTAssertNil(wrong.input)
+        vime_rime_set_caret(live, 1)
+        var middle = vime_rime_preview_initials(live, "6'4", 12)
+        defer { vime_rime_snapshot_free(&middle) }
+        XCTAssertNil(middle.input)
+        var state = vime_rime_snapshot(live, 1)
+        defer { vime_rime_snapshot_free(&state) }
+        XCTAssertEqual(state.inputCaret, 1)
+        XCTAssertEqual(state.input.map { String(cString: $0) }, "64")
+    }
+
     func testLongAmbiguousTailMatchesFreshLookup() {
         let session = session()
         defer { vime_rime_destroy_session(session) }

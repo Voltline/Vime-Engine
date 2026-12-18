@@ -6,6 +6,11 @@
 //
 // 2011-07-10 GONG Chen <chen.sst@gmail.com>
 //
+#ifdef __APPLE__
+#include <atomic>
+#include <exception>
+#include <dispatch/dispatch.h>
+#endif
 #include <algorithm>
 #include <stack>
 #include <cmath>
@@ -846,6 +851,61 @@ WordGraph ScriptTranslation::PrepareForMakingSentence(
     const SyllableGraph& syllable_graph) {
   const int kMaxSyllablesForUserPhraseQuery = 5;
   WordGraph graph;
+#ifdef __APPLE__
+  // Position count alone overestimates long, unambiguous readings.
+  // Count distinct syllable IDs across positions, not every spelling path.
+  if (translator_->nine_key() && translator_->blacklist().empty()) {
+    size_t width = 0;
+    for (const auto& index : syllable_graph.indices)
+      width += index.second.size();
+    // Scheduling crossovers only. Never drop a start or change its order.
+    constexpr size_t kParallelWidth = 384;
+    const size_t workers = width >= 2 * kParallelWidth ? 4
+                           : width >= kParallelWidth ? 2 : 1;
+    if (workers > 1) {
+      // Allocate all destinations before dispatch. User data and priority
+      // within each row stay serial. Only immutable system lookups fan out.
+      struct Row {
+        size_t start;
+        map<int, DictEntryList>* entries;
+      };
+      vector<Row> rows;
+      rows.reserve(syllable_graph.edges.size());
+      for (const auto& x : syllable_graph.edges) {
+        auto& entries = graph[x.first];
+        if (user_dict)
+          EnrollEntries(entries, user_dict->Lookup(
+              syllable_graph, x.first, kMaxSyllablesForUserPhraseQuery));
+        rows.push_back({x.first, &entries});
+      }
+      std::atomic<size_t> cursor{0};
+      // Exceptions must not unwind through the dispatch callback.
+      std::exception_ptr errors[4];
+      auto worker = [&](size_t slot) {
+        for (;;) {
+          const size_t i = cursor.fetch_add(1, std::memory_order_relaxed);
+          if (i >= rows.size())
+            return;
+          const auto& row = rows[i];
+          try {
+            EnrollEntries(*row.entries, dict->Lookup(syllable_graph, row.start));
+          } catch (...) {
+            errors[slot] = std::current_exception();
+            return;
+          }
+        }
+      };
+      dispatch_apply_f(workers, DISPATCH_APPLY_AUTO, &worker,
+                       [](void* context, size_t slot) {
+                         (*static_cast<decltype(worker)*>(context))(slot);
+                       });
+      for (const auto& error : errors)
+        if (error)
+          std::rethrow_exception(error);
+      return graph;
+    }
+  }
+#endif
   for (const auto& x : syllable_graph.edges) {
     auto& same_start_pos = graph[x.first];
     if (user_dict) {

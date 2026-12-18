@@ -386,12 +386,12 @@ void vime_rime_set_option(VimeRimeSession session, const char *option, bool valu
     guarded([&] { api()->set_option(session, option, value); return true; });
 }
 
-VimeRimeSnapshot vime_rime_snapshot(VimeRimeSession session, int32_t candidateLimit) {
+static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidateLimit, bool readCommit) {
     VimeRimeSnapshot snapshot = {};
     snapshot.highlighted = -1;
     guarded([&] {
         RIME_STRUCT(RimeCommit, commit);
-        if (api()->get_commit(session, &commit)) {
+        if (readCommit && api()->get_commit(session, &commit)) {
             snapshot.commit = copy(commit.text);
             std::lock_guard<std::mutex> lock(commit_lock);
             auto last = last_commits.find(session);
@@ -456,6 +456,34 @@ VimeRimeSnapshot vime_rime_snapshot(VimeRimeSession session, int32_t candidateLi
         return true;
     });
     return snapshot;
+}
+
+VimeRimeSnapshot vime_rime_snapshot(VimeRimeSession session, int32_t candidateLimit) {
+    return read_snapshot(session, candidateLimit, true);
+}
+
+VimeRimeSnapshot vime_rime_preview_initials(VimeRimeSession session, const char *spelling, int32_t limit) {
+    VimeRimeSnapshot result = {};
+    guarded([&] {
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *ctx = owner ? owner->context() : nullptr;
+        if (!ctx || !spelling || limit <= 0) return false;
+        const auto& input = ctx->input();
+        if (input.size() < 2 || input.size() > 4 || ctx->caret_pos() != input.size() ||
+            ctx->composition().GetConfirmedPosition() != 0) return false;
+        std::string expected;
+        for (char digit : input) {
+            if (digit < '2' || digit > '9') return false;
+            if (!expected.empty()) expected += '\'';
+            expected += digit;
+        }
+        if (expected != spelling) return false;
+        rime::Context::Preview preview(*ctx);
+        ctx->set_input(spelling);
+        result = read_snapshot(session, limit, false);
+        return true;
+    });
+    return result;
 }
 
 void vime_rime_snapshot_free(VimeRimeSnapshot *snapshot) {
