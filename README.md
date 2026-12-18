@@ -50,19 +50,18 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | `Tests/VimeCoreTests/` | 引擎的 XCTest |
 | `Dependencies/` | 内置的 librime（`VimeRime`）和 SentencePiece 分词器（`VimeSentencePiece`） |
 | `AndroidSupport/` | 在 Android 上编译 `VimeCore` 所需的系统框架替代模块和模型运行时 |
-| `Docs/` | 架构、接入和重写计划 |
+| `Docs/` | 开发指南、研究报告、上游维护和迁移记录 |
 
 ## 文档
 
-| 想了解什么 | 从这里开始 |
-| --- | --- |
-| 一次按键怎样变成候选，选中前缀后为什么还能继续输入 | [输入流程与架构](Docs/Architecture.md) |
-| 怎样编译、接入 iOS 或 Android、准备资源、排查两端候选差异 | [宿主接入与验证](Docs/Integration.md) |
-| C、C++ 调用共享会话 | [会话接口 v1](Docs/SessionABI.md) |
-| 共享引擎的边界、基线及验收 | [独立化与融合](Docs/SharedEngine.md) |
-| 跟进 Rime 和 azooKey 上游、交接下游改动 | [审计与迁移手册](Docs/Upstream/Maintenance.md) |
-| M4 性能基线、瓶颈定位与验收 | [融合引擎性能优化计划](Docs/M4Performance.md) |
-| 已暂停的全自研试验 | [自研引擎重写计划](Docs/Rewrite.md) |
+从[文档首页](Docs/README.md)按任务查找。性能数据、取舍依据和复现方法收录在[研究报告](Docs/Research/README.md)。
+
+| 主题 | 入口 |
+|---|---|
+| 开发 | [输入流程](Docs/Architecture.md) · [客户端接入](Docs/Integration.md) · [C 接口](Docs/SessionABI.md) |
+| 性能 | [候选就绪](Docs/Research/M4Performance.md) · [九键与词典](Docs/Research/M7NineKey.md) · [候选复用](Docs/Research/CandidateReuse.md) |
+| 输入体验 | [模型价值](Docs/Research/Studies/M4ModelValue.md) · [模型介入](Docs/Research/M7Summary.md) · [候选稳定性](Docs/Research/M7Pilot.md) |
+| 维护 | [上游审计](Docs/Upstream/Maintenance.md) · [迁移记录](Docs/SharedEngine.md) · [已暂停的自研方案](Docs/History/Rewrite.md) |
 
 ## 许可与致谢
 

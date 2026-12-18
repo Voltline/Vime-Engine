@@ -1,6 +1,6 @@
-# Vime 自研输入引擎重写计划
+# 全自研输入引擎方案（已暂停）
 
-**全自研试验已暂停，代码保留在 `feat/native-engine`。** 当前工作见[独立化与融合](SharedEngine.md)。 当前公开的源码仍采用[现有架构](Architecture.md)。本计划以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 为拆分起点。动工前将两端后续修复纳入回归样例，并重新记录比较基线。
+本文保留原始设计与验收条件，阶段编号仅适用于 `feat/native-engine`。当前实现见[输入流程](../Architecture.md)，选型经过见[共享引擎迁移](../SharedEngine.md)。原始拆分基线为 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6)。
 
 ## 1. 目标与完成标准
 
@@ -34,13 +34,13 @@
 
 | 现有依赖点 | 新核心需要提供的能力 |
 | --- | --- |
-| [RimeEngine](../Sources/VimeCore/Chinese/RimeEngine.swift)、[ChineseInputSession](../Sources/VimeCore/Chinese/ChineseInputSession.swift) | 键序列编辑、方案切换、读音分段、整词与前缀候选、组句、简繁显示、续词和选词消费范围 |
-| [ChinesePinyinLexicon](../Sources/VimeCore/Chinese/ChinesePinyinLexicon.swift)、[AndroidHanReading 与 AndroidKanaReading](../Sources/VimeCore/Android/AndroidKanaReading.swift) | 从原始词条生成字音、多音字先验、文字到读音的反向索引，替换 `vime_pinyin.table.bin`、旧读音表及查询桥。覆盖选区再转换 |
-| [ChineseLearnedWords](../Sources/VimeCore/Chinese/ChineseLearnedWords.swift)、[VimeRime](../Dependencies/VimeRime) | 用户词读写、待办导入与删除、简繁短语转换、方案编译和数据校验。替换五处上游补丁所承载的行为，按[补丁记录](../Dependencies/VimeRime/UPSTREAM.md)逐项列测试 |
-| [KeyboardSession](../Sources/VimeCore/Input/KeyboardSession.swift)、[RomajiConverter](../Sources/VimeCore/Input/RomajiConverter.swift)、[JapaneseCandidateEngine](../Sources/VimeCore/Candidates/Engine/JapaneseCandidateEngine.swift) | 自有按键缓冲、假名转换、词形规则、连接代价、文节选择、候选快照、下一词预测和学习 |
-| [拼音查日字](../Sources/VimeCore/Chinese/PinyinLookupCandidates.swift)、[Emoji 搜索](../Sources/VimeCore/UI/Symbols/KeyboardEmojiSearch.swift)、[Android 键盘命令](../Sources/VimeCore/Android/EngineHost+Keyboard.swift) | 消除 `ComposingText` 及默认表情词典依赖。覆盖罗马字与拼音冲突、读音搜索和平台特有命令 |
-| [VimeDictionary](../Sources/VimeDictionary/Dictionary.swift)、[资源定位](../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) | 由自有语言包提供日语词典和表情读音。协调更新 iOS 链接目标与 Android 资源打包脚本，最后移除旧产品 |
-| [韩语](../Sources/VimeCore/Korean)、[英文滑行](../Sources/VimeCore/Input/Glide)、[按键纠错](../Sources/VimeCore/UI/Keys/KeyHitCorrection.swift) | 为这些已有能力建立行为样例，在新核心中重写组字、补全、触点评分与撤销路径，使其也使用同一套事件与学习记录 |
+| [RimeEngine](../../Sources/VimeCore/Chinese/RimeEngine.swift)、[ChineseInputSession](../../Sources/VimeCore/Chinese/ChineseInputSession.swift) | 键序列编辑、方案切换、读音分段、整词与前缀候选、组句、简繁显示、续词和选词消费范围 |
+| [ChinesePinyinLexicon](../../Sources/VimeCore/Chinese/ChinesePinyinLexicon.swift)、[AndroidHanReading 与 AndroidKanaReading](../../Sources/VimeCore/Android/AndroidKanaReading.swift) | 从原始词条生成字音、多音字先验、文字到读音的反向索引，替换 `vime_pinyin.table.bin`、旧读音表及查询桥。覆盖选区再转换 |
+| [ChineseLearnedWords](../../Sources/VimeCore/Chinese/ChineseLearnedWords.swift)、[VimeRime](../../Dependencies/VimeRime) | 用户词读写、待办导入与删除、简繁短语转换、方案编译和数据校验。替换五处上游补丁所承载的行为，按[补丁记录](../../Dependencies/VimeRime/UPSTREAM.md)逐项列测试 |
+| [KeyboardSession](../../Sources/VimeCore/Input/KeyboardSession.swift)、[RomajiConverter](../../Sources/VimeCore/Input/RomajiConverter.swift)、[JapaneseCandidateEngine](../../Sources/VimeCore/Candidates/Engine/JapaneseCandidateEngine.swift) | 自有按键缓冲、假名转换、词形规则、连接代价、文节选择、候选快照、下一词预测和学习 |
+| [拼音查日字](../../Sources/VimeCore/Chinese/PinyinLookupCandidates.swift)、[Emoji 搜索](../../Sources/VimeCore/UI/Symbols/KeyboardEmojiSearch.swift)、[Android 键盘命令](../../Sources/VimeCore/Android/EngineHost+Keyboard.swift) | 消除 `ComposingText` 及默认表情词典依赖。覆盖罗马字与拼音冲突、读音搜索和平台特有命令 |
+| [VimeDictionary](../../Sources/VimeDictionary/Dictionary.swift)、[资源定位](../../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) | 由自有语言包提供日语词典和表情读音。协调更新 iOS 链接目标与 Android 资源打包脚本，最后移除旧产品 |
+| [韩语](../../Sources/VimeCore/Korean)、[英文滑行](../../Sources/VimeCore/Input/Glide)、[按键纠错](../../Sources/VimeCore/UI/Keys/KeyHitCorrection.swift) | 为这些已有能力建立行为样例，在新核心中重写组字、补全、触点评分与撤销路径，使其也使用同一套事件与学习记录 |
 
 ## 4. 建议架构
 
@@ -109,8 +109,8 @@ flowchart LR
 
 | 数据 | 转换方式 | 检查方法 |
 | --- | --- | --- |
-| 中文登记词与 Rime 学习词 | 登记词保持用户来源。学习词以[现有导出字段](../Sources/VimeCore/Chinese/ChineseLearnedWords.swift)中的文字、拼音、次数为起点。按顺序处理尚未合并的导入和删除 | 用包含多音字、重复导入、负次数删除及同字不同音的样本核对结果 |
-| 日语登记词、快捷短语 | 优先使用 [Vime JSON](../Sources/VimeCore/Candidates/Dictionary/JapaneseUserDictionaryInterchange.swift) 保留条目语义，单独映射词类与快捷项 | 比对条目数、读音、表记、完整读音才出现的快捷项 |
+| 中文登记词与 Rime 学习词 | 登记词保持用户来源。学习词以[现有导出字段](../../Sources/VimeCore/Chinese/ChineseLearnedWords.swift)中的文字、拼音、次数为起点。按顺序处理尚未合并的导入和删除 | 用包含多音字、重复导入、负次数删除及同字不同音的样本核对结果 |
+| 日语登记词、快捷短语 | 优先使用 [Vime JSON](../../Sources/VimeCore/Candidates/Dictionary/JapaneseUserDictionaryInterchange.swift) 保留条目语义，单独映射词类与快捷项 | 比对条目数、读音、表记、完整读音才出现的快捷项 |
 | 原生学习、个人搭配与韩语词频 | 对能解释的字段分别转换。原始次数通过校准映射到新权重。无法还原的上下文摘要和原生内部状态单列，保留旧数据供恢复 | 比较迁移前后选择、撤销、忘词和清空学习。统计可迁移、跳过、冲突和失败项 |
 | 自定义键位、模型开关与输入方案 | 保持宿主文件格式和标识。通过适配层映射到新核心事件及语言配置 | 旧备份恢复后逐键回放，覆盖点击、上滑、组合符号与语言切换 |
 

@@ -1,4 +1,8 @@
-# M4 第三轮 · 模型计算与回归
+# 模型计算与跨端回归
+
+[研究目录](../README.md) · [测量方法](../Methods.md)
+
+预载模型后，60 键全拼输入 P95 下降，55 键略升。分开检验计算收益、客户端回放和模拟器时限，避免把模拟器观测直接外推至手机。
 
 2026-12-17，运行代码截至 `483f0d4`，工具与测试截至 `f6ff138`。沿用[首轮](M4FirstRun.md)的设备、词典和[第二轮](M4Poet.md)的模型。行为对照为 M3 `5f0fefc`，本轮性能对照为 `61d81ea`。未改词典、排序、纠错强度、展示窗口和学习策略。
 
@@ -41,13 +45,13 @@ Mac Release，模型预载。中文每组预热一轮、记录三轮，按旧新
 - 日语快速输入对照使用 20、40、80 ms 三档间隔，每版共 387 个请求。Debug 模拟器两版均有 99 次发布前取消、零过期回调，72 次末键初始发布均错过模型时限。M3 第一次未加载测试模型，剔除该次，在临时副本显式指定测试资源包后重测。
 - Mac Release 另用相同 8 条输入、上下文、间隔和三轮顺序直接驱动 worker，以异步等待代替 XCTest expectation。两版的 72 次末键都使用模型，过期回调均为 0。M3 取消 1 次，M4 为 0。不能将模拟器的时限表现直接归因于新实现。
 
-## 复跑和剩余验收
+## 复现条件与设备覆盖
 
 1. 参考[首轮命令](M4FirstRun.md)链接两个 Release 检出。分别设置 `M4_LANGUAGE=zh` 或 `ja`。模型、节奏选项见[第二轮](M4Poet.md)。输出 CSV 的 first_changes 为观察期内首选变化次数。中文另设 `M4_EDIT_SNAPSHOT` 写入编辑回放 JSON。和 M4_SNAPSHOT 一样只保留在本地。独立计时时关闭快照。快速输入用 `TEST_RUNNER_VIME_RAPID_TYPING_AUDIT=1 Scripts/test.sh KeyboardRapidTypingTests CandidatePipelineTraceTests`。
 2. iOS 在隔离副本将 Tools/M4/M4DeviceReplayTests.swift 放到 Tests/UIKit/Diagnostics。分别使用 M3、当前共享版及自研 iOS `dee75dc2` 对应的引擎。自研版需 native.vdict、部首词典及 M4_NATIVE 编译条件。真机使用 simlease，仅运行该测试，临时用户目录、关闭学习，移除测试宿主的 VimeTestEnvironment 自动初始化以免触碰 App Group 设置。Release 开启测试访问。M4DEVICE 输出同步与就绪的 P50、P95、P99、最大值，单位 ms。M4COST 为进程 CPU 秒数和阶段末内存。三套设备测试构建已成功，补充短词和分位输出后已分别类型检查。16 Pro Max 锁屏，未执行设备测试，未安装。
 3. Android 在独立测试环境按 scripts/test_device_parity.sh 构建并安装两个 .parity 包，执行 `adb shell am instrument -w -e m4 true com.voltline.vime.parity.test/com.voltline.vime.ParityInstrumentation`。只使用测试包，初始化会清空其测试学习库。四个分位依次同上，单位 µs。模拟器已跑通，未连接 Android 真机。
-4. 双端真机仍需同机交替比较，尤其检查模型冷加载、日语末键参与、55 键退格、九宫格、连续输入期间的主线程和峰值内存。现有进程 CPU 和阶段采样不能替代分线程排队、取消后残留计算和分配峰值。Android 各历史版本的控制器接口还要分别验证。真机数据齐备前保留 M4.6 为待验收。
+4. 双端真机仍需同机交替比较，尤其检查模型冷加载、日语末键参与、55 键退格、九宫格、连续输入期间的主线程和峰值内存。现有进程 CPU 和阶段采样不能替代分线程排队、取消后残留计算和分配峰值。Android 各历史版本的控制器接口还要分别验证。随后完成了 [iOS 真机会话对照](M4Device.md)，Android 真机未覆盖。
 
 ## 回退
 
-按需单独回退中文 `483f0d4`、Android `1763a6c`、日语 `da3d685`、资源清理 `a40bb0e`，同步更新对应测试和双端锁定。前两轮 Rime 分别是 `b7e129f`、`74295b6`。整阶段回退使用 M3 三仓版本，见[计划](M4Performance.md)。
+按需单独回退中文 `483f0d4`、Android `1763a6c`、日语 `da3d685`、资源清理 `a40bb0e`，同步更新对应测试和双端锁定。前两轮 Rime 分别是 `b7e129f`、`74295b6`。整阶段回退使用 M3 三仓版本，见[计划](../M4Performance.md)。

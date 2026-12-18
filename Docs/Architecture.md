@@ -1,6 +1,8 @@
-# Vime-Engine 的输入流程
+# 输入流程与模块职责
 
-本文以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 的代码为准。要接入客户端，先看[宿主接入与验证](Integration.md)。要了解移除 Rime 和 azooKey 的工作，另见[自研引擎计划](Rewrite.md)。
+[文档首页](README.md) · [宿主接入](Integration.md) · [会话接口](SessionABI.md)
+
+宿主发出按键后，会话可能先返回编辑，再异步发布候选。排查显示或选词问题时先确认输入代次、候选是否就绪、选中项对应的原始编号。本文以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 的调用链为起点，后续迁移见[共享引擎记录](SharedEngine.md)。
 
 ## 从一次选词看各层职责
 

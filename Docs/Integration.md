@@ -1,6 +1,8 @@
-# 接入、资源和验证
+# 宿主接入、资源与验证
 
-这份指南面向维护 iOS 键盘、Android 输入法或新宿主的开发者。独立包已经可以单独编译。下文将仓库内的接口与客户端拆分分支中的接法分开说明。客户端正式切换时应记录各自采用的引擎提交和资源版本。
+[文档首页](README.md) · [输入流程](Architecture.md) · [C 接口](SessionABI.md)
+
+开发 iOS 或 Android 客户端先看[版本接入](#客户端使用已发布版本)和[资源放置](#资源放置)。新宿主从[首个会话](#运行第一个会话)开始。遇到候选差异，按[验证与定位](#验证与定位)核查版本、输入状态和模型。
 
 ## 准备开发环境
 
@@ -27,7 +29,7 @@ swift test --disable-automatic-resolution -j 4
 
 ### 客户端使用已发布版本
 
-iOS 的 `dev` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发客户端时，按 iOS 仓库说明恢复宿主资源，直接打开工程。其他 Swift 宿主可以在清单对应位置加入以下依赖。
+iOS 的 `dev` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发客户端时，按 iOS 仓库说明恢复宿主资源，直接打开工程。以下示例使用已验证的历史提交。接入时将 revision 换成目标版本的完整提交号。
 
 ```swift
 // Package.dependencies
@@ -38,7 +40,7 @@ iOS 的 `dev` 分支在 Xcode 工程中锁定远端 SwiftPM 提交。只开发�
 .product(name: "VimeCore", package: "Vime-Engine")
 ```
 
-根清单直接声明原生目标。修改独立子包设置后，同步根清单并运行 `python3 .github/check_manifest.py`。iOS 的 `Scripts/prepare_engine.sh` 仅用于需要相邻源码的资源工具。切换引擎时运行 `python3 Scripts/engine_pin.py --update <完整提交号>`，核对工程、锁文件和工具版本一致。回退时用旧提交号运行同一命令。仅本地路径可用的 M4 版本需要同时还原当时的客户端工程。
+根清单直接声明原生目标。修改独立子包设置后，同步根清单并运行 `python3 .github/check_manifest.py`。iOS 的 `Scripts/prepare_engine.sh` 仅用于需要相邻源码的资源工具。切换引擎时运行 `python3 Scripts/engine_pin.py --update <完整提交号>`，再运行 `python3 Scripts/engine_pin.py`，核对 Packages/VimeEngine.revision、project.pbxproj 和 Package.resolved 三处一致。回退时用旧提交号运行同一命令。仅本地路径可用的 M4 版本需要同时还原当时的客户端工程。
 
 Android 在 [Vime-Android](https://github.com/Voltline/Vime-Android/tree/dev) 获取匹配版本清单，按其 README 配置独立 AAR 密钥后执行以下命令。发布与解包都由 Android 仓库的脚本负责，GitHub 预发布挂在相应引擎提交下。
 
@@ -108,16 +110,17 @@ func replayHangul() -> [String] {
 
 ### Android
 
-[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。[HostABI](../Sources/VimeCore/Android/HostABI.swift) 提供版本化 C 入口。客户端负责 JNI、动态库打包、资源解包和主线程调度。拆分分支里的 Android 宿主通过 `VIME_ENGINE_PATH` 读取本地引擎包。以下命令从两个仓库的共同父目录执行，适用于含 `scripts/verify_engine.py` 的接入分支。
+[EngineHost](../Sources/VimeCore/Android/EngineHost.swift) 在 `os(Android)` 下编译。[HostABI](../Sources/VimeCore/Android/HostABI.swift) 提供版本化 C 入口。客户端负责 JNI、动态库打包、资源解包和主线程调度。默认构建使用锁定的加密 AAR。仅在源码联调时选择 `source` 模式，并通过 `VIME_ENGINE_PATH` 指定本地引擎包。以下命令从两个仓库的共同父目录执行。
 
 ```sh
+export ORG_GRADLE_PROJECT_vimeEngineAar=source
 export VIME_ENGINE_PATH="$PWD/Vime-Engine"
 cd Vime-Android
 python3 scripts/verify_engine.py
 python3 -B -m unittest discover -s scripts
 ```
 
-指纹覆盖引擎构建文件。接入分支已排除根目录 `.github`、文档、测试、构建缓存和 SwiftPM 锁文件等。复现两端差异还需对比各宿主的依赖解析结果与资源清单。更新锁定值前先审阅实际差异。
+指纹覆盖引擎构建文件。指纹计算排除根目录 `.github`、文档、测试、构建缓存和 SwiftPM 锁文件等。复现两端差异还需对比各宿主的依赖解析结果与资源清单。更新锁定值前先审阅实际差异。
 
 **调用顺序**
 
