@@ -6,7 +6,10 @@
 //
 // 2011-07-10 GONG Chen <chen.sst@gmail.com>
 //
-#ifdef __APPLE__
+// Apple SDKs expose Dispatch directly. Android opts in when built with
+// the Swift SDK's static libdispatch. Standalone NDK builds stay serial.
+#if defined(__APPLE__) || (defined(__ANDROID__) && VIME_RIME_USE_DISPATCH)
+#define VIME_T9_DISPATCH 1
 #include <atomic>
 #include <exception>
 #include <dispatch/dispatch.h>
@@ -858,7 +861,7 @@ WordGraph ScriptTranslation::PrepareForMakingSentence(
     const SyllableGraph& syllable_graph) {
   const int kMaxSyllablesForUserPhraseQuery = 5;
   WordGraph graph;
-#ifdef __APPLE__
+#ifdef VIME_T9_DISPATCH
   // Position count alone overestimates long, unambiguous readings.
   // Count distinct syllable IDs across positions, not every spelling path.
   if (translator_->nine_key() && translator_->blacklist().empty()) {
