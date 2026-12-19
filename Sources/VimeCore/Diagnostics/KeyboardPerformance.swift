@@ -32,9 +32,14 @@ public nonisolated enum KeyboardPerformance {
         case glideRecognition
     }
 
+    /// Receives every recorded interval as it ends: its stage and its start
+    /// and end on the `systemUptime` clock. Called on the recording thread.
+    public typealias SpanSink = @Sendable (Stage, _ start: TimeInterval, _ end: TimeInterval) -> Void
+
     private final class Storage: @unchecked Sendable {
         let lock = NSLock()
         var enabled = false
+        var sink: SpanSink?
         var samples: [Stage: [Double]] = [:]
         var totalCounts: [Stage: UInt64] = [:]
         var windows: [Stage: Window] = [:]
@@ -58,7 +63,14 @@ public nonisolated enum KeyboardPerformance {
     }
     private static let storage = Storage()
 
-    static func configure(enabled: Bool, reset: Bool = false) {
+    /// Lets a host collect per-key timings; nil stops it. Spans arrive only
+    /// while recording is enabled.
+    public static func setSpanSink(_ sink: SpanSink?) {
+        storage.lock.lock(); defer { storage.lock.unlock() }
+        storage.sink = sink
+    }
+
+    public static func configure(enabled: Bool, reset: Bool = false) {
         storage.lock.lock(); defer { storage.lock.unlock() }
         storage.enabled = enabled
         if reset {
@@ -77,9 +89,13 @@ public nonisolated enum KeyboardPerformance {
 
     public static func record(_ stage: Stage, since start: TimeInterval?) {
         guard let start else { return }
-        let milliseconds = (ProcessInfo.processInfo.systemUptime - start) * 1000
-        storage.lock.lock(); defer { storage.lock.unlock() }
-        guard storage.enabled else { return }
+        let end = ProcessInfo.processInfo.systemUptime
+        let milliseconds = (end - start) * 1000
+        storage.lock.lock()
+        guard storage.enabled else { storage.lock.unlock(); return }
+        let sink = storage.sink
+        defer { sink?(stage, start, end) }
+        defer { storage.lock.unlock() }
         // Mutate the stored tail directly. A local array copy followed by
         // append triggers CoW allocation for every instrumented cell/glyph.
         if storage.samples[stage, default: []].count == 256 { storage.samples[stage]?.removeFirst() }
