@@ -430,6 +430,8 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         // Follows the typing session's schema and options.
         let schema = nineKey ? Self.nineKeySchema : fuzzy.schema
         if lookupOptions?.schema != schema || lookupOptions?.traditional != traditional || lookupOptions?.taiwan != taiwanForms {
+            let switchedAt = KeyboardPerformance.start()
+            defer { KeyboardPerformance.record(.rimeLookupSchemaSwitch, since: switchedAt) }
             if !vime_rime_select_schema(lookupSession, schema) {
                 guard !nineKey else { lookupOptions = nil; return false }
                 _ = vime_rime_select_schema(lookupSession, "vime_pinyin")

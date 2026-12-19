@@ -31,7 +31,7 @@ public nonisolated enum KeyboardPerformance {
         // Chinese key path, split for per-key timing: waiting on Rime's serial
         // queue, running the command, lookups and continuations that share
         // the queue, the hop back to main, and main-thread work before ranking.
-        case rimeQueueWait, rimeCommand, rimeLookupStep, rimeContinuations, rimeMainHop
+        case rimeQueueWait, rimeCommand, rimeLookupStep, rimeContinuations, rimeMainHop, rimeLookupSchemaSwitch
         case chineseReceive, chineseSuggestionRequest, chineseRoundPreparation
         // A key whose candidates never became current before the next key:
         // still waiting on Rime, on the model round, or neither.
