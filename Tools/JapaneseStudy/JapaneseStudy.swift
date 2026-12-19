@@ -80,7 +80,7 @@ final class JapaneseStudy: XCTestCase {
     let e = engine()
     let model = try JapaneseLanguageModelV6(
       bundle: XCTUnwrap(Bundle(path: XCTUnwrap(env["M4_MODEL_BUNDLE"]))))
-    e.converter.inspectSentences = true
+    e.converter.wholeSentenceLimit = JapaneseLanguageModelV6.azookeyLimit
     func score(_ a: List, _ reading: String) throws -> List {
       try XCTUnwrap(
         JapaneseCandidateWorker.rerankWithV6(
@@ -91,7 +91,7 @@ final class JapaneseStudy: XCTestCase {
       let key = parts[0]
       let target = parts[1]
       let a = simple(e, key)
-      let more = e.studyPool.filter {
+      let more = e.wholeSentences.filter {
         $0.fullConsumption && $0.exactReading
           && !Engine.isMalformedSurface($0.text, reading: $0.queryReading)
       }
@@ -118,9 +118,9 @@ final class JapaneseStudy: XCTestCase {
     let model = try JapaneseLanguageModelV6(
       bundle: XCTUnwrap(Bundle(path: XCTUnwrap(env["M4_MODEL_BUNDLE"]))))
     func modelRank(_ x: Engine, _ key: String, _ target: String) throws -> [Int] {
-      x.converter.inspectSentences = true
+      x.converter.wholeSentenceLimit = JapaneseLanguageModelV6.azookeyLimit
       let a = simple(x, key)
-      let more = x.studyPool.filter {
+      let more = x.wholeSentences.filter {
         $0.fullConsumption && $0.exactReading
           && !Engine.isMalformedSurface($0.text, reading: $0.queryReading)
       }
@@ -270,7 +270,7 @@ final class JapaneseStudy: XCTestCase {
     let e = engine()
     let model = try JapaneseLanguageModelV6(
       bundle: XCTUnwrap(Bundle(path: XCTUnwrap(env["M4_MODEL_BUNDLE"]))))
-    e.converter.inspectSentences = true
+    e.converter.wholeSentenceLimit = JapaneseLanguageModelV6.azookeyLimit
     for (i, pair) in pairs.enumerated() {
       e.reset()
       var previous: [List] = [[], [], [], [], []]
@@ -278,7 +278,7 @@ final class JapaneseStudy: XCTestCase {
       for (k, ch) in pair.components(separatedBy: " ")[0].enumerated() {
         c.insertAtCursorPosition(String(ch), inputStyle: .direct)
         let base = e.candidates(for: c, revision: k + 1, includeCorrections: false)
-        let more = e.studyPool.filter {
+        let more = e.wholeSentences.filter {
           $0.fullConsumption && $0.exactReading
             && !Engine.isMalformedSurface($0.text, reading: $0.queryReading)
         }
@@ -318,7 +318,7 @@ final class JapaneseStudy: XCTestCase {
   func testCost() throws {
     let e = engine()
     let mode = env["STUDY_MODE"] ?? "base"
-    e.converter.inspectSentences = mode != "base" && mode != "short"
+    e.converter.wholeSentenceLimit = (mode != "base" && mode != "short") ? JapaneseLanguageModelV6.azookeyLimit : 0
     let model = try JapaneseLanguageModelV6(
       bundle: XCTUnwrap(Bundle(path: XCTUnwrap(env["M4_MODEL_BUNDLE"]))))
     for pass in 0...3 {
@@ -330,7 +330,7 @@ final class JapaneseStudy: XCTestCase {
           mode != "base" && mode != "short"
           ? pack(
             a,
-            e.studyPool.filter {
+            e.wholeSentences.filter {
               $0.fullConsumption && $0.exactReading
                 && !Engine.isMalformedSurface($0.text, reading: $0.queryReading)
             }, capped: mode == "cap", compact: mode == "compact"

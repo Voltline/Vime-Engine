@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS, Xcode, pinned SwiftPM dependencies and the Japanese model bundle.
+# macOS, Xcode, the engine's submodules and the Japanese model bundle.
 set -euo pipefail
 : "${M4_MODEL_BUNDLE:?Set M4_MODEL_BUNDLE to the absolute model resources directory}"
 tools=$(cd "$(dirname "$0")" && pwd)
@@ -10,7 +10,7 @@ out=$PWD
 echo "Study output in $out"
 cleanup() {
     if [[ "$PWD" = "$out" && "$out" == */vime-ja.???????? ]]; then
-        rm -rf -- engine AzooKeyKanaKanjiConverter
+        rm -rf -- engine
     fi
 }
 trap cleanup EXIT

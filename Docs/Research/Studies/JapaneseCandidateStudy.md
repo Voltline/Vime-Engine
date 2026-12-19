@@ -4,6 +4,8 @@
 
 ## 结论
 
+> 12-19 跟进：「保留前 17 个完整候选，最多补 3 条整句」已进入正式行为（`JapaneseCandidateWorker.addingWholeSentences`），换后文的学习样本纳入 `JapaneseSentencePoolTests`。下文是当时的实验记录，正式行为以代码为准。
+
 保留现有正式行为。优先让「保留前 17 个完整候选，最多补 3 条整句」进入端侧试验。40 条定向样本中，V6 前五命中从 35 条升至 39 条，正常首选命中保留 31 条，新增 2 条。新增的 20 条里前五只多 1 条，首选持平。尚无足够依据调整默认阈值。
 
 个人学习另有一个风险。先确认「箸を使う」，再输入「はしをわたる」，原本首选的「橋を渡る」从普通候选池消失。有限补充整句后，V6 在该例能恢复首选。下一步应把换后文的样本纳入每次学习回归。
@@ -90,11 +92,11 @@ Apple M3、macOS 27.3、Swift Release，使用 iOS 仓库的 TinyJapaneseV6 资�
 
 ## 复测
 
-在 macOS 安装 Xcode，先在引擎根目录解析已锁定的依赖。M4_MODEL_BUNDLE 指向含日语模型、分词器、假名索引和清单的资源目录。模型与用户数据不写入仓库。
+在 macOS 安装 Xcode，先在引擎根目录取得 azooKey 词典子模块。M4_MODEL_BUNDLE 指向含日语模型、分词器、假名索引和清单的资源目录。模型与用户数据不写入仓库。
 
 ```bash
-swift package resolve
+git submodule update --init --recursive
 M4_MODEL_BUNDLE="/absolute/path/to/Vime/Shared/Resources" bash Tools/JapaneseStudy/study.sh
 ```
 
-[脚本](../../../Tools/JapaneseStudy/study.sh) 导出当前 HEAD，复制固定版本的转换器，在临时副本中开启观测。输出目录包含数值 TSV 和测试日志，退出时清理临时源码与构建。脚本对上游代码形状有依赖，升级后需核查插入点。学习、模型调用和排序都在测试进程内运行。正式包与客户端不包含实验代码。
+[脚本](../../../Tools/JapaneseStudy/study.sh) 导出当前 HEAD 和词典，在临时副本中加入实验测试。整句由引擎自带的 `wholeSentenceLimit` 和 `JapaneseCandidateEngine.wholeSentences` 取得（见 [AzooKey 改动记录](../../../Dependencies/AzooKey/UPSTREAM.md)），不再修改转换器副本。输出目录包含数值 TSV 和测试日志，退出时清理临时源码与构建。学习、模型调用和排序都在测试进程内运行。正式包与客户端不包含实验代码。
