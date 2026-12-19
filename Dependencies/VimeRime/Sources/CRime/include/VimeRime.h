@@ -35,6 +35,8 @@ typedef struct {
     bool sentence;
     /// Rime's ranking score; higher is likelier.
     double quality;
+    /// Spelled through a correction rule rather than the keys as typed.
+    bool correction;
 } VimeRimeCandidate;
 
 typedef struct {

@@ -447,6 +447,7 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
             out.coversInput = candidate->end() >= inputLength;
             out.sentence = genuine->type() == "sentence";
             out.quality = genuine->quality();
+            if (auto phrase = std::dynamic_pointer_cast<rime::Phrase>(genuine)) out.correction = phrase->correction();
             if (genuine != candidate) {
                 const auto original = genuine->text();
                 if (original != text) out.genuine = copy(original.c_str());

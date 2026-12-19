@@ -78,6 +78,9 @@ class Phrase : public Candidate {
   }
   double weight() const { return entry_->weight; }
   void set_weight(double weight) { entry_->weight = weight; }
+  // Vime: spelled through a correction rule, not as typed.
+  bool correction() const { return correction_; }
+  void set_correction(bool correction) { correction_ = correction; }
   Code& code() const { return entry_->code; }
   const DictEntry& entry() const { return *entry_; }
   const Language* language() const { return language_; }
@@ -106,6 +109,7 @@ class Phrase : public Candidate {
  protected:
   const Language* language_;
   an<DictEntry> entry_;
+  bool correction_ = false;
   an<PhraseSyllabifier> syllabifier_;
 };
 
