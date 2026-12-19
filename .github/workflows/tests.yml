@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive  # azooKey's dictionaries
       - run: swift --version
       - run: python3 .github/check_manifest.py
       - run: swift test --disable-automatic-resolution -j 4
