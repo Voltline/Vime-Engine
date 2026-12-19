@@ -39,6 +39,8 @@ public nonisolated enum KeyboardPerformance {
         // Work on the shared model queue: the wait before candidate scoring
         // starts, and the sentence generation and correction runs it shares the queue with.
         case chineseScoringQueueWait, chineseModelGeneration, chineseModelCorrection
+        // A generated sentence reached the candidates (leading them, or not).
+        case chineseGenerationShown, chineseGenerationLeads
         // English glide typing: from lifting the finger to the word chosen.
         case glideRecognition
     }

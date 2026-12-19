@@ -2779,6 +2779,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         if generatedLeads { leadBeforeLateCorrection = presentations.first?.text }
         show(shownCandidates, order: order, pauseUpdate: true)
         if received == sent { onCandidatesChange?() }
+        KeyboardPerformance.record(generatedLeads ? .chineseGenerationLeads : .chineseGenerationShown,
+                                   since: KeyboardPerformance.start())
     }
 }
 
