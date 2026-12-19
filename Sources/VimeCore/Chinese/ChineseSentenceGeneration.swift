@@ -312,6 +312,8 @@ nonisolated enum ChineseSentenceGeneration {
                          completion: @escaping @MainActor ([Candidate]?) -> Void) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
+            let ranAt = KeyboardPerformance.start()
+            defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var result: [Candidate]?
             let stop = { request.isCancelled || storage.isSuspended }
             let context = VimeLanguageModel.sentenceContext(leftContext)
@@ -381,6 +383,8 @@ nonisolated enum ChineseSentenceGeneration {
     ) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
+            let ranAt = KeyboardPerformance.start()
+            defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var decision: Decision?
             let stop = { request.isCancelled || storage.isSuspended }
             if !stop(), let model = storage.chineseModel, model.decodingMode == .task,
@@ -600,6 +604,8 @@ nonisolated enum ChineseSentenceGeneration {
     ) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async {
+            let ranAt = KeyboardPerformance.start()
+            defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var decision: Decision?
             let stop = { request.isCancelled || storage.isSuspended }
             let context = VimeLanguageModel.sentenceContext(leftContext)

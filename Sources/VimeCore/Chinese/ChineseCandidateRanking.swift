@@ -212,7 +212,9 @@ nonisolated enum ChineseCandidateRanking {
                       completion: @escaping @MainActor ([Double]?) -> Void) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         let warm = storage.isReady(for: .chinese)
+        let queuedAt = KeyboardPerformance.start()
         JapaneseCandidateWorker.modelQueue.async {
+            KeyboardPerformance.record(.chineseScoringQueueWait, since: queuedAt)
             var scores: [Double]?
             let cancelled = { request.isCancelled || storage.isSuspended }
             if !cancelled(), let model = storage.chineseModel, warm, !texts.isEmpty {

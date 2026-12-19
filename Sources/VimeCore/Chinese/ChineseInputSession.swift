@@ -2411,6 +2411,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
             guard let self, self.sentenceRequest === request, !request.isCancelled else { return }
             JapaneseCandidateWorker.modelQueue.async {
+                let ranAt = KeyboardPerformance.start()
+                defer { KeyboardPerformance.record(.chineseModelCorrection, since: ranAt) }
                 var found: (score: Double?, spellings: [(spelling: String, edit: ChineseSentenceCorrection.Edit)])?
                 if !request.isCancelled, !storage.isSuspended, let model = storage.chineseModel {
                     if bopomofo, !covers {
@@ -2491,6 +2493,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                                       context: String, key: String, request: ChineseCandidateRanking.Request) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         JapaneseCandidateWorker.modelQueue.async { [weak self] in
+            let ranAt = KeyboardPerformance.start()
+            defer { KeyboardPerformance.record(.chineseModelCorrection, since: ranAt) }
             let stop = { request.isCancelled || storage.isSuspended }
             var scores: [Double]?
             if !stop(), let model = storage.chineseModel {
@@ -2775,6 +2779,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         if generatedLeads { leadBeforeLateCorrection = presentations.first?.text }
         show(shownCandidates, order: order, pauseUpdate: true)
         if received == sent { onCandidatesChange?() }
+        KeyboardPerformance.record(generatedLeads ? .chineseGenerationLeads : .chineseGenerationShown,
+                                   since: KeyboardPerformance.start())
     }
 }
 
