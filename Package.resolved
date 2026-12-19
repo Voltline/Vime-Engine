@@ -1,14 +1,6 @@
 {
-  "originHash" : "4442b42708b9c685b47ebcffe499933b2e1d499e3ad24746d6e3f7cca6fc40e2",
+  "originHash" : "d5b582f70959d9a6e73417d74649756578bc0a440300654057041b07e5dacfec",
   "pins" : [
-    {
-      "identity" : "azookeykanakanjiconverter",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/azooKey/AzooKeyKanaKanjiConverter",
-      "state" : {
-        "revision" : "2ded571b756c65467a36cd9e02d06f2d828047fc"
-      }
-    },
     {
       "identity" : "jinja",
       "kind" : "remoteSourceControl",

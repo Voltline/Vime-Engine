@@ -5,8 +5,13 @@ import KanaKanjiConverterModule
 /// only VimeKeyboard links KanaKanjiConverterModuleWithDefaultDictionary, whose
 /// resource bundle the app (and the tests it hosts) read through Bundle.keyboardResources.
 nonisolated enum AzooKeyResources {
-    static let bundleName = "AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary"
-    private static let bundleRoot = Bundle.keyboardResources.url(forResource: bundleName, withExtension: "bundle")
+    /// SwiftPM names the bundle after the package that holds the target: the
+    /// engine since azooKey is vendored (Dependencies/AzooKey). The older
+    /// name is what Android's asset sync and replay copies still lay out.
+    static let bundleName = "VimeEngine_KanaKanjiConverterModuleWithDefaultDictionary"
+    static let legacyBundleName = "AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary"
+    private static let bundleRoot = [bundleName, legacyBundleName].lazy
+        .compactMap { Bundle.keyboardResources.url(forResource: $0, withExtension: "bundle") }.first
         ?? Bundle.main.bundleURL.appendingPathComponent("\(bundleName).bundle", isDirectory: true)
 
     #if os(macOS)
@@ -15,8 +20,8 @@ nonisolated enum AzooKeyResources {
     private final class BundleToken {}
     static let bundleURL: URL = {
         let products = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()
-        let sibling = products.appendingPathComponent("\(bundleName).bundle", isDirectory: true)
-        for root in [bundleRoot, sibling] {
+        let siblings = [bundleName, legacyBundleName].map { products.appendingPathComponent("\($0).bundle", isDirectory: true) }
+        for root in [bundleRoot] + siblings {
             for path in [root.appendingPathComponent("Contents/Resources"), root]
                 where FileManager.default.fileExists(atPath: path.appendingPathComponent("Dictionary/louds/charID.chid").path) {
                 return path

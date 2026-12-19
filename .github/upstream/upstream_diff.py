@@ -42,11 +42,11 @@ def validate(root):
     require(pins == [lock["rime"]["source_revision"]], "Rime source pin mismatch")
     az = lock["azookey"]
     url = az["url"][:-4]
-    manifest = (root / "Package.swift").read_text()
-    pins = re.findall(r'\.package\(url:\s*"' + re.escape(url) + r'",\s*revision:\s*"(' + SHA + ')"', manifest)
+    upstream = (root / "Dependencies/AzooKey/UPSTREAM.md").read_text()
+    pins = re.findall(r"^\| \[AzooKeyKanaKanjiConverter\]\(" + re.escape(url) + r"\) \| `(" + SHA + ")", upstream, re.M)
+    require(pins == [az["source_revision"]], "azooKey source pin mismatch")
     resolved = json.loads((root / "Package.resolved").read_text())["pins"]
-    actual = [p["state"]["revision"] for p in resolved if p.get("location") == url]
-    require(pins == actual == [az["source_revision"]], "azooKey source pin mismatch")
+    require(not any(p.get("location") == url for p in resolved), "azooKey is vendored; drop its SwiftPM pin")
     return lock
 
 

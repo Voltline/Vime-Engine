@@ -6,7 +6,7 @@
 
 [2026-12-19 上游审查](Reviews/2026-12-19-azookey.md) 记录了数词、年号、学习文件、用户词前缀与默认词典的变更，以及独立替换词典的对照结果。macOS 回放与 XCTest 会检查资源包内的 Contents/Resources 和平铺目录，并通过真实汉字转换验证词典加载。
 
-当前直接锁定 AzooKeyKanaKanjiConverter 提交，没有修改 SwiftPM 检出。升级可选择更新整包或在 Vime 层迁移单项行为。不要直接改 .build/checkouts。若以后确需长期改写依赖内部实现，将源码或独立分叉纳入版本管理，同步调整来源记录、校验工具和测试，保留对原上游的审计游标。
+2026-12-19 起 azooKey 源码放在仓库里：[Dependencies/AzooKey](../../Dependencies/AzooKey/UPSTREAM.md) 是上游 2ded571 的四个目标，`Package.swift` 直接编译它们，默认词典是固定到上游所锁提交的 git 子模块。这样 Vime 可以改转换器内部，例如读取混排前的整句。改动上游代码时在 UPSTREAM.md 的「Changes to upstream code」逐条登记原因和测试，升级时逐条迁移。Upstream.lock 的 source_revision 记录导入基点，upstream_diff.py --check 核对它与 UPSTREAM.md 一致。资源包改名为 `VimeEngine_KanaKanjiConverterModuleWithDefaultDictionary`，AzooKeyResources 同时认旧名。Android 的 `scripts/sync_assets.sh` 仍在 `.build/checkouts` 里找词典，引擎更新到这一版后要改为读 `engine/Dependencies/AzooKey/Sources/KanaKanjiConverterModuleWithDefaultDictionary`。
 
 | 上游变化 | Vime 对应位置 | 核对内容 |
 |---|---|---|

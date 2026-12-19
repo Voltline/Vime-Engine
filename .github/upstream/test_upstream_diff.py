@@ -52,7 +52,8 @@ class ReviewTests(unittest.TestCase):
 
     def test_metadata_drift(self):
         lock = review.validate(review.ROOT)
-        for path in ["Package.swift", "Package.resolved", "Dependencies/VimeRime/UPSTREAM.md"]:
+        for path in ["Package.swift", "Package.resolved", "Dependencies/VimeRime/UPSTREAM.md",
+                     "Dependencies/AzooKey/UPSTREAM.md"]:
             dest = self.root / path
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes((review.ROOT / path).read_bytes())

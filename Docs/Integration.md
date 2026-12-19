@@ -97,7 +97,7 @@ func replayHangul() -> [String] {
 | 能力 | 关键资源或配置 | 缺失时先查 |
 | --- | --- | --- |
 | 中文方案、读音与简繁转换 | `RimeData.bundle`，含配套的已编译方案、词典和转换数据 | `RimeEngine.bundledData` 是否能定位目录。若全拼可用而某个布局异常，检查该布局的方案有没有随包发布 |
-| 日语转换 | `AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary.bundle` 中的 `Dictionary` 与 `EmojiDictionary` | [AzooKeyResources](../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) 查找的包名、大小写和实际嵌入目标 |
+| 日语转换 | `VimeEngine_KanaKanjiConverterModuleWithDefaultDictionary.bundle`（旧名 `AzooKeyKanaKanjiConverter_…` 也认） 中的 `Dictionary` 与 `EmojiDictionary` | [AzooKeyResources](../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) 查找的包名、大小写和实际嵌入目标 |
 | 韩语、滑行与英文补全 | `KoreanLexicon.bin`、`EnglishGlideLexicon.txt` | 资源目录、词库映射和异步预热是否完成 |
 | 智能排序 | 中文 `VimeChineseTokenizerV1.model`、日语 `VimeJapaneseTokenizerV6.model` 及对应的模型和索引 | 模型与分词器的配套版本、内存压力状态和首轮预算 |
 | 个性化与过滤 | 可写的用户目录、`LearningExclusions.bin`、各语言的预测屏蔽表 | 输入框是否允许学习、当前区域策略、用户目录与共享容器是否可写 |
