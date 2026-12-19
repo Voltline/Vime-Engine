@@ -25,6 +25,41 @@ let androidTargets: [Target] = [
         ),
     ] + plainShims.map { .target(name: $0, path: "AndroidSupport/Sources/AndroidShims/\($0)") }
 
+// azooKey's converter, vendored from AzooKeyKanaKanjiConverter (MIT) at the
+// revision in .github/upstream/Upstream.lock; see Docs/Upstream/AzooKey.md.
+// Its default dictionaries are git submodules at the revisions upstream pins.
+// Zenzai (llama.cpp, SwiftyMarisa) stays off: its code is behind #if Zenzai.
+let azooKey = "Dependencies/AzooKey/Sources"
+let azooKeySettings: [SwiftSetting] = [
+    .enableUpcomingFeature("ExistentialAny"),
+    .enableUpcomingFeature("MemberImportVisibility"),
+    .enableUpcomingFeature("InternalImportsByDefault"),
+]
+let azooKeyTargets: [Target] = [
+    .target(name: "SwiftUtils", dependencies: [.product(name: "Algorithms", package: "swift-algorithms")],
+            path: "\(azooKey)/SwiftUtils", swiftSettings: azooKeySettings),
+    .target(name: "EfficientNGram", dependencies: [.product(name: "Transformers", package: "swift-tokenizers")],
+            path: "\(azooKey)/EfficientNGram", resources: [.copy("tokenizer")], swiftSettings: azooKeySettings),
+    .target(name: "KanaKanjiConverterModule",
+            dependencies: ["SwiftUtils", "EfficientNGram", .product(name: "Collections", package: "swift-collections")],
+            path: "\(azooKey)/KanaKanjiConverterModule", swiftSettings: azooKeySettings),
+    .target(name: "KanaKanjiConverterModuleWithDefaultDictionary", dependencies: ["KanaKanjiConverterModule"],
+            path: "\(azooKey)/KanaKanjiConverterModuleWithDefaultDictionary",
+            exclude: [
+                "azooKey_dictionary_storage/README.md",
+                "azooKey_dictionary_storage/LICENSE",
+                "azooKey_emoji_dictionary_storage/data",
+                "azooKey_emoji_dictionary_storage/scripts",
+                "azooKey_emoji_dictionary_storage/requirements.txt",
+                "azooKey_emoji_dictionary_storage/README.md",
+            ],
+            resources: [
+                .copy("azooKey_dictionary_storage/Dictionary"),
+                .copy("azooKey_emoji_dictionary_storage/EmojiDictionary"),
+            ],
+            swiftSettings: azooKeySettings),
+]
+
 let package = Package(
     name: "VimeEngine",
     platforms: [.iOS(.v18), .macOS(.v15)],
@@ -35,8 +70,10 @@ let package = Package(
         .library(name: "VimeDictionary", targets: ["VimeDictionary"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/azooKey/AzooKeyKanaKanjiConverter",
-                 revision: "d59a28e4c7ca049aef04f29a91eae9677a7753f2"),
+        // azooKey's own dependencies, with its version ranges.
+        .package(url: "https://github.com/apple/swift-algorithms", from: "1.0.0"),
+        .package(url: "https://github.com/apple/swift-collections", from: "1.0.0"),
+        .package(url: "https://github.com/ensan-hcl/swift-tokenizers", from: "0.0.1"),
     ],
     targets: [
         .target(
@@ -128,7 +165,7 @@ let package = Package(
         .target(
             name: "VimeDictionary",
             dependencies: [
-                .product(name: "KanaKanjiConverterModuleWithDefaultDictionary", package: "AzooKeyKanaKanjiConverter"),
+                "KanaKanjiConverterModuleWithDefaultDictionary",
             ]),
         .target(
             name: "VimeCore",
@@ -136,13 +173,15 @@ let package = Package(
                 "CVimeABI",
                 "CRime",
                 "CSentencePiece",
-                .product(name: "KanaKanjiConverterModule", package: "AzooKeyKanaKanjiConverter"),
+                "KanaKanjiConverterModule",
             ] + androidShims.map {
                 .target(name: $0, condition: .when(platforms: [.android]))
             },
             swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("MemberImportVisibility")]),
         .target(name: "CABIProbe", dependencies: ["CVimeABI"], path: "Tests/CABIProbe"),
-        .testTarget(name: "VimeCoreTests", dependencies: ["VimeCore", "CABIProbe"]),
-    ] + androidTargets,
+        .testTarget(name: "VimeCoreTests", dependencies: [
+            "VimeCore", "CABIProbe", "VimeDictionary", "KanaKanjiConverterModule",
+        ]),
+    ] + azooKeyTargets + androidTargets,
     cxxLanguageStandard: .cxx17
 )

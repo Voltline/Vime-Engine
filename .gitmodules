@@ -1,0 +1,6 @@
+[submodule "Dependencies/AzooKey/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage"]
+	path = Dependencies/AzooKey/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_dictionary_storage
+	url = https://github.com/ensan-hcl/azooKey_dictionary_storage
+[submodule "Dependencies/AzooKey/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_emoji_dictionary_storage"]
+	path = Dependencies/AzooKey/Sources/KanaKanjiConverterModuleWithDefaultDictionary/azooKey_emoji_dictionary_storage
+	url = https://github.com/ensan-hcl/azooKey_emoji_dictionary_storage

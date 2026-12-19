@@ -65,4 +65,4 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 
 ## 许可与致谢
 
-Vime-Engine 以 [GPL-3.0-or-later](LICENSE) 许可发布，并附有一项[额外许可](LICENSE-EXCEPTION)。假名汉字转换使用 [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)，中文输入使用 [librime](https://github.com/rime/librime) 和 [OpenCC](https://github.com/BYVoid/OpenCC)，分词使用 [SentencePiece](https://github.com/google/sentencepiece)。第三方组件保留各自的许可声明，来源见 [VimeRime](Dependencies/VimeRime/UPSTREAM.md) 和 [VimeSentencePiece](Dependencies/VimeSentencePiece/UPSTREAM.md)。
+Vime-Engine 以 [GPL-3.0-or-later](LICENSE) 许可发布，并附有一项[额外许可](LICENSE-EXCEPTION)。假名汉字转换使用 [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)，中文输入使用 [librime](https://github.com/rime/librime) 和 [OpenCC](https://github.com/BYVoid/OpenCC)，分词使用 [SentencePiece](https://github.com/google/sentencepiece)。第三方组件保留各自的许可声明，来源见 [VimeRime](Dependencies/VimeRime/UPSTREAM.md)、[AzooKey](Dependencies/AzooKey/UPSTREAM.md) 和 [VimeSentencePiece](Dependencies/VimeSentencePiece/UPSTREAM.md)。
