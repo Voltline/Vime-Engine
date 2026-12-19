@@ -23,6 +23,12 @@ public final class KanaKanjiConverter {
     }
 
     private let converter: Kana2Kanji
+    /// Vime: how many whole-sentence paths to keep from each request, before
+    /// they are mixed with prediction and clause results. 0 keeps none.
+    public var wholeSentenceLimit = 0
+    /// Vime: the best whole-sentence paths of the last request, by value.
+    /// Empty when the request had none or `wholeSentenceLimit` is 0.
+    public private(set) var lastWholeSentences: [Candidate] = []
     private struct ConversionSessionState {
         var previousInputData: ComposingText?
         var lattice: Lattice = .init()
@@ -1023,6 +1029,9 @@ public final class KanaKanjiConverter {
                 return ConversionResult(mainResults: (consume merged).sorted(by: {$0.value > $1.value}), predictionResults: [], englishPredictionResults: [], firstClauseResults: [])
             }
         }
+        if self.wholeSentenceLimit > 0 {
+            self.lastWholeSentences = wholeSentenceUniqueCandidates.min(count: self.wholeSentenceLimit, sortedBy: {$0.value > $1.value})
+        }
         // モデル重みを統合
         let bestFiveSentenceCandidates: [Candidate]
         if options.zenzaiMode.enabled {
@@ -1329,6 +1338,7 @@ public final class KanaKanjiConverter {
     /// - Returns: `ConversionResult`
     public func requestCandidates(_ inputData: ComposingText, options: ConvertRequestOptions) -> ConversionResult {
         debug("requestCandidates 入力は", inputData)
+        self.lastWholeSentences = []
         // 変換対象が無の場合
         if inputData.convertTarget.isEmpty {
             return ConversionResult(mainResults: [], predictionResults: [], englishPredictionResults: [], firstClauseResults: [])

@@ -483,6 +483,7 @@ public final class JapaneseCandidateWorker {
             let computeStartedAt = KeyboardPerformance.start()
             let values = engine.candidates(for: composing, katakana: katakana, revision: revision,
                 includeCorrections: false, conversionLength: conversionLength, trace: trace, cancelled: { request.isCancelled })
+            let sentences = engine.wholeSentences
             KeyboardPerformance.record(.candidateCompute, since: computeStartedAt)
             let presentationStartedAt = KeyboardPerformance.start()
             guard prepare(values) else { return }
@@ -602,7 +603,7 @@ public final class JapaneseCandidateWorker {
                           ProcessInfo.processInfo.systemUptime < initialDeadline else { return }
                     KeyboardPerformance.record(.candidateModelScoringStarted, since: requestStartedAt)
                     if let v6Model, conversionLength == nil, !katakana, !reading.isEmpty {
-                        let reordered = Self.rerankWithV6(values, reading: reading, context: sentence,
+                        let reordered = Self.rerankWithV6(Self.addingWholeSentences(sentences, to: values), reading: reading, context: sentence,
                                                           continuity: continuity, model: v6Model,
                                                           cancelled: {
                             request.isCancelled || LanguageModelStorage.shared.isSuspended
@@ -857,10 +858,28 @@ public final class JapaneseCandidateWorker {
             || snapshot.source == .rememberedConversion
     }
 
+    /// Sentences the model may take: whole-sentence paths that the mixed list
+    /// lost. The first 17 complete candidates keep their places, and at most 3
+    /// unseen sentences follow them, so the model still scores 20. Partial
+    /// candidates keep their order. Offline (12-18, 40 phrases): top-5 35 → 39,
+    /// top-1 31 → 33, model median +2 ms on an M3.
+    nonisolated static func addingWholeSentences(_ sentences: [CandidateSnapshot],
+                                                 to values: [CandidateSnapshot]) -> [CandidateSnapshot] {
+        let kept = values.indices.filter { values[$0].fullConsumption }.prefix(JapaneseLanguageModelV6.azookeyLimit - wholeSentenceAdditions)
+        guard let last = kept.last, !sentences.isEmpty else { return values }
+        var seen = Set(kept.map { values[$0].text })
+        let added = Array(sentences.filter { seen.insert($0.text).inserted }.prefix(wholeSentenceAdditions))
+        guard !added.isEmpty else { return values }
+        let addedTexts = Set(added.map(\.text))
+        return Array(values[...last]) + added
+            + values[(last + 1)...].filter { !$0.fullConsumption || !addedTexts.contains($0.text) }
+    }
+    nonisolated static let wholeSentenceAdditions = 3
+
     /// V6 Step 1: reranks AzooKey's full-consumption top 20 candidates using
     /// `gen_score + 1.6 * lm_score` with key-to-key continuity hysteresis (`keepBonus`)
     /// and personal-leader protection.
-    private nonisolated static func rerankWithV6(
+    nonisolated static func rerankWithV6(
         _ values: [CandidateSnapshot], reading: String, context: String,
         continuity: CandidateContinuity?, model: JapaneseLanguageModelV6, cancelled: () -> Bool
     ) -> [CandidateSnapshot]? {

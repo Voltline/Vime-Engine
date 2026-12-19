@@ -11,6 +11,10 @@ nonisolated final class JapaneseCandidateEngine {
     var previousTop: CandidateContinuity?
     var currentContinuity: CandidateContinuity?
     var currentPool: [CandidateSnapshot] = []
+    /// Whole-sentence paths of the last full request that read exactly as
+    /// typed, best first. The model may take a few of them; the dictionary
+    /// list never shows them by itself.
+    var wholeSentences: [CandidateSnapshot] = []
     var primaryQuery: ComposingText?
     var committedContext = ""
     var contextCandidate: Candidate?
@@ -53,6 +57,7 @@ nonisolated final class JapaneseCandidateEngine {
          conversionCandidateLimit: Int = 10) {
         self.userDictionary = userDictionary ?? JapaneseUserDictionaryStore()
         converter = KanaKanjiConverter(dicdataStore: dictionary)
+        converter.wholeSentenceLimit = JapaneseLanguageModelV6.azookeyLimit
         let localRoot = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let sharedRoot = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.Voltline.Vime")
         let root = sharedRoot ?? localRoot
@@ -166,13 +171,17 @@ nonisolated final class JapaneseCandidateEngine {
         // A refresh of the same input ranks against the text shown before it,
         // not against its own first choice, so its order does not change.
         if previousTop?.input != Self.rawInput(query) { currentContinuity = previousTop }
+        wholeSentences = []
         let (result, requestOptions) = baseConversion(of: query, explicitScope: conversionLength != nil)
+        let sentencePaths = conversionLength == nil ? converter.lastWholeSentences : []
         // Finish each native call atomically, then abandon obsolete work before
         // building snapshots or starting unrelated conversion sessions.
         guard !cancelled() else { return [] }
         let builder = SnapshotBuilder(query: query, composing: composing, revision: revision,
                                       explicitScope: conversionLength != nil, registered: registered,
                                       filledIn: userDictionary.filledInKeys)
+        wholeSentences = sentencePaths.enumerated().map { builder.snapshot($0.element, source: .conversion, engineRank: $0.offset) }
+            .filter { $0.fullConsumption && $0.exactReading && !Self.isMalformedSurface($0.text, reading: $0.queryReading) }
         let scripts = (katakana ? [builder.queryReading, builder.kana] : [builder.kana, builder.queryReading]).map {
             builder.snapshot(builder.wholeQuery($0), source: .scriptVariant)
         }
@@ -267,7 +276,7 @@ nonisolated final class JapaneseCandidateEngine {
 
     func reset(preservingContext: Bool = false) {
         primaryQuery = nil
-        converter.stopComposition(); previousTop = nil; currentContinuity = nil; currentPool = []
+        converter.stopComposition(); previousTop = nil; currentContinuity = nil; currentPool = []; wholeSentences = []
         if !preservingContext {
             committedContext = ""; contextCandidate = nil
             if let pendingFeedback { resolveFeedback(pendingFeedback.event.id, accepted: false) }
