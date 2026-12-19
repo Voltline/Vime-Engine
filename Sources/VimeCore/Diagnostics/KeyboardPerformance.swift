@@ -33,6 +33,9 @@ public nonisolated enum KeyboardPerformance {
         // the queue, the hop back to main, and main-thread work before ranking.
         case rimeQueueWait, rimeCommand, rimeLookupStep, rimeContinuations, rimeMainHop
         case chineseReceive, chineseSuggestionRequest, chineseRoundPreparation
+        // A key whose candidates never became current before the next key:
+        // still waiting on Rime, on the model round, or neither.
+        case chineseSupersededAwaitingRime, chineseSupersededAwaitingModel, chineseSupersededOther
         // English glide typing: from lifting the finger to the word chosen.
         case glideRecognition
     }

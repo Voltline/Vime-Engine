@@ -399,6 +399,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         commitIsForgettable = false
         pendingCommitInput = ""
         lastCommitUndo = nil
+        if let typedAt {
+            KeyboardPerformance.record(received != sent ? .chineseSupersededAwaitingRime
+                : round != nil ? .chineseSupersededAwaitingModel : .chineseSupersededOther, since: typedAt)
+        }
         inputStartedAt = KeyboardPerformance.start()
         typedAt = inputStartedAt
         if let caret = state.caret, echo.isEmpty {
