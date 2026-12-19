@@ -8,6 +8,10 @@ extension Bundle {
         #if os(Android)
         return VimePlatform.resourcesURL.flatMap(Bundle.init(url:)) ?? .main
         #else
+        #if os(macOS)
+        // Headless runs on the Mac (tests, the eval) name the app's resource folder.
+        if let path = ProcessInfo.processInfo.environment["VIME_RESOURCES"], let bundle = Bundle(path: path) { return bundle }
+        #endif
         if Bundle.main.url(forResource: "KoreanLexicon", withExtension: "bin") != nil { return .main }
         if let url = Bundle.main.builtInPlugInsURL?.appendingPathComponent("VimeKeyboard.appex"),
            let bundle = Bundle(url: url) { return bundle }

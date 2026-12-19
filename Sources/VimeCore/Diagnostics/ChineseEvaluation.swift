@@ -1,4 +1,4 @@
-#if VIME_EVAL && os(iOS)
+#if VIME_EVAL && (os(iOS) || os(macOS))
 import CoreFoundation
 import Foundation
 
