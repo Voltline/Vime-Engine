@@ -231,6 +231,7 @@ public enum ChineseEvaluation {
                 for letter in keys { _ = session.type(String(letter)); settle(0.0) }
                 settle(1.0)
                 let shown = Array(session.candidatePresentations.map(\.text).prefix(topCount))
+                let origin = session.leadOrigin
                 let t0 = ProcessInfo.processInfo.systemUptime
                 let generated = JapaneseCandidateWorker.modelQueue.sync {
                     (ChineseSentenceGeneration.candidates(keys: pinyinKeys, leftContext: leftContext, generator: generator,
@@ -239,6 +240,7 @@ public enum ChineseEvaluation {
                 let genMs = (ProcessInfo.processInfo.systemUptime - t0) * 1000
                 var line: [String: Any] = ["id": id, "kind": unslipped ? "\(caseKind)-none" : caseKind, "text": text,
                     "variant": variant.name, "prod": shown, "gen": Array(generated), "genMs": genMs, "reinjected": reinjected]
+                if !origin.isEmpty { line["origin"] = origin }
                 if recordsPool { line["pool"] = { poolLock.lock(); defer { poolLock.unlock() }; return lastPool }() }
                 try write(line)
             }

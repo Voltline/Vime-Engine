@@ -1445,9 +1445,19 @@ public final class ChineseInputSession: KeyboardInputSession {
         let scores = scores.flatMap { $0.count == count + options.count + extra && $0.allSatisfy(\.isFinite) ? $0 : nil }
         let rimeScores = scores.map { Array($0.prefix(count)) }
         let mixedScores = scores.map { Array($0.dropFirst(count).prefix(options.count)) }
+        // A correction rule's spelling that Rime did not put first needs to
+        // beat the others by this much more to be moved up (eval knob).
+        var personal = round.personal
+        let rulePenalty = EvalKnobs.value("zh.ruleSpellingPenalty", default: 0)
+        if rulePenalty != 0 {
+            let first = round.rimeOrder.first
+            for index in round.candidates.indices where round.candidates[index].correction && index != first {
+                personal[index, default: 0] -= rulePenalty
+            }
+        }
         let order = rimeScores.map {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
-                                          kept: round.kept, personal: round.personal)
+                                          kept: round.kept, personal: personal)
         } ?? round.rimeOrder
         if scores != nil {
             KeyboardPerformance.record(.candidateModelUsed, since: KeyboardPerformance.start())
@@ -1462,7 +1472,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         if let stitched = round.stitched, let stitchedScore = scores?.last, let rimeScores,
            placement == .none, let lead, round.slots.sentences.contains(lead),
            let best = ChineseCandidateRanking.bestSentenceValue(slots: round.slots, scores: rimeScores,
-                                                                kept: round.kept, personal: round.personal),
+                                                                kept: round.kept, personal: personal),
            ChineseCandidateRanking.stitchLeads(stitched: stitchedScore, best: best) {
             return (order, .overRime, [stitched], true)
         }
@@ -1592,6 +1602,30 @@ public final class ChineseInputSession: KeyboardInputSession {
         scheduleSentenceCorrection()
         scheduleSentenceGeneration()
     }
+
+    #if VIME_EVAL
+    /// Where the first candidate came from, for the eval's records: its
+    /// path (rime, sentenceCorrection, wordCorrection, generated, phrase,
+    /// mixed, other), Rime's place for it, and whether a correction rule
+    /// spelled it.
+    var leadOrigin: [String: Any] {
+        guard isComposing, let slot = slots.first else { return [:] }
+        switch slot {
+        case .rime(let source):
+            guard shownCandidates.indices.contains(source) else { return ["path": "rime"] }
+            let candidate = shownCandidates[source]
+            return ["path": candidate.sentence ? "rimeSentence" : "rime", "rank": source, "rule": candidate.correction]
+        case .correction(let source):
+            let entry = corrections[source]
+            let sentence = sentenceCorrection?.candidate.text == entry.candidate.text
+            return ["path": sentence ? "sentenceCorrection" : "wordCorrection", "rule": entry.candidate.correction]
+        case .generated: return ["path": "generated"]
+        case .phrase: return ["path": "phrase"]
+        case .mixed: return ["path": "mixed"]
+        default: return ["path": "other"]
+        }
+    }
+    #endif
 
     /// Marks the lead when a late correction replaced it with enough change,
     /// and keeps the mark on it while the list is rebuilt for the same input.

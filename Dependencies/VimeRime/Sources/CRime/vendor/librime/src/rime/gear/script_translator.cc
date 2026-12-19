@@ -695,6 +695,9 @@ an<Candidate> ScriptTranslation::Peek() {
     }
   }
   candidate_->set_syllabifier(syllabifier_);
+  // Vime: whether a correction spelling made it, for the host's ranking.
+  candidate_->set_correction(syllabifier_->IsCorrection(
+      candidate_->code(), candidate_->end() - start_));
   return candidate_;
 }
 

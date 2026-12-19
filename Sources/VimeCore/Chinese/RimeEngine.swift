@@ -16,11 +16,13 @@ public nonisolated struct RimeCandidate: Sendable, Equatable {
     var sentence = false
     /// Rime's ranking score; higher is likelier.
     var quality = 0.0
+    /// Spelled through one of Rime's correction rules, not the keys as typed.
+    var correction = false
     /// A nine-key word typed by its initials, shown at a fixed place.
     var initials = false
 
     init(text: String, comment: String?, genuine: String? = nil, coversInput: Bool = true, userPhrase: Bool = false,
-         sentence: Bool = false, quality: Double = 0) {
+         sentence: Bool = false, quality: Double = 0, correction: Bool = false) {
         self.text = text
         self.comment = comment
         self.genuine = genuine ?? text
@@ -28,6 +30,7 @@ public nonisolated struct RimeCandidate: Sendable, Equatable {
         self.userPhrase = userPhrase
         self.sentence = sentence
         self.quality = quality
+        self.correction = correction
     }
 }
 
@@ -888,7 +891,8 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
             shown.append(index)
             candidates.append(RimeCandidate(text: text, comment: string(candidate.comment), genuine: string(candidate.genuine),
                                             coversInput: candidate.coversInput, userPhrase: candidate.userPhrase,
-                                            sentence: candidate.sentence, quality: candidate.quality))
+                                            sentence: candidate.sentence, quality: candidate.quality,
+                                            correction: candidate.correction))
         }
         return (RimeState(input: string(raw.input) ?? "", preedit: preedit, commit: string(raw.commit),
                           commitWord: string(raw.commitWord), commitCode: string(raw.commitCode),

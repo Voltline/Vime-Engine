@@ -32,10 +32,15 @@ nonisolated enum ChineseSentenceCorrection {
         var penalties: [Edit: Double] = [.swap: 0.5, .neighbour: 1.0, .drop: 2.0, .insert: 0.5]
         /// Full syllables as typed are usually clean typing: a correction
         /// needs this much to lead there.
-        var leadMargin = 5.5
+        /// A first candidate off the reading the user typed costs more trust than a
+        /// fixed slip earns. So the margins were raised on 12-19, from 5.5 and 4.0.
+        /// On ab-full on the Mac, first candidates off reading on clean input fell
+        /// from 4.4% to 2.5% (full pinyin 23 → 10 of 774), and clean top-1 did not
+        /// change. typo-quick top-1 fell from 48.7% to 44.8%.
+        var leadMargin = 9.0
         /// Keys that are not full syllables hold a slip or an abbreviation:
-        /// less is needed. Offline (12-06): typo +26/−0, abbreviations −1.
-        var partialLeadMargin = 4.0
+        /// less is needed.
+        var partialLeadMargin = 7.0
         var showMargin = 2.5
         var slack = 2
         var perSpelling = 3
