@@ -41,6 +41,14 @@ public nonisolated enum KeyboardPerformance {
         case chineseScoringQueueWait, chineseModelGeneration, chineseModelCorrection
         // A generated sentence reached the candidates (leading them, or not).
         case chineseGenerationShown, chineseGenerationLeads
+        // Why a Chinese list showed without waiting for the model: the same
+        // list as before, 拆字, a caret inside the input, a cold model, no
+        // sentence from Rime, a first sentence the model may not move (a
+        // learned phrase, one covering part of the input, or otherwise), too
+        // few candidates to reorder, or a round only for mixed input.
+        case chineseModelSkipSameList, chineseModelSkipRadical, chineseModelSkipCaret, chineseModelSkipCold
+        case chineseModelSkipNoSentence, chineseModelSkipFirstUserPhrase, chineseModelSkipFirstPartial
+        case chineseModelSkipFirstOther, chineseModelSkipFewCandidates, chineseModelSkipMixedOnly
         // English glide typing: from lifting the finger to the word chosen.
         case glideRecognition
     }
