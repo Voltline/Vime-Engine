@@ -36,6 +36,9 @@ public nonisolated enum KeyboardPerformance {
         // A key whose candidates never became current before the next key:
         // still waiting on Rime, on the model round, or neither.
         case chineseSupersededAwaitingRime, chineseSupersededAwaitingModel, chineseSupersededOther
+        // Work on the shared model queue: the wait before candidate scoring
+        // starts, and the sentence generation and correction runs it shares the queue with.
+        case chineseScoringQueueWait, chineseModelGeneration, chineseModelCorrection
         // English glide typing: from lifting the finger to the word chosen.
         case glideRecognition
     }
