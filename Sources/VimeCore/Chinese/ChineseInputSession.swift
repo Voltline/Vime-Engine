@@ -1140,7 +1140,10 @@ public final class ChineseInputSession: KeyboardInputSession {
             return
         }
         let key = RoundKey(candidates: next.candidates, mixed: mixedKey)
-        guard key != roundKey else { return }
+        guard key != roundKey else {
+            if next.isComposing { KeyboardPerformance.record(.chineseModelSkipSameList, since: KeyboardPerformance.start()) }
+            return
+        }
         startRound(next, key: key)
     }
 
@@ -1268,6 +1271,20 @@ public final class ChineseInputSession: KeyboardInputSession {
             if usesModel, !warm {
                 ChineseCandidateRanking.warmUp()
             }
+        }
+        if next.isComposing, !(ranks && warm && slots.canReorder && next.caret == nil) {
+            let first = run.isEmpty ? nil : next.candidates[run.lowerBound]
+            let reason: KeyboardPerformance.Stage =
+                !ranks ? .chineseModelSkipRadical
+                : next.caret != nil ? .chineseModelSkipCaret
+                : !splits.isEmpty ? .chineseModelSkipMixedOnly
+                : !warm ? .chineseModelSkipCold
+                : first == nil ? .chineseModelSkipNoSentence
+                : slots.sentences.isEmpty && first!.userPhrase ? .chineseModelSkipFirstUserPhrase
+                : slots.sentences.isEmpty && !first!.coversInput ? .chineseModelSkipFirstPartial
+                : slots.sentences.isEmpty && slots.others.count < 2 ? .chineseModelSkipFirstOther
+                : .chineseModelSkipFewCandidates
+            KeyboardPerformance.record(reason, since: KeyboardPerformance.start())
         }
         guard next.caret == nil, !splits.isEmpty || (warm && slots.canReorder) else {
             mixed = []
