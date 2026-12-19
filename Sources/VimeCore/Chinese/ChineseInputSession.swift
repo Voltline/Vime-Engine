@@ -164,6 +164,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var inputStartedAt: TimeInterval?
     private var typedAt: TimeInterval?
     private var rankingStartedAt: TimeInterval?
+    private var roundPreparationStartedAt: TimeInterval?
     public private(set) var candidateInitialRequestStartedAt: TimeInterval?
 
     public var onCandidatesChange: (() -> Void)?
@@ -894,7 +895,9 @@ public final class ChineseInputSession: KeyboardInputSession {
         let inbox = inbox
         engine.submit(command) { [weak self] state in
             inbox.append(ticket, state)
+            let readyAt = KeyboardPerformance.start()
             DispatchQueue.main.async { [weak self] in
+                KeyboardPerformance.record(.rimeMainHop, since: readyAt)
                 MainActor.assumeIsolated { self?.deliver() }
             }
         }
@@ -923,11 +926,17 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// A result arrived after its command returned: commits go out as a batch.
     private func deliver() {
         let pending = received
+        let receivedAt = KeyboardPerformance.start()
         let edits = receive()
+        KeyboardPerformance.record(.chineseReceive, since: receivedAt)
         guard received != pending else { return }
         if !edits.isEmpty { onCommittedEdits?(KeyboardCommitBatch(hostEpoch: hostEpoch, edits: edits)) }
+        let suggestedAt = KeyboardPerformance.start()
         requestSuggestions()
+        KeyboardPerformance.record(.chineseSuggestionRequest, since: suggestedAt)
+        roundPreparationStartedAt = KeyboardPerformance.start()
         announceCandidates()
+        roundPreparationStartedAt = nil
         finishPendingSpace()
     }
 
@@ -1273,6 +1282,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                           stitch: stitch)
         self.round = round
         rankingStartedAt = KeyboardPerformance.start()
+        KeyboardPerformance.record(.chineseRoundPreparation, since: roundPreparationStartedAt)
+        roundPreparationStartedAt = nil
         if warm {
             DispatchQueue.main.asyncAfter(deadline: .now() + rankingWindow) { [weak self] in
                 guard let self, self.round === round else { return }

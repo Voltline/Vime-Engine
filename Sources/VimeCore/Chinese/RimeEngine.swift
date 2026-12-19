@@ -330,9 +330,14 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// to `deliver` on the engine's queue, in command order.
     func submit(_ command: Command, deliver: @escaping @Sendable (RimeState) -> Void) {
         Self.willSend(command)
+        let sentAt = KeyboardPerformance.start()
         queue.async { [self] in
             Self.willRun(command)
-            deliver(run(command))
+            KeyboardPerformance.record(.rimeQueueWait, since: sentAt)
+            let ranAt = KeyboardPerformance.start()
+            let state = run(command)
+            KeyboardPerformance.record(.rimeCommand, since: ranAt)
+            deliver(state)
         }
     }
 
@@ -359,7 +364,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     func continuations(of word: String, code: String, limit: Int,
                        deliver: @escaping @Sendable ([RimeContinuation]) -> Void) {
         queue.async { [self] in
+            let ranAt = KeyboardPerformance.start()
             let found = continuations(word, code: code, limit: limit)
+            KeyboardPerformance.record(.rimeContinuations, since: ranAt)
             DispatchQueue.main.async { deliver(found) }
         }
     }
@@ -400,7 +407,10 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
                     DispatchQueue.main.async { deliver(found) }
                     return
                 }
-                step(index + 1, found + [(spellings[index], lookUp(spellings[index], limit: limit, nineKey: nineKey))])
+                let ranAt = KeyboardPerformance.start()
+                let candidates = lookUp(spellings[index], limit: limit, nineKey: nineKey)
+                KeyboardPerformance.record(.rimeLookupStep, since: ranAt)
+                step(index + 1, found + [(spellings[index], candidates)])
             }
         }
         step(0, [])

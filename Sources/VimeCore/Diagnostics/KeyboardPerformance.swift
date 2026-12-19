@@ -28,6 +28,11 @@ public nonisolated enum KeyboardPerformance {
         case candidateQueueWait, modelQueueWait, supplementaryQueueWait, learningPersistence, learningLockWait
         // Chinese: from Rime's new list to showing it, while it waits for the model.
         case chineseRankingWait
+        // Chinese key path, split for per-key timing: waiting on Rime's serial
+        // queue, running the command, lookups and continuations that share
+        // the queue, the hop back to main, and main-thread work before ranking.
+        case rimeQueueWait, rimeCommand, rimeLookupStep, rimeContinuations, rimeMainHop
+        case chineseReceive, chineseSuggestionRequest, chineseRoundPreparation
         // English glide typing: from lifting the finger to the word chosen.
         case glideRecognition
     }
