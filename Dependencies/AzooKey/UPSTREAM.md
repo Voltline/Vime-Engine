@@ -32,4 +32,8 @@ and move the submodules to the commits that upstream pins.
 
 ## Changes to upstream code
 
-None yet. Record each change here with the reason and a test.
+Record each change here with the reason and a test.
+
+| File | Change | Why | Test |
+|---|---|---|---|
+| `Sources/KanaKanjiConverterModule/ConverterAPI/KanaKanjiConverter.swift` | `wholeSentenceLimit` and `lastWholeSentences`: `requestCandidates` keeps its best whole-sentence paths, before they are mixed with predictions and clauses. Off by default, and the conversion itself is unchanged. | Vime's model ranking takes up to 3 sentences that the mixed list dropped, with no second decoding. See `Docs/Research/Studies/JapaneseCandidateStudy.md`. | `JapaneseConversionTests.testWholeSentencesReachTheModelList` |
