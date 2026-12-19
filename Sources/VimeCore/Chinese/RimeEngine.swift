@@ -148,6 +148,10 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// Keys sent and not yet run: merging the app's changes before a start
     /// stops when one is waiting, so the key is not held up.
     private static let keystrokesWaiting = Atomic<Int>(0)
+    /// When the last keystroke was sent and the recent gap between
+    /// keystrokes, uptime nanoseconds: background lookups wait for a pause.
+    private static let lastKeystrokeAt = Atomic<UInt64>(0)
+    private static let keystrokeInterval = Atomic<UInt64>(0)
     private var queue: DispatchQueue { Self.queue }
     private let data: URL
     let permitsLearning: Bool
@@ -351,7 +355,29 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     }
 
     private static func willSend(_ command: Command) {
-        if command.isKeystroke { keystrokesWaiting.add(1, ordering: .relaxed) }
+        guard command.isKeystroke else { return }
+        keystrokesWaiting.add(1, ordering: .relaxed)
+        let now = DispatchTime.now().uptimeNanoseconds
+        let previous = lastKeystrokeAt.exchange(now, ordering: .relaxed)
+        // Gaps over a second are pauses, not the typing pace.
+        if previous > 0, now - previous < 1_000_000_000 {
+            let interval = keystrokeInterval.load(ordering: .relaxed)
+            keystrokeInterval.store(interval == 0 ? now - previous : (interval * 3 + now - previous) / 4,
+                                    ordering: .relaxed)
+        }
+    }
+
+    /// Seconds until the typist has paused: half as long again as their
+    /// recent gap between keys, 0.1 s to 0.4 s; 0 once they have, and while
+    /// no keystroke waits.
+    static func untilTypingPause() -> TimeInterval {
+        guard keystrokesWaiting.load(ordering: .relaxed) == 0 else { return 0.02 }
+        let last = lastKeystrokeAt.load(ordering: .relaxed)
+        guard last > 0 else { return 0 }
+        let interval = Double(keystrokeInterval.load(ordering: .relaxed)) / 1e9
+        let pause = min(max(interval * 1.5, 0.1), 0.4)
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - last) / 1e9
+        return max(0, pause - elapsed)
     }
 
     private static func willRun(_ command: Command) {
@@ -397,11 +423,21 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// `deliver` on the main queue. One spelling runs per turn on the queue,
     /// so keys sent meanwhile wait for at most one lookup; once `isCancelled`
     /// returns true the rest are skipped and nothing is delivered.
-    func lookUp(_ spellings: [String], limit: Int, nineKey: Bool = false, isCancelled: @escaping @Sendable () -> Bool,
+    ///
+    /// A lookup can take as long as converting the whole input from scratch
+    /// (over 100 ms for long nine-key input), and a key arriving meanwhile
+    /// waits for it. `yieldsToTyping` lookups (corrections, which the next
+    /// key cancels anyway) start each spelling only once the typist pauses.
+    func lookUp(_ spellings: [String], limit: Int, nineKey: Bool = false, yieldsToTyping: Bool = false,
+                isCancelled: @escaping @Sendable () -> Bool,
                 deliver: @escaping @Sendable ([(spelling: String, candidates: [RimeCandidate])]) -> Void) {
-        @Sendable func step(_ index: Int, _ found: [(spelling: String, candidates: [RimeCandidate])]) {
-            queue.async { [self] in
+        @Sendable func step(_ index: Int, _ found: [(spelling: String, candidates: [RimeCandidate])], after delay: TimeInterval = 0) {
+            let body = { [self] in
                 guard !isCancelled() else { return }
+                if yieldsToTyping, index < spellings.count {
+                    let wait = Self.untilTypingPause()
+                    if wait > 0 { return step(index, found, after: max(wait, 0.01)) }
+                }
                 guard index < spellings.count else {
                     if lookupSession != 0 { vime_rime_clear(lookupSession) }
                     DispatchQueue.main.async { deliver(found) }
@@ -412,6 +448,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
                 KeyboardPerformance.record(.rimeLookupStep, since: ranAt)
                 step(index + 1, found + [(spellings[index], candidates)])
             }
+            if delay > 0 { queue.asyncAfter(deadline: .now() + delay, execute: body) } else { queue.async(execute: body) }
         }
         step(0, [])
     }

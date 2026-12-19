@@ -2328,7 +2328,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             guard let self, self.correctionRequest === request, !request.isCancelled else { return }
             let spellings = PinyinSpellingCorrection.spellings(for: input)
             guard !spellings.isEmpty else { self.correctionRequest = nil; return }
-            self.engine.lookUp(spellings, limit: 4, isCancelled: { request.isCancelled }) { [weak self] found in
+            self.engine.lookUp(spellings, limit: 4, yieldsToTyping: true, isCancelled: { request.isCancelled }) { [weak self] found in
                 MainActor.assumeIsolated { self?.finishCorrections(found, key: key, request: request) }
             }
         }
@@ -2471,7 +2471,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             keysOf[pinyin] = item.spelling
             return pinyin
         }
-        engine.lookUp(lookups, limit: ChineseSentenceCorrection.lookupLimit, nineKey: nineKey,
+        engine.lookUp(lookups, limit: ChineseSentenceCorrection.lookupLimit, nineKey: nineKey, yieldsToTyping: true,
                       isCancelled: { request.isCancelled }) { [weak self] looked in
             MainActor.assumeIsolated {
                 guard let self, self.sentenceRequest === request, !request.isCancelled, self.openKey == key else { return }
