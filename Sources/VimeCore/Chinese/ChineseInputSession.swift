@@ -164,6 +164,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var inputStartedAt: TimeInterval?
     private var typedAt: TimeInterval?
     private var rankingStartedAt: TimeInterval?
+    private var roundPreparationStartedAt: TimeInterval?
     public private(set) var candidateInitialRequestStartedAt: TimeInterval?
 
     public var onCandidatesChange: (() -> Void)?
@@ -398,6 +399,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         commitIsForgettable = false
         pendingCommitInput = ""
         lastCommitUndo = nil
+        if let typedAt {
+            KeyboardPerformance.record(received != sent ? .chineseSupersededAwaitingRime
+                : round != nil ? .chineseSupersededAwaitingModel : .chineseSupersededOther, since: typedAt)
+        }
         inputStartedAt = KeyboardPerformance.start()
         typedAt = inputStartedAt
         if let caret = state.caret, echo.isEmpty {
@@ -894,7 +899,9 @@ public final class ChineseInputSession: KeyboardInputSession {
         let inbox = inbox
         engine.submit(command) { [weak self] state in
             inbox.append(ticket, state)
+            let readyAt = KeyboardPerformance.start()
             DispatchQueue.main.async { [weak self] in
+                KeyboardPerformance.record(.rimeMainHop, since: readyAt)
                 MainActor.assumeIsolated { self?.deliver() }
             }
         }
@@ -923,11 +930,17 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// A result arrived after its command returned: commits go out as a batch.
     private func deliver() {
         let pending = received
+        let receivedAt = KeyboardPerformance.start()
         let edits = receive()
+        KeyboardPerformance.record(.chineseReceive, since: receivedAt)
         guard received != pending else { return }
         if !edits.isEmpty { onCommittedEdits?(KeyboardCommitBatch(hostEpoch: hostEpoch, edits: edits)) }
+        let suggestedAt = KeyboardPerformance.start()
         requestSuggestions()
+        KeyboardPerformance.record(.chineseSuggestionRequest, since: suggestedAt)
+        roundPreparationStartedAt = KeyboardPerformance.start()
         announceCandidates()
+        roundPreparationStartedAt = nil
         finishPendingSpace()
     }
 
@@ -1273,6 +1286,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                           stitch: stitch)
         self.round = round
         rankingStartedAt = KeyboardPerformance.start()
+        KeyboardPerformance.record(.chineseRoundPreparation, since: roundPreparationStartedAt)
+        roundPreparationStartedAt = nil
         if warm {
             DispatchQueue.main.asyncAfter(deadline: .now() + rankingWindow) { [weak self] in
                 guard let self, self.round === round else { return }
@@ -2313,7 +2328,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             guard let self, self.correctionRequest === request, !request.isCancelled else { return }
             let spellings = PinyinSpellingCorrection.spellings(for: input)
             guard !spellings.isEmpty else { self.correctionRequest = nil; return }
-            self.engine.lookUp(spellings, limit: 4, isCancelled: { request.isCancelled }) { [weak self] found in
+            self.engine.lookUp(spellings, limit: 4, yieldsToTyping: true, isCancelled: { request.isCancelled }) { [weak self] found in
                 MainActor.assumeIsolated { self?.finishCorrections(found, key: key, request: request) }
             }
         }
@@ -2456,7 +2471,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             keysOf[pinyin] = item.spelling
             return pinyin
         }
-        engine.lookUp(lookups, limit: ChineseSentenceCorrection.lookupLimit, nineKey: nineKey,
+        engine.lookUp(lookups, limit: ChineseSentenceCorrection.lookupLimit, nineKey: nineKey, yieldsToTyping: true,
                       isCancelled: { request.isCancelled }) { [weak self] looked in
             MainActor.assumeIsolated {
                 guard let self, self.sentenceRequest === request, !request.isCancelled, self.openKey == key else { return }
