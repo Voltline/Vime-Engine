@@ -73,6 +73,7 @@ nonisolated extension JapaneseCandidateEngine {
                                 cancelled: () -> Bool = { false }) -> [CandidateSnapshot] {
         let reading = composing.convertTarget
         guard reading.count > 1 else { return base }
+        let queryReading = RomajiConverter.katakana(reading)
         var boundaries = Set(1..<min(reading.count, 9))
         for value in base where value.fullConsumption && value.lexical && !value.isPrediction {
             var count = 0
@@ -90,7 +91,7 @@ nonisolated extension JapaneseCandidateEngine {
         // suffix separately copies the entire remaining Roman input per
         // candidate, including duplicates discarded later by the reranker.
         // Share immutable COW storage for each boundary within this request.
-        var remainders: [Int: ComposingText] = [:]
+        var segments: [Int: (remainder: ComposingText, scope: String)] = [:]
         let started = KeyboardPerformance.start()
         defer { KeyboardPerformance.record(.prefixConversion, since: started) }
         // At most twelve cached dictionary queries, off the input/UI thread.
@@ -112,19 +113,22 @@ nonisolated extension JapaneseCandidateEngine {
                 let count = prefix.convertTarget.count - rest.convertTarget.count
                 guard count > 0 && count < reading.count else { continue }
                 let remainder: ComposingText
-                if let cached = remainders[count] { remainder = cached }
-                else {
+                let scope: String
+                if let cached = segments[count] {
+                    (remainder, scope) = cached
+                } else {
                     remainder = CompositionSegmentBoundary.remainder(of: composing, consuming: count)
-                    remainders[count] = remainder
+                    scope = RomajiConverter.katakana(String(reading.prefix(count)))
+                    segments[count] = (remainder, scope)
                 }
                 var value = CandidateSnapshot(candidate: candidate, revision: revision,
                     source: index < result.mainResults.count ? .conversion : .scriptVariant,
                     remainingComposition: remainder, originalInputCount: composing.input.count,
                     consumedInputCount: composing.input.count - remainder.input.count,
-                    queryReading: RomajiConverter.katakana(reading), engineRank: index, engineFullConsumption: rest.isEmpty,
-                    readingOverride: candidate.data.isEmpty ? RomajiConverter.katakana(String(reading.prefix(count))) : nil)
+                    queryReading: queryReading, engineRank: index, engineFullConsumption: rest.isEmpty,
+                    readingOverride: candidate.data.isEmpty ? scope : nil)
                 value.consumedReadingCount = count
-                value.scopeReading = RomajiConverter.katakana(String(reading.prefix(count)))
+                value.scopeReading = scope
                 pool.append(value)
             }
         }

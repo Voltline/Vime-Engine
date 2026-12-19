@@ -6,8 +6,27 @@ import KanaKanjiConverterModule
 /// resource bundle the app (and the tests it hosts) read through Bundle.keyboardResources.
 nonisolated enum AzooKeyResources {
     static let bundleName = "AzooKeyKanaKanjiConverter_KanaKanjiConverterModuleWithDefaultDictionary"
-    static let bundleURL = Bundle.keyboardResources.url(forResource: bundleName, withExtension: "bundle")
+    private static let bundleRoot = Bundle.keyboardResources.url(forResource: bundleName, withExtension: "bundle")
         ?? Bundle.main.bundleURL.appendingPathComponent("\(bundleName).bundle", isDirectory: true)
+
+    #if os(macOS)
+    // SwiftPM puts macOS resources inside Contents/Resources. Keep support
+    // for replay tools that stage a flat copy of the mobile bundle.
+    private final class BundleToken {}
+    static let bundleURL: URL = {
+        let products = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()
+        let sibling = products.appendingPathComponent("\(bundleName).bundle", isDirectory: true)
+        for root in [bundleRoot, sibling] {
+            for path in [root.appendingPathComponent("Contents/Resources"), root]
+                where FileManager.default.fileExists(atPath: path.appendingPathComponent("Dictionary/louds/charID.chid").path) {
+                return path
+            }
+        }
+        return bundleRoot
+    }()
+    #else
+    static let bundleURL = bundleRoot
+    #endif
 
     static func dictionary() -> DicdataStore {
         DicdataStore(dictionaryURL: bundleURL.appendingPathComponent("Dictionary", isDirectory: true))

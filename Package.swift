@@ -36,7 +36,7 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/azooKey/AzooKeyKanaKanjiConverter",
-                 revision: "d59a28e4c7ca049aef04f29a91eae9677a7753f2"),
+                 revision: "2ded571b756c65467a36cd9e02d06f2d828047fc"),
     ],
     targets: [
         .target(
@@ -142,7 +142,10 @@ let package = Package(
             },
             swiftSettings: [.swiftLanguageMode(.v5), .enableUpcomingFeature("MemberImportVisibility")]),
         .target(name: "CABIProbe", dependencies: ["CVimeABI"], path: "Tests/CABIProbe"),
-        .testTarget(name: "VimeCoreTests", dependencies: ["VimeCore", "CABIProbe"]),
+        .testTarget(name: "VimeCoreTests", dependencies: [
+            "VimeCore", "CABIProbe", "VimeDictionary",
+            .product(name: "KanaKanjiConverterModule", package: "AzooKeyKanaKanjiConverter"),
+        ]),
     ] + androidTargets,
     cxxLanguageStandard: .cxx17
 )

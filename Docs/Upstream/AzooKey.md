@@ -4,6 +4,8 @@
 
 [维护流程](Maintenance.md) · [SwiftPM 清单](../../Package.swift) · [解析锁](../../Package.resolved)
 
+[2026-12-19 上游审查](Reviews/2026-12-19-azookey.md) 记录了数词、年号、学习文件、用户词前缀与默认词典的变更，以及独立替换词典的对照结果。macOS 回放与 XCTest 会检查资源包内的 Contents/Resources 和平铺目录，并通过真实汉字转换验证词典加载。
+
 当前直接锁定 AzooKeyKanaKanjiConverter 提交，没有修改 SwiftPM 检出。升级可选择更新整包或在 Vime 层迁移单项行为。不要直接改 .build/checkouts。若以后确需长期改写依赖内部实现，将源码或独立分叉纳入版本管理，同步调整来源记录、校验工具和测试，保留对原上游的审计游标。
 
 | 上游变化 | Vime 对应位置 | 核对内容 |
