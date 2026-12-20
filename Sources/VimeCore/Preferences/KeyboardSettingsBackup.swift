@@ -1,14 +1,15 @@
 import Foundation
 
-/// One file with the keyboard settings and both user dictionaries, for moving
-/// to a new device through Files. Learning records, skins, fonts and the
-/// clipboard stay out. Restoring sets the settings it holds, puts the ones
-/// that were at their default back to it, and merges the dictionaries with
-/// what is already there.
+/// One file with the keyboard settings, both user dictionaries and, when
+/// asked, what input learned, for moving to a new device through Files.
+/// Skins, fonts and the clipboard stay out. Restoring sets the settings it
+/// holds, puts the ones that were at their default back to it, and merges
+/// the dictionaries and learning with what is already there.
 public nonisolated enum KeyboardSettingsBackup {
     static let version = 1
     public static let fileExtension = "vimebackup"
-    public static let maximumBytes = 8 << 20
+    /// Learned Chinese words can run to several megabytes.
+    public static let maximumBytes = 32 << 20
 
     enum Failure: LocalizedError {
         case unreadable, newerVersion
@@ -32,26 +33,67 @@ public nonisolated enum KeyboardSettingsBackup {
         var defaultSettings: [String]?
         var japaneseDictionary: Data?
         var chineseDictionary: Data?
+        /// Learning, each in its store's own format. Absent in older backups
+        /// and when the user left learning out; older apps ignore them.
+        var chineseLearnedWords: Data? = nil
+        var candidatePreferences: Data? = nil
+        var koreanLearning: Data? = nil
+    }
+
+    /// What a backup takes learning from and restores it to. azooKey's own
+    /// conversion memory stays out: only the keyboard may write it, and it
+    /// learns again as the user types; Vime's preferences, which keep each
+    /// chosen conversion, come along.
+    public struct Learning {
+        public var chinese: ChineseLearnedWords
+        /// Japanese conversions and candidate choices.
+        public var preferences: CandidatePreferenceMemory?
+        public var korean: KoreanPersonalLearningStore
+
+        public init(chinese: ChineseLearnedWords, preferences: CandidatePreferenceMemory?, korean: KoreanPersonalLearningStore) {
+            self.chinese = chinese
+            self.preferences = preferences
+            self.korean = korean
+        }
+
+        /// The keyboard's, in the App Group.
+        public static func shared() -> Learning {
+            Learning(chinese: .shared(), preferences: CandidatePreferenceMemory.sharedDirectory.map(CandidatePreferenceMemory.init),
+                     korean: .shared)
+        }
     }
 
     public struct Summary: Equatable {
         public var settings: Int
         public var japaneseWords: Int
         public var chineseWords: Int
+        /// Learned words and preferences that were not on this device.
+        public var learnedRecords = 0
+        public init(settings: Int, japaneseWords: Int, chineseWords: Int, learnedRecords: Int = 0) {
+            self.settings = settings
+            self.japaneseWords = japaneseWords
+            self.chineseWords = chineseWords
+            self.learnedRecords = learnedRecords
+        }
     }
 
     public static func make(defaults: UserDefaults, japanese: JapaneseUserDictionaryStore, chinese: ChineseUserDictionaryStore,
-                     now: Date = Date()) throws -> Data {
+                     learning: Learning? = nil, now: Date = Date()) throws -> Data {
         var settings: [String: Any] = [:]
         var unchanged: [String] = []
         for key in KeyboardPreferences.backupKeys {
             if let value = defaults.object(forKey: key) { settings[key] = value } else { unchanged.append(key) }
         }
-        let archive = Archive(version: version, created: now,
+        var archive = Archive(version: version, created: now,
                               settings: try PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0),
                               defaultSettings: unchanged,
                               japaneseDictionary: try japanese.entries().isEmpty ? nil : japanese.exportData(),
                               chineseDictionary: try chinese.entries().isEmpty ? nil : chinese.exportData())
+        if let learning {
+            archive.chineseLearnedWords = try learning.chinese.backupData()
+            archive.candidatePreferences = learning.preferences?.backupData()
+            archive.koreanLearning = learning.korean.backupData()
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -60,7 +102,7 @@ public nonisolated enum KeyboardSettingsBackup {
 
     /// Checks the whole file before changing anything.
     public static func restore(_ data: Data, defaults: UserDefaults, japanese: JapaneseUserDictionaryStore,
-                        chinese: ChineseUserDictionaryStore) throws -> Summary {
+                        chinese: ChineseUserDictionaryStore, learning: Learning? = nil) throws -> Summary {
         guard data.count <= maximumBytes else { throw Failure.unreadable }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -84,10 +126,22 @@ public nonisolated enum KeyboardSettingsBackup {
         // Chinese section cannot leave the Japanese words half restored.
         let japaneseWords = try archive.japaneseDictionary.map { try japanese.prepareImport($0) }
         let chineseWords = try archive.chineseDictionary.map { try chinese.prepareImport($0) }
+        // Learning is checked too, so a damaged part stops the restore here.
+        if let learning {
+            if let data = archive.chineseLearnedWords, !ChineseLearnedWords.isReadableBackup(data) { throw Failure.unreadable }
+            if let data = archive.candidatePreferences, let preferences = learning.preferences,
+               preferences.backupEntryCount(data) == nil { throw Failure.unreadable }
+            if let data = archive.koreanLearning, KoreanPersonalLearningStore.backupWordCount(data) == nil { throw Failure.unreadable }
+        }
         if let japaneseWords { try japanese.save(japaneseWords.merged); summary.japaneseWords = japaneseWords.added }
         if let chineseWords { try chinese.save(chineseWords.merged); summary.chineseWords = chineseWords.added }
         for (key, value) in values { defaults.set(value, forKey: key) }
         for key in resets { defaults.removeObject(forKey: key) }
+        if let learning {
+            summary.learnedRecords += try archive.chineseLearnedWords.map { try learning.chinese.restoreBackup($0) } ?? 0
+            summary.learnedRecords += archive.candidatePreferences.flatMap { learning.preferences?.restoreBackup($0) } ?? 0
+            summary.learnedRecords += archive.koreanLearning.map { learning.korean.restoreBackup($0) } ?? 0
+        }
         return summary
     }
 
