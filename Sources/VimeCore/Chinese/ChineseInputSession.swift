@@ -579,6 +579,40 @@ public final class ChineseInputSession: KeyboardInputSession {
         return commitInstead(characters[offset])
     }
 
+    /// Opt-in replay adapter. A publication alone never constitutes exposure.
+    /// The caller must report the visible range separately for this exact token.
+    func shadowMenu(for token: CandidateSelectionToken) -> FeedbackEvent.Kind? {
+        guard engine.permitsLearning, !english, isComposing, candidatesAreCurrent,
+              token.sessionID == sessionID, token.kind == .composition, token.generation == generation,
+              slots.indices.contains(token.index), presentations.count == slots.count,
+              behaviorFeatures != nil, !traditional,
+              LearningExclusionPolicy.allowsLearning(personalContext, active: exclusionsActive, list: exclusions)
+        else { return nil }
+        var items: [FeedbackListItem] = []
+        for (index, slot) in slots.enumerated() {
+            let text = presentations[index].text
+            guard LearningExclusionPolicy.allowsLearning(text, active: exclusionsActive, list: exclusions)
+            else { return nil }
+            guard fullInputCandidateText(at: index) == text else {
+                items.append(.init(text: "", source: .other, coversInput: false))
+                continue
+            }
+            switch slot {
+            case .rime(let source):
+                let corrected = shownCandidates[source].correction
+                items.append(.init(text: text, source: corrected ? .rimeRule : .rime,
+                                   rule: corrected ? .unknown : .none))
+            case .correction:
+                let sentence = sentenceCorrection?.candidate.text == text
+                items.append(.init(text: text, source: sentence ? .sentenceCorrection : .wordCorrection,
+                                   rule: sentence ? .sentence : .edit))
+            default:
+                items.append(.init(text: "", source: .other, coversInput: false))
+            }
+        }
+        return .list(generation: generation, items: items)
+    }
+
     /// Returns the candidate text at `slotIndex` only when it covers the full open input
     /// (excluding partial prefix picks, special conversions, and mixed raw English).
     private func fullInputCandidateText(at slotIndex: Int) -> String? {

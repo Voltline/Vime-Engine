@@ -139,11 +139,16 @@ public final class FeedbackAttributor {
             episode.painted[generation] = (event.time, first, last)
         case .choose(let generation, let index, let via):
             episode.choice = (event.time, generation, index, via)
-        case .commit(let text, _):
+        case .commit(let text, let coversInput):
             finish(event.episode)
+            guard coversInput else {
+                lastCommit = nil
+                return [.abstain(.abandoned, episode: event.episode)]
+            }
             decisions += committed(episode, id: event.episode, text: text, at: event.time)
             return decisions
         case .abandon:
+            lastCommit = nil
             finish(event.episode)
             return [.abstain(.abandoned, episode: event.episode)]
         case .deletedAfterCommit:
@@ -198,6 +203,16 @@ public final class FeedbackAttributor {
         guard let choice = episode.choice, let list = episode.lists[choice.generation],
               list.items.indices.contains(choice.index), list.items[choice.index].isLiteral else {
             return [.abstain(.otherChoiceAfterUndo, episode: id)]
+        }
+        guard case .tap = choice.via, let drawn = episode.painted[choice.generation],
+              drawn.first <= choice.index, choice.index <= drawn.last else {
+            return [.abstain(.missingExposure, episode: id)]
+        }
+        guard choice.time - list.time >= policy.jump else {
+            return [.abstain(.listJustChanged, episode: id)]
+        }
+        guard choice.time - drawn.time >= policy.dwell else {
+            return [.abstain(.exposureTooShort, episode: id)]
         }
         return give(FeedbackLabel(outcome: .rejectedByUndo, rule: accepted.rule, episode: undone.episode,
                                   keys: undone.keys, suggestion: accepted.suggestion))

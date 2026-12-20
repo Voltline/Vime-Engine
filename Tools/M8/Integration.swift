@@ -4,9 +4,51 @@ import Foundation
 /// A synthetic, single-suggestion fixture. These features belong only to
 /// the fixture. Live q and displaced mass require calibration.
 @main struct Integration {
-    @MainActor static func main() throws {
-        let learner = FeedbackLearner(today: { 1 })
-        var model = PersonalBehaviorModel()
+    @MainActor static func checkSession(data: URL, learning: Bool) async throws {
+        let id = UUID().uuidString
+        let user = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: user, withIntermediateDirectories: false)
+        let defaults = UserDefaults(suiteName: id)!
+        let engine = RimeEngine(data: data, userDirectory: user,
+            resetRequests: KeyboardLearningResetRequests(defaults: defaults), permitsLearning: learning)
+        let input = ChineseInputSession(engine: engine)
+        input.leftContextProvider = { "" }
+        input.setChineseLanguageModel(false)
+        _ = input.type("zaocan")
+        for _ in 0..<1500 {
+            if input.candidatesAreCurrent && !input.candidatePresentations.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        guard let token = input.candidatePresentations.first?.selectionToken else {
+            throw NSError(domain: "MissingMenu", code: 1)
+        }
+        let before = input.candidatePresentations.map(\.text)
+        if learning {
+            guard case .list(let generation, let items) = input.shadowMenu(for: token),
+                  generation == token.generation, items.count == before.count,
+                  items.first?.text == before.first else { throw NSError(domain: "MenuMismatch", code: 2) }
+            let shadow = try ChineseBehaviorShadow()
+            shadow.record(.init(time: 0, episode: 1, field: id, kind: .edit(.insert, position: 0, keys: input.raw)))
+            shadow.record(.init(time: 10, episode: 1, field: id, kind: .list(generation: generation, items: items)))
+            precondition(shadow.aggregates.rules.isEmpty)
+        } else {
+            precondition(input.shadowMenu(for: token) == nil)
+        }
+        precondition(input.candidatePresentations.map(\.text) == before)
+        input.reset(preservingContext: false)
+        precondition(input.shadowMenu(for: token) == nil)
+        print("PASS Rime menu snapshot, learning enabled =", learning)
+    }
+
+    @MainActor static func main() async throws {
+        if CommandLine.arguments.count == 3 {
+            defer { RimeEngine.closeUserDictionaries() }
+            try await checkSession(data: URL(fileURLWithPath: CommandLine.arguments[1]),
+                                   learning: CommandLine.arguments[2] == "enabled")
+            return
+        }
+        let shadow = try ChineseBehaviorShadow()
+        var model: PersonalBehaviorModel { shadow.model }
         let request = BehaviorPredictionContext(correctionKind: .spellingEdit, lengthBucket: .short,
             spellingForm: .fullPinyin, slot: .second, publicCorrectProb: 0.7, displacedStandardMass: 0.1,
             publicWouldShow: true, timestampDays: 1)
@@ -17,25 +59,11 @@ import Foundation
                     FeedbackListItem(text:"早餐",source:.rime)]
         var probability = 0.7
         func feed(_ id: UInt64, _ ms: Int64, _ kind: FeedbackEvent.Kind) {
-            let decisions = learner.record(.init(time:Int64(id)*2000+ms,episode:id,field:"fixture",kind:kind))
-            for decision in decisions {
-                switch decision {
-                case .label(let label):
-                    let outcome: BehaviorFeedbackOutcome
-                    switch label.outcome {
-                    case .acceptedExplicit: outcome = .accepted
-                    case .acceptedWeak: continue
-                    case .rejectedInstance: outcome = .explicitDismiss
-                    case .rejectedByUndo: outcome = .undone
-                    }
-                    let result = model.recordFeedback(.init(eventID:label.episode,correctionKind:.spellingEdit,
-                        lengthBucket:.short,spellingForm:.fullPinyin,slot:.second,wasExposed:true,
-                        publicCorrectProb:probability,outcome:outcome,timestampDays:1))
-                    precondition(result == .applied)
-                case .retract(let label): precondition(model.undo(eventID:label.episode))
-                case .abstain: break
-                }
-            }
+            let estimate = BehaviorPredictionContext(correctionKind: .spellingEdit, lengthBucket: .short,
+                spellingForm: .fullPinyin, slot: .second, publicCorrectProb: probability,
+                displacedStandardMass: 0.1, publicWouldShow: true, timestampDays: 1)
+            shadow.record(.init(time: Int64(id)*2000+ms, episode: id, field: "fixture", kind: kind),
+                          estimate: estimate)
         }
         func choose(_ id: UInt64,_ slot:Int, painted:Bool=true, keys: String = "zaocan") {
             feed(id,0,.edit(.insert,position:0,keys:keys))
@@ -47,30 +75,30 @@ import Foundation
         choose(1,1,painted:false)
         precondition(model.predict(for:request)==cold)
         choose(2,1)
-        precondition(learner.aggregates.rules[.edit]?.acceptedExplicit == 1)
+        precondition(shadow.aggregates.rules[.edit]?.acceptedExplicit == 1)
         feed(2,900,.deletedAfterCommit(count:2))
         precondition(model.predict(for:request)==cold)
         choose(3,2)
-        precondition(learner.aggregates.rules[.edit]?.rejectedByUndo==1)
+        precondition(shadow.aggregates.rules[.edit]?.rejectedByUndo==1)
         // Controlled distinct synthetic episodes. The items stand in for a
         // known suggestion and literal, not real per-key recognizer output.
         probability = 0.4
         for i in 0..<60 {
             choose(UInt64(i+4),2,keys:"zaocan"+String(UnicodeScalar(97+i/26)!)+String(UnicodeScalar(97+i%26)!))
         }
-        precondition(learner.aggregates.rules[.edit]?.rejectedInstance == 60)
+        precondition(shadow.aggregates.rules[.edit]?.rejectedInstance == 60)
         let encoded = try model.encodeSnapshot()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = FeedbackSnapshotStore(directory:root)
         let version = BehaviorModelSnapshot.currentSchemaVersion
-        _ = try store.save(.init(aggregates:learner.aggregates,models:["behavior":.init(version:version,state:encoded)]))
+        _ = try store.save(shadow.snapshot())
         let backup = try store.exportBackup()!
         let recovery = FeedbackSnapshotStore(directory:root.appendingPathComponent("restore"))
         _ = try recovery.restoreBackup(backup)
         let loaded = try recovery.load(expectedModels:["behavior":version])!
-        let restored = try PersonalBehaviorModel.decodeSnapshot(loaded.snapshot.models["behavior"]!.state)
+        let restored = try ChineseBehaviorShadow(snapshot: loaded.snapshot).model
         precondition(restored.predict(for:request)==model.predict(for:request))
-        precondition(loaded.snapshot.aggregates==learner.aggregates)
+        precondition(loaded.snapshot.aggregates==shadow.aggregates)
         let adapter = ModelAdapter()
         let features = ChineseBehaviorFeatures(letters: "zaocan", preedit: "zao can")!
         adapter.estimate = { _,_,_ in ModelAdapter.Estimate(correct: 0.4, displaced: 0.2) }

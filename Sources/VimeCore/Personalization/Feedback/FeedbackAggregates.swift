@@ -113,7 +113,7 @@ public final class FeedbackLearner {
     public var policy: FeedbackAggregates.Policy
     private let today: () -> Int
     /// (day, outcome, keys, suggestion) already counted today. In memory only.
-    private var countedToday: Set<String> = []
+    private var countedToday: [String: UInt64] = [:]
     private var countedDay = Int.min
 
     public init(aggregates: FeedbackAggregates? = nil,
@@ -129,6 +129,10 @@ public final class FeedbackLearner {
     /// Feeds one event and applies what it decided; returns the decisions.
     @discardableResult
     public func record(_ event: FeedbackEvent) -> [FeedbackDecision] {
+        record(event, onApplied: { _ in })
+    }
+
+    func record(_ event: FeedbackEvent, onApplied: (FeedbackDecision) -> Void) -> [FeedbackDecision] {
         let decisions = attributor.record(event)
         guard !decisions.isEmpty else { return decisions }
         let now = today()
@@ -137,7 +141,7 @@ public final class FeedbackLearner {
             countedToday.removeAll()
             countedDay = now
         }
-        for decision in decisions { apply(decision) }
+        for decision in decisions where apply(decision) { onApplied(decision) }
         return decisions
     }
 
@@ -145,11 +149,13 @@ public final class FeedbackLearner {
         label.outcome.rawValue + "\u{1}" + label.keys + "\u{1}" + label.suggestion
     }
 
-    private func apply(_ decision: FeedbackDecision) {
+    private func apply(_ decision: FeedbackDecision) -> Bool {
         switch decision {
         case .label(let label):
             // The same keys and suggestion count once a day, whatever the episode.
-            guard countedToday.insert(dedupeKey(label)).inserted else { return }
+            let key = dedupeKey(label)
+            guard countedToday[key] == nil else { return false }
+            countedToday[key] = label.episode
             var stats = aggregates.rules[label.rule] ?? .init()
             switch label.outcome {
             case .acceptedExplicit: stats.acceptedExplicit += 1
@@ -160,7 +166,9 @@ public final class FeedbackLearner {
             }
             aggregates.rules[label.rule] = stats
         case .retract(let label):
-            guard countedToday.remove(dedupeKey(label)) != nil, var stats = aggregates.rules[label.rule] else { return }
+            let key = dedupeKey(label)
+            guard countedToday[key] == label.episode, var stats = aggregates.rules[label.rule] else { return false }
+            countedToday[key] = nil
             switch label.outcome {
             case .acceptedExplicit: stats.acceptedExplicit = max(0, stats.acceptedExplicit - 1)
             case .acceptedWeak: stats.acceptedWeak = max(0, stats.acceptedWeak - 1)
@@ -171,5 +179,6 @@ public final class FeedbackLearner {
         case .abstain(let reason, _):
             aggregates.abstentions[reason.rawValue, default: 0] += 1
         }
+        return true
     }
 }

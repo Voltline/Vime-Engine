@@ -108,6 +108,14 @@ final class FeedbackAttributionTests: XCTestCase {
         XCTAssertEqual(labels(decisions), [.acceptedWeak])
     }
 
+    func testUnpaintedRetypeOnlyRetractsTheOriginalAccept() {
+        let first = shiqing(list: Self.literalLeads, choose: 1, commit: "实情")
+        let second = shiqing(2, at: first.time + 900, list: Self.literalLeads, paint: false, choose: 0, commit: "事情")
+        let decisions = run(first.events, deleted(2, at: first.time + 400), second.events)
+        XCTAssertEqual(labels(decisions), [.acceptedExplicit])
+        XCTAssertEqual(abstentions(decisions), [.missingExposure])
+    }
+
     func testUndoThenSameKeysForLiteralRejectsAndRetractsAccept() {
         let first = shiqing(list: Self.literalLeads, choose: 1, commit: "实情")
         let undo = deleted(1, at: first.time + 400) + deleted(1, at: first.time + 600)
