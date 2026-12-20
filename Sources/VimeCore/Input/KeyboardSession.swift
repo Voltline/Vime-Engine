@@ -107,6 +107,8 @@ public final class KeyboardSession: KeyboardInputSession {
     lazy var katakanaEnglish: KatakanaEnglish? = KatakanaEnglish.shared
     /// The bundled table unless a test supplies another.
     var pinyinLookup: PinyinKanjiLookup? = PinyinKanjiLookup.shared
+    /// The bundled table unless a test supplies another, read on first use.
+    lazy var misreadings: JapaneseMisreadings? = JapaneseMisreadings.shared
     public var reconvertibleCommit: (text: String, reading: String)? {
         guard !isComposing, let commit = undoableCommit else { return nil }
         return (commit.text, PreeditPresentation.kana(for: commit.reading, mode: mode))
@@ -501,9 +503,9 @@ public final class KeyboardSession: KeyboardInputSession {
         let reading = composing
         selectionLog.debug("Selection revision=\(self.revision) rank=\(index + 1) consumedKana=\(snapshot.consumedReadingCount) remainingKana=\(snapshot.remainingComposition.convertTarget.count) full=\(snapshot.fullConsumption) source=\(snapshot.source.rawValue, privacy: .public)")
         finishLearningFeedback()
-        if snapshot.source == .pinyinLookup || snapshot.source == .englishKatakana {
+        if snapshot.source == .pinyinLookup || snapshot.source == .englishKatakana || snapshot.source == .misreading {
             // The word's reading is not the typed kana (jiancha is じあんちゃ,
-            // 検察 is けんさつ), so neither Japanese learning nor preference
+            // 検察 is けんさつ; ふいんき misreads 雰囲気), so neither Japanese learning nor preference
             // memory sees this commit: either would pair the wrong reading.
             committedLeftContext = String((committedLeftContext + snapshot.text).suffix(96))
             guard !snapshot.remainingComposition.isEmpty else {
@@ -924,6 +926,9 @@ public final class KeyboardSession: KeyboardInputSession {
         // An English word typed whole also offers its katakana.
         if katakanaEnglishEnabled, let katakanaEnglish {
             values = EnglishKatakanaCandidates.merge(values, composing: composing, revision: revision, table: katakanaEnglish)
+        }
+        if let misreadings {
+            values = JapaneseMisreadingCandidates.merge(values, composing: composing, revision: revision, table: misreadings)
         }
         return values
     }
