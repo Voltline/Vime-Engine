@@ -858,6 +858,21 @@ public final class JapaneseCandidateWorker {
             || snapshot.source == .rememberedConversion
     }
 
+    /// A phrase the user confirmed in parts (厚い, then 本) leads the
+    /// dictionary list through native learning, but preference memory never
+    /// saw it whole, so it is not a protected lead and the model could push it
+    /// down. Keep it when every content word (two kana or more) was learned:
+    /// 箸を使う after 箸 and 使う, never 箸を渡る after 箸 alone, whose
+    /// other reading (橋を渡る) the model must still be able to choose.
+    /// Offline (12-20, model on): learned phrases first 6/8 → 8/8 and 3/9 →
+    /// 9/9 on unseen phrases; other continuations unchanged.
+    nonisolated static func isLearnedPhrase(_ snapshot: CandidateSnapshot) -> Bool {
+        let data = snapshot.candidate.data
+        return snapshot.fullConsumption && snapshot.exactReading && snapshot.displaySurface == nil
+            && data.contains { $0.ruby.count >= 2 }
+            && data.allSatisfy { $0.ruby.count < 2 || $0.metadata.contains(.isLearned) }
+    }
+
     /// Sentences the model may take: whole-sentence paths that the mixed list
     /// lost. The first 17 complete candidates keep their places, and at most 3
     /// unseen sentences follow them, so the model still scores 20. Partial
@@ -883,7 +898,7 @@ public final class JapaneseCandidateWorker {
         _ values: [CandidateSnapshot], reading: String, context: String,
         continuity: CandidateContinuity?, model: JapaneseLanguageModelV6, cancelled: () -> Bool
     ) -> [CandidateSnapshot]? {
-        let protectLead = values.first.map(isProtectedLead) ?? false
+        let protectLead = values.first.map { isProtectedLead($0) || isLearnedPhrase($0) } ?? false
         let startIndex = protectLead ? 1 : 0
         var topSlots: [Int] = []
         var topTexts: [String] = []
