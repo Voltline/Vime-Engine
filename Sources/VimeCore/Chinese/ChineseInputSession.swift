@@ -18,6 +18,17 @@ public final class ChineseInputSession: KeyboardInputSession {
     static let expandedCandidateLimit = 300
     static let suggestionLimit = 12
 
+    // The public experiment and private preferences have independent switches.
+    var publicSearchBudget: ChineseSearchBudget = .standard
+    var behaviorPolicy: (any ChineseBehaviorPolicy)?
+
+    private(set) var scheduledSearchBudget: ChineseSearchBudget = .standard
+    private var behaviorFeatures: ChineseBehaviorFeatures? {
+        let (chosen, keys) = open
+        guard keyed == nil, !nineKey, !hasCapitals, state.caret == nil, chosen.isEmpty else { return nil }
+        return ChineseBehaviorFeatures(letters: keys, preedit: state.preedit)
+    }
+
     private let engine: RimeEngine
     private var learningCache: ChinesePersonalRankingCache? {
         engine.permitsLearning ? .shared : nil
@@ -1541,6 +1552,12 @@ public final class ChineseInputSession: KeyboardInputSession {
                 return presentations.prefix(5).contains { $0.text == text }
             }
         }
+        if engine.permitsLearning, let behaviorPolicy, !corrections.isEmpty, let features = behaviorFeatures {
+            ChineseCandidateList.deferBackSuggestion(&slots) { i, position in
+                let sentence = sentenceCorrection?.candidate.text == corrections[i].candidate.text
+                return behaviorPolicy.deferSuggestion(sentence ? .sentence : .spelling, position: position, features: features)
+            }
+        }
         self.slots = slots
         // Keep the continuity/stitch anchor aligned with the actual displayed lead
         // so pause-generated, corrected, or phrase leads do not snap back to the old Rime lead on the next key.
@@ -2592,6 +2609,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private func clearGeneration() {
         cancelSentenceGeneration()
         generationInput = ""
+        scheduledSearchBudget = .standard
         generatedCandidates = []
         generatedLeads = false
         generatedLeadScore = nil
@@ -2752,7 +2770,18 @@ public final class ChineseInputSession: KeyboardInputSession {
                     rimeCandidates: rimePool, request: timedRequest, allows: allows, transform: transform,
                     completion: finish)
             } else {
+                var budget = ChineseSearchBudget.standard
+                if (self.publicSearchBudget != .standard || self.behaviorPolicy != nil),
+                   let features = self.behaviorFeatures, !features.fullSyllables {
+                    budget = self.publicSearchBudget
+                    if self.engine.permitsLearning, let policy = self.behaviorPolicy {
+                        let personal = policy.searchBudget(for: features)
+                        if personal != .standard { budget = personal }
+                    }
+                }
+                self.scheduledSearchBudget = budget
                 ChineseSentenceGeneration.generateAndWeigh(
+                    budget: budget,
                     keys: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput,
                     currentLead: lead.simplified, currentLeadDisplay: lead.display, leadProtected: lead.protected,
                     rimeCandidates: rimePool, wholePieces: self.keyed is ShuangpinScheme, request: timedRequest,
