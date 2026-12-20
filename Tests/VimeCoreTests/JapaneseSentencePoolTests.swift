@@ -72,9 +72,9 @@ final class JapaneseSentencePoolTests: XCTestCase {
 
     /// Learns each phrase as two confirmed clauses, reloads, and returns per
     /// sample the model inputs for the learned and the other reading.
-    func learnedLists() throws -> [(sample: [String], learned: [CandidateSnapshot], other: [CandidateSnapshot],
+    func learnedLists(_ rows: [String]? = nil) throws -> [(sample: [String], learned: [CandidateSnapshot], other: [CandidateSnapshot],
                                     fresh: [CandidateSnapshot])] {
-        try continuations.map { item in
+        try (rows ?? continuations).map { item in
             let p = item.components(separatedBy: " ")
             let n = try XCTUnwrap(Int(p[2]))
             let dir = root.appendingPathComponent(UUID().uuidString)
@@ -118,6 +118,37 @@ final class JapaneseSentencePoolTests: XCTestCase {
         XCTAssertEqual(lost, [], "Continuations that learning took away from the model")
     }
 
+    /// Unseen phrases (12-20): learned in parts, then both readings retyped.
+    let holdout = [
+        "きをつける 気を 2 きをきる 木を切る つける", "はなをかむ 鼻を 3 はなをいける 花を生ける かむ",
+        "くもがでる 雲が 3 くもがながれる 雲が流れる でる", "こうえんをきく 講演を 5 こうえんをさんぽする 公園を散歩する きく",
+        "きかいをつかう 機械を 4 きかいをのがす 機会を逃す つかう", "いしをなげる 石を 3 いしをつたえる 意思を伝える なげる",
+        "はやくおきる 早く 3 はやくはしる 速く走る おきる", "ひをつける 火を 2 ひがのぼる 日が昇る つける",
+        "はしでたべる 箸で 3 はしでまつ 橋で待つ たべる",
+    ]
+
+    /// A phrase learned in parts is a learned phrase once both content words
+    /// are learned; one learned word in another phrase is not.
+    func testLearnedPhraseNeedsEveryContentWord() throws {
+        let dir = root.appendingPathComponent(UUID().uuidString)
+        var e = engine(dir)
+        e.reset()
+        let head = e.candidates(for: kana("はしをつかう"), revision: 1, includeCorrections: false, conversionLength: 3)
+        let i = try XCTUnwrap(head.firstIndex { $0.text == "箸を" && $0.consumedReadingCount == 3 })
+        select(e, head, i)
+        let tail = e.candidates(for: head[i].remainingComposition, revision: 2, includeCorrections: false)
+        select(e, tail, try XCTUnwrap(tail.firstIndex { $0.text == "使う" }))
+        e.flushLearning()
+        e = engine(dir)
+        let learned = try XCTUnwrap(list(e, "はしをつかう").first)
+        XCTAssertEqual(learned.text, "箸を使う")
+        XCTAssertTrue(JapaneseCandidateWorker.isLearnedPhrase(learned))
+        let other = list(e, "はしをわたる")
+        XCTAssertFalse(other.contains { $0.text.hasSuffix("渡る") && JapaneseCandidateWorker.isLearnedPhrase($0) },
+                       "One learned word does not make a learned phrase")
+        XCTAssertFalse(list(engine(), "はしをつかう").contains(where: JapaneseCandidateWorker.isLearnedPhrase), "Nothing learned")
+    }
+
     /// With the model (12-18 offline: learned 8/8 top-5, other 7/8 top-5).
     func testModelRanksLearnedAndOtherContinuations() throws {
         guard let path = ProcessInfo.processInfo.environment["M4_MODEL_BUNDLE"] else {
@@ -129,12 +160,22 @@ final class JapaneseSentencePoolTests: XCTestCase {
                 values, reading: reading, context: "", continuity: nil, model: model, cancelled: { false }))
             return (ranked.firstIndex { $0.text == target } ?? 99) + 1
         }
-        var learnedTop5 = 0, otherTop5 = 0
-        for (p, learned, other, _) in try learnedLists() {
-            if try rank(learned, p[0], p[1] + p[5]) <= 5 { learnedTop5 += 1 }
+        var learnedFirst = 0, otherTop5 = 0
+        for (p, learned, other, _) in try learnedLists(continuations) {
+            if try rank(learned, p[0], p[1] + p[5]) == 1 { learnedFirst += 1 }
             if try rank(other, p[3], p[4]) <= 5 { otherTop5 += 1 }
         }
-        XCTAssertEqual(learnedTop5, continuations.count, "Learned phrases in the model's top five")
+        XCTAssertEqual(learnedFirst, continuations.count, "Learned phrases lead after the model")
         XCTAssertGreaterThanOrEqual(otherTop5, continuations.count - 1, "Other continuations in the model's top five")
+        // Unseen phrases: every learned phrase leads; learning still hides
+        // 花を生ける and 橋で待つ from the model's list (a known gap), the
+        // other seven keep the top five.
+        var heldFirst = 0, heldOther = 0
+        for (p, learned, other, _) in try learnedLists(holdout) {
+            if try rank(learned, p[0], p[1] + p[5]) == 1 { heldFirst += 1 }
+            if try rank(other, p[3], p[4]) <= 5 { heldOther += 1 }
+        }
+        XCTAssertEqual(heldFirst, holdout.count, "Unseen learned phrases lead after the model")
+        XCTAssertGreaterThanOrEqual(heldOther, holdout.count - 2, "Unseen other continuations in the model's top five")
     }
 }
