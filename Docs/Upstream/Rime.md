@@ -24,6 +24,7 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 
 - `gear/script_translator.cc` 在单个 ScriptTranslation 内只缓存上一组推导出的预编辑文本和拼读。完整编码、起止位置、实际匹配长度必须相同。保留候选已有注释，分别处理预测词匹配前缀和完整读音。若上游增加依赖候选文字、来源或上下文的格式规则，补足缓存键或旁路。纠错路径和音节边界仍独立计算。
 - `dict/string_table.cc` 参考上游 [c9300d89](https://github.com/rime/librime/commit/c9300d89ca940b18c6c0392a6d35e7801dfbd1f9)，仅复用反向取词的线程局部 Agent。每次重新 set_query，MARISA 的 reverse_lookup_init 清空键缓冲，返回值独立复制。若引入可重入回调、借用返回值或更换 MARISA，重新检查。同一线程可保留最大缓冲至线程退出。
+- 导入而未打过的用户词：`dict/vocabulary.h` 的 `DictEntry::imported` 由 `UserDictionary::MarkImported` 设置（tick 为 0 且次数不超过 1），权重固定为 `kImportedWeight`。`gear/script_translator.cc` 对这类词取消同长用户词优先，按权重和系统词比较；`Bridge.cc` 不把它标成 userPhrase。上游改动用户词优先、`CreateDictEntry` 或 `RecruitCacheEntry` 时，复跑 RimeImportedWordTests（需单独运行）。
 - `Bridge.cc` 保留 get_context、页码和提交处理。按索引从同一个 Menu 取出显示词、注释和原词属性，省去候选迭代器中转。跟踪上游 RimeCandidateListNext 和 rime_candidate_copy 的字段与过滤行为。用 T9Tests 的跨菜单快照用例检查所有权。
 - 不引入 [a104ec6c](https://github.com/rime/librime/commit/a104ec6cafdb61a19f0e79707741733a0963c431) 的堆归并。仅移植堆排序和推进逻辑的原型改变了部分同分顺序。迭代器复制及 Skip 缓存问题应另行验证，本次未改。详见[对照记录](../Research/CandidateReuse.md)。
 

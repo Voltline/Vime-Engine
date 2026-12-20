@@ -438,6 +438,7 @@ void UserDictionary::RecruitCacheEntry(const CacheEntry& entry,
   double weight = algo::formula_p(0, (double)entry.commits / present_tick,
                                   (double)present_tick, dee);
   e->weight = log(weight > 0 ? weight : DBL_EPSILON) + credibility;
+  MarkImported(e.get(), entry.tick, entry.commits, credibility);
   e->quality_len = quality_len;
   (*result)[end_pos].push_back(e);
 }
@@ -1007,6 +1008,7 @@ an<DictEntry> UserDictionary::CreateDictEntry(const string& key,
   double weight = algo::formula_p(0, (double)v.commits / present_tick,
                                   (double)present_tick, v.dee);
   e->weight = log(weight > 0 ? weight : DBL_EPSILON) + credibility;
+  MarkImported(e.get(), v.tick, v.commits, credibility);
   e->quality_len = quality_len;
   if (full_code) {
     *full_code = key.substr(0, separator_pos);
@@ -1017,6 +1019,23 @@ an<DictEntry> UserDictionary::CreateDictEntry(const string& key,
              << ", commit_count = " << e->commit_count
              << ", present_tick = " << present_tick;
   return e;
+}
+
+// Vime: an import writes entries without a tick, and typing one sets it.
+// One that came in with at most one commit and was never typed ranks as a
+// less common system word: kImportedWeight is on the compiled dictionary's
+// log scale, where 美国 weighs -13, 玫瑰 -20 and 芒果 -23 when typed as
+// "mg". It follows everyday words and still shows, and on full pinyin it
+// leads when no common word has that reading. Entries imported with more
+// commits (a learned-words file, a backup) keep a user phrase's place.
+void UserDictionary::MarkImported(DictEntry* e,
+                                  TickCount tick,
+                                  int commits,
+                                  double credibility) {
+  if (tick != 0 || commits > 1)
+    return;
+  e->imported = true;
+  e->weight = kImportedWeight + credibility;
 }
 
 // UserDictionaryComponent members

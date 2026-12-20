@@ -745,6 +745,10 @@ iter_incremented:
             // 但若用戶詞爲糾錯結果, 則免去優先權, 回歸權重比較
             bool user_is_correction = syllabifier_->IsCorrection(
                 uter.Peek()->code, phrase_code_length);
+            // Vime: 導入而未打過的詞同樣按權重比較, 不搶系統常用詞之前
+            if (uter.Peek()->imported) {
+              return iter.exhausted() || uter.Peek()->weight >= iter.Peek()->weight;
+            }
             if (user_is_correction) {
               // 因對糾錯候選施加了較大懲罰, 通常結果爲 系統原文 > 用戶糾錯
               // 兩者皆糾錯時, 用戶詞的動態權重有助達成 用戶糾錯 > 系統糾錯

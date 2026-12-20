@@ -461,6 +461,9 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
             if (!comment.empty()) out.comment = copy(comment.c_str());
             out.completion = genuine->type() == "completion";
             out.userPhrase = genuine->type() == "user_phrase" || genuine->type() == "user_table";
+            // An imported word not yet typed here is no learned word to protect.
+            if (auto phrase = std::dynamic_pointer_cast<rime::Phrase>(genuine); phrase && phrase->entry().imported)
+                out.userPhrase = false;
             out.coversInput = candidate->end() >= inputLength;
             out.sentence = genuine->type() == "sentence";
             out.quality = genuine->quality();
