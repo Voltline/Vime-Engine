@@ -59,7 +59,8 @@ final class KeyboardSettingsBackupLearningTests: XCTestCase {
         preferences.flush()
         d.learning.korean.record(word: "안녕", exclusionsActive: false)
         d.learning.korean.record(word: "안녕", exclusionsActive: false)
-        d.learning.korean.release()
+        // The backup reads the loaded store; releasing it would write the file
+        // asynchronously and race the read.
     }
 
     func testLearningTravelsWithTheBackup() throws {
