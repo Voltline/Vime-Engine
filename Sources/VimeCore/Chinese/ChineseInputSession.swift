@@ -1411,7 +1411,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         self.round = nil
         // Shown without the model in time: its scores may still come late.
         let goesLate = scores == nil && round.missedWindow && round.scores && !round.model.isCancelled
-            && round.slots.all.count + (round.options?.count ?? 0) > 1
+            && round.slots.count + (round.options?.count ?? 0) > 1
         if goesLate {
             round.lookup.cancel()
             late = (round, sent)
@@ -1440,7 +1440,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private func arrange(_ round: Round, scores: [Double]?)
         -> (order: [Int], placement: ChineseCandidateList.MixedPlacement, mixed: [ChineseMixedInput.Option], stitched: Bool) {
         let options = round.options ?? []
-        let count = round.slots.all.count
+        let count = round.slots.count
         let extra = round.stitched == nil ? 0 : 1
         let scores = scores.flatMap { $0.count == count + options.count + extra && $0.allSatisfy(\.isFinite) ? $0 : nil }
         let rimeScores = scores.map { Array($0.prefix(count)) }
@@ -1464,7 +1464,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             if order != round.rimeOrder { KeyboardPerformance.record(.candidateModelOrderChanged, since: KeyboardPerformance.start()) }
         }
         let lead = order.first
-        let rival = lead.flatMap { lead in round.slots.all.firstIndex(of: lead).flatMap { rimeScores?[$0] } }
+        let rival = lead.flatMap { lead in round.slots.scoreIndex(of: lead).flatMap { rimeScores?[$0] } }
         let placement = ChineseCandidateList.placement(
             readings: options.count, capitals: hasCapitals,
             rimeShort: lead.map { !round.candidates[$0].coversInput } ?? true,
@@ -2689,17 +2689,23 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// whole-sentence generation and weighs its candidates against the current
     /// lead. Any new keystroke, candidate change, or commit cancels it immediately.
     private func scheduleSentenceGeneration() {
-        if nineKey { return scheduleNineKeyGeneration() }
         let key = openKey
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
-        guard generationInput != key,
-              isComposing, echo.isEmpty, round == nil, usesModel, !hasCapitals,
-              ChineseSentenceGeneration.isEnabled,
-              let pinyinKeys = generationPinyinKeys,
-              ChineseSentenceGeneration.wants(pinyinKeys),
-              storage.isReady(for: .chinese), !storage.isSuspended,
+        guard generationInput != key, isComposing, echo.isEmpty, round == nil, usesModel,
+              ChineseSentenceGeneration.isEnabled else { return }
+        let usesDigits = nineKey
+        let keys: String
+        if usesDigits {
+            guard open.chosen.isEmpty, ChineseSentenceGeneration.NineKey.wants(open.input) else { return }
+            keys = open.input
+        } else {
+            guard !hasCapitals, let pinyin = generationPinyinKeys,
+                  ChineseSentenceGeneration.wants(pinyin) else { return }
+            keys = pinyin
+        }
+        guard storage.isReady(for: .chinese), !storage.isSuspended,
               storage.chineseModelVersion == .v2,
-              let lead = currentGenerationLead() else { return }
+              let lead = currentGenerationLead(), !usesDigits || lead.simplified != nil else { return }
 
         let scheduledTraditional = traditional
         let transform: (@Sendable (String) -> String?)?
@@ -2723,8 +2729,10 @@ public final class ChineseInputSession: KeyboardInputSession {
             LearningExclusionPolicy.allowsLearning(text, active: active, list: list) && !blocklist.matches(text)
         }
         // Rime's whole-input words, in the order shown, weighed with the generated sentences.
-        let rimePool = order.compactMap { shownCandidates.indices.contains($0) ? shownCandidates[$0] : nil }
-            .filter(\.coversInput).map(\.genuine)
+        let rimePool = order.compactMap { index -> String? in
+            guard shownCandidates.indices.contains(index), shownCandidates[index].coversInput else { return nil }
+            return shownCandidates[index].genuine
+        }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
             guard let self, self.generationRequest === request, !request.isCancelled,
@@ -2733,87 +2741,22 @@ public final class ChineseInputSession: KeyboardInputSession {
             let timedRequest = ChineseCandidateRanking.Request(
                 deadline: ProcessInfo.processInfo.systemUptime + self.generationWindow)
             self.generationRequest = timedRequest
-            ChineseSentenceGeneration.generateAndWeigh(
-                keys: pinyinKeys,
-                leftContext: context,
-                personalContext: personalPrev,
-                personalInput: personalInput,
-                currentLead: lead.simplified,
-                currentLeadDisplay: lead.display,
-                leadProtected: lead.protected,
-                rimeCandidates: rimePool,
-                wholePieces: self.keyed is ShuangpinScheme,
-                request: timedRequest,
-                allows: allows,
-                transform: transform
-            ) { [weak self] decision in
+            let finish: @MainActor (ChineseSentenceGeneration.Decision?) -> Void = { [weak self] decision in
                 self?.finishSentenceGeneration(decision, key: key, scheduledSent: scheduledSent,
                                                scheduledTraditional: scheduledTraditional, request: timedRequest)
             }
-        }
-    }
-
-    /// The nine-key pause: the digits, after any syllables picked from the
-    /// bar, searched as whole syllables and weighed with Rime's sentences
-    /// (ChineseSentenceGeneration.NineKey).
-    private func scheduleNineKeyGeneration() {
-        let key = openKey
-        let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
-        let digits = open.input
-        guard generationInput != key, open.chosen.isEmpty,
-              isComposing, echo.isEmpty, round == nil, usesModel,
-              ChineseSentenceGeneration.isEnabled,
-              ChineseSentenceGeneration.NineKey.wants(digits),
-              storage.isReady(for: .chinese), !storage.isSuspended,
-              storage.chineseModelVersion == .v2,
-              let lead = currentGenerationLead(), let leadText = lead.simplified else { return }
-
-        let scheduledTraditional = traditional
-        let transform: (@Sendable (String) -> String?)?
-        if scheduledTraditional {
-            guard let config = engine.activeOpenCCConfig else { return }
-            transform = { text in RimeEngine.convertOpenCC(text, config: config) }
-        } else {
-            transform = nil
-        }
-
-        let request = ChineseCandidateRanking.Request(deadline: .infinity)
-        generationRequest?.cancel()
-        generationRequest = request
-        generationInput = key
-        let scheduledSent = sent
-        let context = generationContext
-        let personalPrev = personalContext
-        let personalInput = negativeFeedbackInputKey
-        let active = exclusionsActive, list = exclusions, blocklist = blocklist
-        let allows: @Sendable (String) -> Bool = { text in
-            LearningExclusionPolicy.allowsLearning(text, active: active, list: list) && !blocklist.matches(text)
-        }
-        let rimePool = order.compactMap { shownCandidates.indices.contains($0) ? shownCandidates[$0] : nil }
-            .filter(\.coversInput).map(\.genuine)
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
-            guard let self, self.generationRequest === request, !request.isCancelled,
-                  self.openKey == key, self.sent == scheduledSent, self.round == nil,
-                  self.traditional == scheduledTraditional else { return }
-            let timedRequest = ChineseCandidateRanking.Request(
-                deadline: ProcessInfo.processInfo.systemUptime + self.generationWindow)
-            self.generationRequest = timedRequest
-            ChineseSentenceGeneration.generateAndWeighNineKey(
-                digits: digits,
-                leftContext: context,
-                personalContext: personalPrev,
-                personalInput: personalInput,
-                currentLead: leadText,
-                currentLeadDisplay: lead.display,
-                leadProtected: lead.protected,
-                rimeCandidates: rimePool,
-                request: timedRequest,
-                allows: allows,
-                transform: transform
-            ) { [weak self] decision in
-                self?.finishSentenceGeneration(decision, key: key, scheduledSent: scheduledSent,
-                                               scheduledTraditional: scheduledTraditional, request: timedRequest)
+            if usesDigits, let text = lead.simplified {
+                ChineseSentenceGeneration.generateAndWeighNineKey(
+                    digits: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput,
+                    currentLead: text, currentLeadDisplay: lead.display, leadProtected: lead.protected,
+                    rimeCandidates: rimePool, request: timedRequest, allows: allows, transform: transform,
+                    completion: finish)
+            } else {
+                ChineseSentenceGeneration.generateAndWeigh(
+                    keys: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput,
+                    currentLead: lead.simplified, currentLeadDisplay: lead.display, leadProtected: lead.protected,
+                    rimeCandidates: rimePool, wholePieces: self.keyed is ShuangpinScheme, request: timedRequest,
+                    allows: allows, transform: transform, completion: finish)
             }
         }
     }

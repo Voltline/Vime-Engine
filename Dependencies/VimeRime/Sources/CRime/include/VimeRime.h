@@ -125,6 +125,9 @@ bool vime_rime_commit_full_code(VimeRimeSession session, int32_t length, const c
 void vime_rime_set_option(VimeRimeSession session, const char *option, bool value);
 
 VimeRimeSnapshot vime_rime_snapshot(VimeRimeSession session, int32_t candidateLimit);
+/// Secondary lookup sessions only. Consumes pending commits, returning only
+/// preedit and candidates. Release with vime_rime_snapshot_free.
+VimeRimeSnapshot vime_rime_lookup_snapshot(VimeRimeSession session, int32_t candidateLimit);
 /// Read the separated spelling on a temporary nine-key composition.
 /// Requires 2–4 digits, no confirmed segments and the caret at the end.
 /// The original input and menu remain active. Free as for a regular snapshot.

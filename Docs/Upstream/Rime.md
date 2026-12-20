@@ -6,6 +6,8 @@
 
 Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改变数据表示。迁移上游修复时，先从输入与预期行为定位对应模块。下表路径相对 librime 的 src/rime。
 
+[中文数据流实验](../Research/Studies/ChineseDataFlow.md)涉及桥接层 `Sources/CRime/Bridge.cc`。次会话只读预编辑文本和候选，依赖 Context::GetPreedit、HasMenu 和 Menu::GetCandidateAt。上游改动页面预取、预编辑或候选字段时，复跑 RimeSmokeTests.testLookupMatchesFullSnapshot。联想路径依赖 Table 的三层索引和最多两个追加音节的筛选条件。若放宽长度，需一起调整 Continuation 的后缀存储。
+
 | 上游位置 | Vime 保留的行为 | 验证重点 |
 |---|---|---|
 | translation.cc、translation.h | [译码候选单次查重](../Research/CandidatePipeline.md)，保留首次出现的顺序 | 首次推进时登记首项，之后用插入结果跳过重复项。核对脚本和表码译码器，过滤前的文字须保持稳定 |

@@ -49,12 +49,16 @@ nonisolated enum ChineseCandidateRanking {
     /// `personal`), less its place's cost, plus its share of `keepBonus`.
     static func bestSentenceValue(slots: Slots, scores: [Double], kept: [Int: Double],
                                   personal: [Int: Double]) -> Double? {
-        guard scores.count == slots.all.count else { return nil }
-        return slots.sentences.indices.map { place in
-            let index = slots.sentences[place]
-            return scores[place] + (personal[index] ?? 0) - sentencePlacePenalty * Double(place)
+        guard scores.count == slots.count else { return nil }
+        return sentenceValues(slots, scores: scores, kept: kept, personal: personal).max()
+    }
+
+    private static func sentenceValues(_ slots: Slots, scores: [Double], kept: [Int: Double],
+                                       personal: [Int: Double]) -> [Double] {
+        slots.sentences.enumerated().map { place, index in
+            scores[place] + (personal[index] ?? 0) - sentencePlacePenalty * Double(place)
                 + keepBonus * (kept[index] ?? 0)
-        }.max()
+        }
     }
 
     /// Whether the stitched sentence, scored `stitched`, beats the best of
@@ -85,8 +89,12 @@ nonisolated enum ChineseCandidateRanking {
         /// as if it were not there.
         var initials: Set<Int> = []
         var all: [Int] { sentences + others }
-        /// Whether the model has anything to reorder.
-        var canReorder: Bool { sentences.count + others.count > 1 }
+        var count: Int { sentences.count + others.count }
+        func scoreIndex(of index: Int) -> Int? {
+            sentences.firstIndex(of: index) ?? others.firstIndex(of: index).map { sentences.count + $0 }
+        }
+
+        var canReorder: Bool { count > 1 }
     }
 
     /// Rime's sentences lead its list; all but the first wait for the model.
@@ -117,16 +125,19 @@ nonisolated enum ChineseCandidateRanking {
         if !run.isEmpty, eligible(run.lowerBound) {
             slots.sentences = [run.lowerBound] + run.dropFirst().prefix(max(0, sentenceLimit - 1)).filter(eligible)
         }
-        let shown = (run.isEmpty ? [] : [run.lowerBound]) + candidates.indices.dropFirst(run.count)
-        var window: [Int] = [], counted = 0
-        for index in shown {
-            if candidates[index].initials { window.append(index); continue }
-            guard counted < candidateLimit else { break }
-            counted += 1
-            window.append(index)
+        // Only the leading sentence consumes a visible slot. Initials
+        // participate in scoring without consuming the ordinary word quota.
+        var counted = !run.isEmpty && !candidates[run.lowerBound].initials ? 1 : 0
+        for index in run.upperBound..<candidates.count {
+            let initial = candidates[index].initials
+            if !initial {
+                guard counted < candidateLimit else { break }
+                counted += 1
+            }
+            guard eligible(index) else { continue }
+            slots.others.append(index)
+            if initial { slots.initials.insert(index) }
         }
-        slots.others = window.filter { !run.contains($0) && eligible($0) }
-        slots.initials = Set(slots.others.filter { candidates[$0].initials })
         return slots
     }
 
@@ -136,8 +147,10 @@ nonisolated enum ChineseCandidateRanking {
                          input: String = "",
                          cache: ChinesePersonalRankingCache = .shared) -> [Int: Double] {
         var adjustments: [Int: Double] = [:]
+        guard slots.count > 0 else { return adjustments }
+        let adjustment = cache.scorer(prevText: prevText, input: input)
         for index in slots.all {
-            let delta = cache.adjustment(prevText: prevText, input: input, candidate: candidates[index].text)
+            let delta = adjustment(candidates[index].text)
             if delta != 0 { adjustments[index] = delta }
         }
         return adjustments
@@ -157,37 +170,44 @@ nonisolated enum ChineseCandidateRanking {
     /// probability) to the model's score.
     static func order(count: Int, sentences run: Range<Int>, slots: Slots, scores: [Double],
                       kept: [Int: Double] = [:], personal: [Int: Double] = [:]) -> [Int] {
-        let fallback = order(count: count, sentences: run)
-        let all = slots.all
-        guard all.count == scores.count, all.count > 1, scores.allSatisfy(\.isFinite) else { return fallback }
-        let score = Dictionary(uniqueKeysWithValues: zip(all, scores).map { ($0, $1 + (personal[$0] ?? 0)) })
-        func ranked(_ indices: [Int], penalty: Double, bonus: [Int: Double] = [:]) -> [Int] {
-            func value(_ place: Int) -> Double {
-                score[indices[place]]! - penalty * Double(place) + keepBonus * (bonus[indices[place]] ?? 0)
-            }
-            return indices.indices.sorted { a, b in
-                let left = value(a), right = value(b)
-                return left != right ? left > right : a < b
-            }.map { indices[$0] }
+        guard slots.count == scores.count, slots.canReorder, scores.allSatisfy(\.isFinite) else {
+            return order(count: count, sentences: run)
         }
-        var order = fallback
+        // Keep score offsets aligned with the two groups passed to the model.
+        let values = sentenceValues(slots, scores: scores, kept: kept, personal: personal)
+        let best = values.indices.sorted { a, b in
+            values[a] != values[b] ? values[a] > values[b] : a < b
+        }.prefix(shownSentences)
+        var order: [Int] = []
+        order.reserveCapacity(count)
         if slots.sentences.count > 1 {
-            let best = ranked(slots.sentences, penalty: sentencePlacePenalty, bonus: kept).prefix(shownSentences)
-            order = Array(best) + Array(run.upperBound..<max(count, run.upperBound))
+            for place in best { order.append(slots.sentences[place]) }
+        } else {
+            order.append(contentsOf: run.prefix(1))
         }
-        let places = order.indices.filter { place in
-            place == 0 && slots.sentences.contains(order[0]) || slots.others.contains(order[place])
-        }
-        guard places.count > 1 else { return order }
-        let entries = places.map { order[$0] }
+        let offset = order.count - run.upperBound
+        order.append(contentsOf: run.upperBound..<max(count, run.upperBound))
+        // The ordinary slots are sparse, in menu order. Do not scan the
+        // rest of an expanded menu to rediscover their display positions.
+        var places: [Int] = []
+        var entries: [(index: Int, score: Double)] = []
         var plainPlace = 0
-        let values = entries.map { index -> Double in
-            if slots.initials.contains(index) { return score[index]! - initialsCost }
-            defer { plainPlace += 1 }
-            return score[index]! - placePenalty * Double(plainPlace)
+        func append(_ index: Int, at place: Int, scoreIndex: Int) {
+            let initial = slots.initials.contains(index)
+            let cost = initial ? initialsCost : placePenalty * Double(plainPlace)
+            if !initial { plainPlace += 1 }
+            places.append(place)
+            entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) - cost))
         }
-        let ranked = entries.indices.sorted { a, b in values[a] != values[b] ? values[a] > values[b] : a < b }.map { entries[$0] }
-        for (place, index) in zip(places, ranked) { order[place] = index }
+        if let first = best.first {
+            append(slots.sentences[first], at: 0, scoreIndex: first)
+        }
+        for (i, index) in slots.others.enumerated() {
+            append(index, at: index + offset, scoreIndex: slots.sentences.count + i)
+        }
+        // Swift's stable sort preserves the original display order on ties.
+        entries.sort { $0.score > $1.score }
+        for (place, entry) in zip(places, entries) { order[place] = entry.index }
         return order
     }
 

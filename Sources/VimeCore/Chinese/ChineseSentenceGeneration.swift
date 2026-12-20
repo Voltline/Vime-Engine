@@ -434,10 +434,10 @@ nonisolated enum ChineseSentenceGeneration {
                            lm.count == members.count, !stop() {
                             let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
-                            let inputKey = personalInput ?? keys
+                            let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let pool = zip(members, lm).map { member, score in
                                 Pooled(text: member.text, task: member.score,
-                                       model: score + cache.adjustment(prevText: prevText, input: inputKey, candidate: member.text),
+                                       model: score + adjustment(member.text),
                                        tokens: member.tokens.count, rimeRank: rimeCandidates.firstIndex(of: member.text),
                                        generated: allowed.contains { $0.text == member.text })
                             }.filter { $0.model.isFinite && $0.task.isFinite }
@@ -461,9 +461,9 @@ nonisolated enum ChineseSentenceGeneration {
                            allScores.count == textsToScore.count, !stop() {
                             let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
-                            let inputKey = personalInput ?? keys
+                            let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let adjustedScores = zip(textsToScore, allScores).map { text, score in
-                                score + cache.adjustment(prevText: prevText, input: inputKey, candidate: text)
+                                score + adjustment(text)
                             }
                             let modelScores = Array(adjustedScores.prefix(allowed.count))
                             let ranked = rescored(allowed, modelScores: modelScores)
@@ -636,10 +636,10 @@ nonisolated enum ChineseSentenceGeneration {
                    lm.count == texts.count, !stop() {
                     let cache = ChinesePersonalRankingCache.shared
                     let prevText = personalContext ?? leftContext
-                    let inputKey = personalInput ?? digits
+                    let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? digits)
                     var scores: [String: Double] = [:]
                     for (text, score) in zip(texts, lm) {
-                        scores[text] = score + cache.adjustment(prevText: prevText, input: inputKey, candidate: text)
+                        scores[text] = score + adjustment(text)
                     }
                     let lead = rime.contains(currentLead) ? rime : [currentLead] + rime
                     let pool = NineKey.pool(rime: lead, generated: searched, scores: scores) {

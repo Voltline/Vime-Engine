@@ -13,6 +13,12 @@ done
 name=${4:-Score}
 swiftc -O -parse-as-library -module-cache-path "$tmp/modules" -I "$out" "${flags[@]}" "$src/$name.swift" "$out"/*.o -lc++ -o "$tmp/score"
 cd "$src"
+if [[ "$name" == Session && "${5:-}" == nine ]]; then
+    python3 -B -c 'from cases import cases
+for row in cases():
+    if row[0]=="nine": print(*row)' | VIME_RESOURCES="$2" "$tmp/score" "$2" "$tmp" nine
+    exit
+fi
 if [[ "$name" == Session && "${5:-}" == recovered ]]; then
     python3 -B -c 'from cases import recovered
 for row in recovered(): print(*row)' | VIME_RESOURCES="$2" "$tmp/score" "$2" "$tmp"

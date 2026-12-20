@@ -422,6 +422,12 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         }
     }
 
+    // One buffer per request. Only the serial Rime queue appends, and the
+    // final immutable array crosses to the main queue after the last step.
+    private final class LookupBuffer: @unchecked Sendable {
+        var rows: [(spelling: String, candidates: [RimeCandidate])] = []
+    }
+
     /// Looks each spelling up in a second session and hands its candidates to
     /// `deliver` on the main queue. One spelling runs per turn on the queue,
     /// so keys sent meanwhile wait for at most one lookup; once `isCancelled`
@@ -434,26 +440,29 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     func lookUp(_ spellings: [String], limit: Int, nineKey: Bool = false, yieldsToTyping: Bool = false,
                 isCancelled: @escaping @Sendable () -> Bool,
                 deliver: @escaping @Sendable ([(spelling: String, candidates: [RimeCandidate])]) -> Void) {
-        @Sendable func step(_ index: Int, _ found: [(spelling: String, candidates: [RimeCandidate])], after delay: TimeInterval = 0) {
-            let body = { [self] in
+        let buffer = LookupBuffer()
+        buffer.rows.reserveCapacity(spellings.count)
+        @Sendable func step(_ index: Int, after delay: TimeInterval = 0) {
+            let body: @Sendable () -> Void = { [self] in
                 guard !isCancelled() else { return }
                 if yieldsToTyping, index < spellings.count {
                     let wait = Self.untilTypingPause()
-                    if wait > 0 { return step(index, found, after: max(wait, 0.01)) }
+                    if wait > 0 { return step(index, after: max(wait, 0.01)) }
                 }
                 guard index < spellings.count else {
                     if lookupSession != 0 { vime_rime_clear(lookupSession) }
-                    DispatchQueue.main.async { deliver(found) }
+                    DispatchQueue.main.async { [found = buffer.rows] in deliver(found) }
                     return
                 }
                 let ranAt = KeyboardPerformance.start()
                 let candidates = lookUp(spellings[index], limit: limit, nineKey: nineKey)
                 KeyboardPerformance.record(.rimeLookupStep, since: ranAt)
-                step(index + 1, found + [(spellings[index], candidates)])
+                buffer.rows.append((spellings[index], candidates))
+                step(index + 1)
             }
             if delay > 0 { queue.asyncAfter(deadline: .now() + delay, execute: body) } else { queue.async(execute: body) }
         }
-        step(0, [])
+        step(0)
     }
 
     /// The second session, on the pinyin schema whatever the typing session's
@@ -510,8 +519,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     private func lookUp(_ spelling: String, limit: Int, nineKey: Bool = false) -> [RimeCandidate] {
         guard prepareLookupSession(nineKey: nineKey) else { return [] }
         _ = vime_rime_set_input(lookupSession, spelling)
-        let (state, _) = Self.snapshot(lookupSession, limit: limit)
-        return state.candidates
+        var raw = vime_rime_lookup_snapshot(lookupSession, Int32(limit))
+        defer { vime_rime_snapshot_free(&raw) }
+        return Self.decodeCandidates(raw, preedit: Self.string(raw.preedit) ?? "", trackIndices: false).0
     }
 
     private func run(_ command: Command) -> RimeState {
@@ -876,27 +886,36 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         var raw = initials.map { vime_rime_preview_initials(session, $0, Int32(limit)) }
             ?? vime_rime_snapshot(session, Int32(limit))
         defer { vime_rime_snapshot_free(&raw) }
-        func string(_ pointer: UnsafeMutablePointer<CChar>?) -> String? { pointer.map { String(cString: $0) } }
         let preedit = string(raw.preedit) ?? ""
+        let (candidates, shown) = decodeCandidates(raw, preedit: preedit, trackIndices: true)
+        return (RimeState(input: string(raw.input) ?? "", preedit: preedit, commit: string(raw.commit),
+                          commitWord: string(raw.commitWord), commitCode: string(raw.commitCode),
+                          candidates: candidates, caret: caret(raw)), shown)
+    }
+
+    private static func string(_ pointer: UnsafeMutablePointer<CChar>?) -> String? {
+        pointer.map { String(cString: $0) }
+    }
+
+    private static func decodeCandidates(_ raw: VimeRimeSnapshot, preedit: String,
+                                         trackIndices: Bool) -> ([RimeCandidate], [Int]) {
         let syllables = syllableCount(preedit)
         var shown: [Int] = []
         var candidates: [RimeCandidate] = []
         let count = Int(raw.candidateCount)
-        shown.reserveCapacity(count)
+        if trackIndices { shown.reserveCapacity(count) }
         candidates.reserveCapacity(count)
         for index in 0..<count {
             let candidate = raw.candidates[index]
             let text = string(candidate.text) ?? ""
             if candidate.completion, !completionFits(text, syllables: syllables) { continue }
-            shown.append(index)
+            if trackIndices { shown.append(index) }
             candidates.append(RimeCandidate(text: text, comment: string(candidate.comment), genuine: string(candidate.genuine),
                                             coversInput: candidate.coversInput, userPhrase: candidate.userPhrase,
                                             sentence: candidate.sentence, quality: candidate.quality,
                                             correction: candidate.correction))
         }
-        return (RimeState(input: string(raw.input) ?? "", preedit: preedit, commit: string(raw.commit),
-                          commitWord: string(raw.commitWord), commitCode: string(raw.commitCode),
-                          candidates: candidates, caret: caret(raw)), shown)
+        return (candidates, shown)
     }
 
     /// The caret's offset in the input when it is not at the end. The input is
