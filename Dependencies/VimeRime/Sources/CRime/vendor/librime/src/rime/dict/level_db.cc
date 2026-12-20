@@ -38,7 +38,16 @@ struct LevelDbCursor {
 
   string GetKey() const { return iterator->key().ToString(); }
 
-  string GetValue() const { return iterator->value().ToString(); }
+  // Copy before Next() invalidates the slices, reusing the caller's storage.
+  void ReadKey(string* out) const {
+    const auto key = iterator->key();
+    out->assign(key.data(), key.size());
+  }
+
+  void ReadValue(string* out) const {
+    const auto value = iterator->value();
+    out->assign(value.data(), value.size());
+  }
 
   void Next() { iterator->Next(); }
 
@@ -134,14 +143,14 @@ bool LevelDbAccessor::Jump(const string& key) {
 bool LevelDbAccessor::GetNextRecord(string* key, string* value) {
   if (!cursor_->IsValid() || !key || !value)
     return false;
-  *key = cursor_->GetKey();
+  cursor_->ReadKey(key);
   if (!MatchesPrefix(*key)) {
     return false;
   }
   if (is_metadata_query_) {
     key->erase(0, 1);  // remove meta character
   }
-  *value = cursor_->GetValue();
+  cursor_->ReadValue(value);
   cursor_->Next();
   return true;
 }

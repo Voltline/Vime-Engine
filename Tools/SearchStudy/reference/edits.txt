@@ -1,0 +1,4 @@
+group N skip unreachable before1 exactAbbr ambiguousLead | default fullMargin shortOnly protect (moves correct wrongLead lost1)
+abbrSwap 92 0 0 0 90 25 | 27,0,27,0 17,0,17,0 2,0,2,0 2,0,2,0
+all 216 0 0 0 213 50 | 53,8,45,0 28,6,22,0 3,0,3,0 3,0,3,0
+abbrRepeat 124 0 0 0 123 25 | 26,8,18,0 11,6,5,0 1,0,1,0 1,0,1,0

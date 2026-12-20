@@ -2533,7 +2533,10 @@ public final class ChineseInputSession: KeyboardInputSession {
                 let options = ChineseSentenceCorrection.options(converted, edits: edits, literal: literal) {
                     LearningExclusionPolicy.allowsLearning($0, active: active, list: list) && !blocklist.matches($0)
                 }
-                guard !options.isEmpty else { self.sentenceRequest = nil; return }
+                guard ChineseSentenceCorrection.needsScoring(options, literal: found.score) else {
+                    self.sentenceRequest = nil
+                    return
+                }
                 self.scoreSentenceOptions(options, literal: found.score, text: literal, protected: protected,
                                           context: context, key: key, request: request)
             }
@@ -2562,7 +2565,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                     let typed = self.keyed == nil && !self.nineKey ? key.components(separatedBy: "\u{0}").last : nil
                     guard let scores,
                           let decision = ChineseSentenceCorrection.decide(literal: literal, text: text, options: options,
-                                                                          scores: scores, protected: protected, typed: typed)
+                                                                          scores: scores, protected: protected, typed: typed,
+                                                                          lexicon: typed == nil ? nil : ChinesePinyinLexicon.bundled)
                     else { return }
                     self.sentenceCorrection = (decision.option.spelling, decision.option.candidate)
                     // It was weighed against Rime's sentence: a generated

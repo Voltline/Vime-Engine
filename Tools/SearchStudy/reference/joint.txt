@@ -1,0 +1,15 @@
+group N noLead unreachable | generated kept currentCorrect correctionCorrect | margin1.5 margin4 (moved correct wrongMove lost)
+all 748 716 0 | 14 18 1 8 | 12,8,5,0 11,8,4,0
+repeatClean 18 16 0 | 0 2 0 0 | 0,0,0,0 0,0,0,0
+newRepeat 32 32 0 | 0 0 0 0 | 0,0,0,0 0,0,0,0
+newSwap 32 31 0 | 0 1 0 0 | 0,0,0,0 0,0,0,0
+newClean 14 14 0 | 0 0 0 0 | 0,0,0,0 0,0,0,0
+abbrSwap 92 90 0 | 0 2 0 0 | 0,0,0,0 0,0,0,0
+abbrRepeat 124 108 0 | 14 2 1 8 | 12,8,5,0 11,8,4,0
+abbr 32 32 0 | 0 0 0 0 | 0,0,0,0 0,0,0,0
+short 32 32 0 | 0 0 0 0 | 0,0,0,0 0,0,0,0
+blindClean 32 31 0 | 0 1 0 0 | 0,0,0,0 0,0,0,0
+blindRepeat 109 106 0 | 0 3 0 0 | 0,0,0,0 0,0,0,0
+blindSwap 77 75 0 | 0 2 0 0 | 0,0,0,0 0,0,0,0
+probeClean 32 31 0 | 0 1 0 0 | 0,0,0,0 0,0,0,0
+probeRepeat 122 118 0 | 0 4 0 0 | 0,0,0,0 0,0,0,0

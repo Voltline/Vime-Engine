@@ -296,13 +296,48 @@ nonisolated enum ChineseSentenceCorrection {
         zip(correction, sentence).prefix { $0 == $1 }.count >= sentence.count - 1
     }
 
+    /// A literal sequence of one initial per character can be intentional even
+    /// when the language model strongly prefers a different sentence. Only
+    /// allow a promotion if the proposed reading explains one doubled key.
+    /// Multiple edits can yield the same text, so check readings, not Edit.
+    static func preservesInitials(_ text: String, typed: String, proposed: String,
+                                  lexicon: ChinesePinyinLexicon) -> Bool {
+        guard text.unicodeScalars.count == typed.utf8.count else { return false }
+        let keys = Array(typed.utf8)
+        func matches(_ char: Unicode.Scalar, _ i: Int) -> Bool {
+            lexicon.spellings(of: char).contains { $0.count == 1 && $0[0] == keys[i] }
+        }
+        for (i, char) in text.unicodeScalars.enumerated() where !matches(char, i) { return false }
+        guard proposed.unicodeScalars.count + 1 == keys.count else { return true }
+
+        // Keep both alignments alive for polyphonic characters. A skip may
+        // occur before this character, or after the last one.
+        var exact = true, skipped = false
+        for (i, char) in proposed.unicodeScalars.enumerated() {
+            let doubled = i > 0 && keys[i] == keys[i - 1]
+            skipped = (skipped || (exact && doubled)) && matches(char, i + 1)
+            exact = exact && matches(char, i)
+        }
+        let trailing = keys.count >= 2 && keys[keys.count - 1] == keys[keys.count - 2]
+        return !(skipped || (exact && trailing))
+    }
+
+    /// Even a perfect candidate has summed log probability at most zero.
+    /// Mirror decide's subtraction order and strict margin. Keep competitive
+    /// batches intact so their prefix grouping and numeric results stay stable.
+    static func needsScoring(_ options: [Option], literal: Double?) -> Bool {
+        guard let literal else { return !options.isEmpty }
+        return options.contains { -$0.penalty - literal > showMargin }
+    }
+
     /// The best option against the sentence as typed (`text`, scoring
     /// `literal`), when it beats it after its penalty; nil otherwise.
     /// Without a sentence as typed (`literal` nil: Shuangpin keys that are
     /// no syllable), the best option leads. A protected sentence (a
     /// dictionary word) keeps rank 1. `typed` are the keys, when known.
     static func decide(literal: Double?, text: String, options: [Option], scores: [Double],
-                       protected: Bool = false, typed: String? = nil) -> Decision? {
+                       protected: Bool = false, typed: String? = nil,
+                       lexicon: ChinesePinyinLexicon? = nil) -> Decision? {
         guard literal?.isFinite ?? true, options.count == scores.count else { return nil }
         let best = zip(options, scores).filter { $0.1.isFinite }
             .map { (option: $0.0, gain: $0.1 - $0.0.penalty - (literal ?? 0)) }
@@ -312,9 +347,13 @@ nonisolated enum ChineseSentenceCorrection {
         let total = best.gain + (literal ?? 0)
         guard literal != nil else { return Decision(option: best.option, leads: true, total: total) }
         guard best.gain > showMargin else { return nil }
-        return Decision(option: best.option,
-                        leads: !protected && best.gain > leadMargin(partial: typed.map { !PinyinSpellingCorrection.isFullSyllables($0) } ?? false)
-                            && !changesOnlyTheEnd(best.option.candidate.genuine, of: text),
-                        total: total)
+        let partial = typed.map { !PinyinSpellingCorrection.isFullSyllables($0) } ?? false
+        let proposal = best.option.candidate.genuine
+        var leads = !protected && best.gain > leadMargin(partial: partial)
+            && !changesOnlyTheEnd(proposal, of: text)
+        if leads, partial, let typed, let lexicon {
+            leads = !preservesInitials(text, typed: typed, proposed: proposal, lexicon: lexicon)
+        }
+        return Decision(option: best.option, leads: leads, total: total)
     }
 }

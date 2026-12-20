@@ -1,0 +1,5 @@
+group N | before and after (initial1 final1 final5 typoLead lostInitial generated pending rawOK changes) | win1 loss1 win5 loss5
+all 8 | 0,1,8,1,0,7,1,8,8 0,1,8,1,0,7,0,8,8 | 0 0 0 0
+abbrRepeat 8 | 0,1,8,1,0,7,1,8,8 0,1,8,1,0,7,0,8,8 | 0 0 0 0
+all-settled 7 | 0,0,7,0,0,7,0,7,7 0,0,7,0,0,7,0,7,7 | 0 0 0 0
+abbrRepeat-settled 7 | 0,0,7,0,0,7,0,7,7 0,0,7,0,0,7,0,7,7 | 0 0 0 0

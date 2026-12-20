@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <sstream>
+#include <string_view>
 #include <boost/algorithm/string.hpp>
 #include <rime/service.h>
 #include <rime/algo/dynamics.h>
@@ -26,28 +27,31 @@ string UserDbValue::Pack() const {
 }
 
 bool UserDbValue::Unpack(const string& value) {
-  vector<string> kv;
-  boost::split(kv, value, boost::is_any_of(" "));
-  for (const string& k_eq_v : kv) {
-    size_t eq = k_eq_v.find('=');
-    if (eq == string::npos)
+  // Keep the original numeric conversions, including legacy out-of-range
+  // handling. Only materialize the numeric field, not a vector of tokens.
+  std::string_view rest(value);
+  while (!rest.empty()) {
+    const auto space = rest.find(' ');
+    const auto field = rest.substr(0, space);
+    rest.remove_prefix(space == string::npos ? rest.size() : space + 1);
+    if (field.size() < 2 || field[1] != '=')
       continue;
-    string k(k_eq_v.substr(0, eq));
-    string v(k_eq_v.substr(eq + 1));
+    const char k = field[0];
+    const string v(field.substr(2));
     try {
-      if (k == "c") {
+      if (k == 'c') {
         commits = std::stoi(v);
-      } else if (k == "d") {
+      } else if (k == 'd') {
         try {
           dee = (std::min)(10000.0, std::stod(v));
         } catch (std::out_of_range) {
           dee = 0;
         }
-      } else if (k == "t") {
+      } else if (k == 't') {
         tick = std::stoul(v);
       }
     } catch (...) {
-      LOG(ERROR) << "failed in parsing key-value from userdb entry '" << k_eq_v
+      LOG(ERROR) << "failed in parsing key-value from userdb entry '" << string(field)
                  << "'.";
       return false;
     }
