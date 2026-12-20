@@ -240,12 +240,16 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
 
         let ts = now.timeIntervalSince1970
         lock.lock()
+        defer { lock.unlock() }
+        return penaltyLocked(surface, keys: keys, now: ts)
+    }
+
+    private func penaltyLocked(_ surface: String, keys: [String], now ts: TimeInterval) -> Double {
         var worst = 0.0
         for hash in keys {
             let p = penaltyScoreLocked(ctxHash: hash, surface: surface, now: ts)
             if p > worst { worst = p }
         }
-        lock.unlock()
         return min(parameters.maximumPenalty, worst)
     }
 
@@ -267,11 +271,35 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         let ts = now.timeIntervalSince1970
         lock.lock()
         ensureLoadedLocked()
-        guard !entriesByKey.isEmpty else {
-            lock.unlock()
-            return 0
-        }
+        defer { lock.unlock() }
+        return bonusLocked(surface, contexts: contexts, now: ts)
+    }
 
+    /// Prepare only the keys shared by a single scoring pass. Read the live
+    /// tables under one lock per candidate so a reset never leaves stale scores.
+    func scorer(prevText: String, input: String, now: Date = Date()) -> (String) -> Double {
+        lock.lock()
+        ensureLoadedLocked()
+        let positive = !entriesByKey.isEmpty
+        let negative = !penaltiesByKey.isEmpty
+        lock.unlock()
+        guard positive || negative else { return { _ in 0 } }
+        let contexts = Self.contextHashes(from: prevText)
+        let keys = negative ? Self.penaltyKeys(contexts, input: input) : nil
+        let ts = now.timeIntervalSince1970
+        return { [self] candidate in
+            let surface = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !surface.isEmpty, containsHan(surface) else { return 0 }
+            let penalties = keys?.forSurface(surface) ?? []
+            lock.lock()
+            defer { lock.unlock() }
+            return bonusLocked(surface, contexts: contexts, now: ts)
+                - penaltyLocked(surface, keys: penalties, now: ts)
+        }
+    }
+
+    private func bonusLocked(_ surface: String, contexts: [ContextKey], now ts: TimeInterval) -> Double {
+        guard !entriesByKey.isEmpty else { return 0 }
         var best = 0.0
         for ctx in contexts {
             let ctxScale = ctx.isShort ? parameters.shortContextFactor : 1.0
@@ -291,7 +319,6 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
                 }
             }
         }
-        lock.unlock()
         return min(parameters.maximumBonus, best)
     }
 
@@ -382,21 +409,31 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     ///   (>= 3 syllables, >= 6 pinyin characters) so multi-syllable mistakes at sentence start can
     ///   still be learned without risking cross-context regressions on short words.
     private static func negativeHashes(prevText: String, input: String, surface: String) -> [String] {
-        let norm = normalizedInput(input)
-        let hasValidInput = !norm.isEmpty && norm.count <= 48
-        var keys: [String] = []
-        for ctx in contextHashes(from: prevText) {
-            if hasValidInput {
-                keys.append(sha256Prefix("ci:" + ctx.hash + ":" + norm))
-            } else {
-                keys.append(ctx.hash)
+        penaltyKeys(contextHashes(from: prevText), input: input).forSurface(surface)
+    }
+
+    private struct PenaltyKeys {
+        let contextual: [String]
+        let includingInput: [String]?
+
+        func forSurface(_ surface: String) -> [String] {
+            guard let includingInput else { return contextual }
+            var count = 0
+            for character in surface where isHanCharacter(character) {
+                count += 1
+                if count == 3 { return includingInput }
             }
+            return contextual
         }
-        let hanCount = surface.filter(isHanCharacter).count
-        if hanCount >= 3, norm.count >= 6, norm.count <= 48 {
-            keys.append(sha256Prefix("in:" + norm))
-        }
-        return keys
+    }
+
+    private static func penaltyKeys(_ contexts: [ContextKey], input: String) -> PenaltyKeys {
+        let norm = normalizedInput(input)
+        let length = norm.count
+        let valid = (1...48).contains(length)
+        let keys = contexts.map { valid ? sha256Prefix("ci:" + $0.hash + ":" + norm) : $0.hash }
+        let extended = valid && length >= 6 ? keys + [sha256Prefix("in:" + norm)] : nil
+        return PenaltyKeys(contextual: keys, includingInput: extended)
     }
 
     /// Extracts trailing Han characters from `prevText` (stopping at punctuation/whitespace)
@@ -404,7 +441,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private static func contextHashes(from prevText: String) -> [ContextKey] {
         guard !prevText.isEmpty else { return [] }
         // Take the trailing contiguous Han characters before the caret.
-        let tail = String(prevText.reversed().prefix(while: { isHanCharacter($0) }).reversed())
+        let tail = String(prevText.reversed().prefix(4).prefix(while: { isHanCharacter($0) }).reversed())
         guard !tail.isEmpty else { return [] }
 
         var result: [ContextKey] = []

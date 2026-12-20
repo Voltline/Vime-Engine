@@ -157,7 +157,17 @@ std::unordered_map<std::string, Syllables> character_syllables;
 
 struct Continuation {
     const rime::table::Entry *entry;
-    Syllables code;
+    // The caller owns the immutable prefixes until after sorting and emission.
+    const Syllables *prefix;
+    rime::SyllableId next;
+    rime::SyllableId last = -1;
+
+    Syllables remaining(size_t consumed) const {
+        Syllables code(prefix->begin() + std::min(consumed, prefix->size()), prefix->end());
+        if (consumed <= prefix->size()) code.push_back(next);
+        if (last >= 0 && consumed <= prefix->size() + 1) code.push_back(last);
+        return code;
+    }
 };
 
 const rime::table::TrunkIndexNode *find_node(const rime::table::PhraseIndex *index, rime::SyllableId key) {
@@ -169,45 +179,43 @@ const rime::table::TrunkIndexNode *find_node(const rime::table::PhraseIndex *ind
 
 /// Phrases one or two syllables longer than `prefix`, read from the
 /// table's index: three trunk levels by syllable, then a tail of longer codes.
-std::vector<Continuation> continuations(rime::Table *table, const Syllables &prefix) {
-    std::vector<Continuation> found;
+void append_continuations(rime::Table *table, const Syllables &prefix,
+                          std::vector<Continuation> &found) {
     auto *metadata = table->metadata();
     const rime::table::Index *index = metadata ? metadata->index.get() : nullptr;
-    if (!index || prefix.empty() || prefix[0] < 0 || size_t(prefix[0]) >= index->size) return found;
-    auto add = [&](const rime::List<rime::table::Entry> &entries, Syllables code) {
-        for (const auto &entry : entries) found.push_back({&entry, code});
+    if (!index || prefix.empty() || prefix[0] < 0 || size_t(prefix[0]) >= index->size) return;
+    auto add = [&](const rime::List<rime::table::Entry> &entries, rime::SyllableId next) {
+        for (const auto &entry : entries) found.push_back({&entry, &prefix, next});
     };
     const rime::table::HeadIndexNode &head = index->at[prefix[0]];
     if (prefix.size() == 1) {
         if (auto *next = head.next_level.get())
-            for (const auto &node : next->trunk()) add(node.entries, {prefix[0], node.key});
-        return found;
+            for (const auto &node : next->trunk()) add(node.entries, node.key);
+        return;
     }
     const rime::table::TrunkIndexNode *second = find_node(head.next_level.get(), prefix[1]);
-    if (!second) return found;
+    if (!second) return;
     if (prefix.size() == 2) {
         if (auto *next = second->next_level.get())
             for (const auto &node : next->trunk()) {
-                add(node.entries, {prefix[0], prefix[1], node.key});
+                add(node.entries, node.key);
                 if (auto *tail = node.next_level.get())
                     for (const auto &item : tail->tail())
                         if (item.extra_code.size == 1)
-                            found.push_back({&item.entry, Syllables{prefix[0], prefix[1], node.key, *item.extra_code.begin()}});
+                            found.push_back({&item.entry, &prefix, node.key, *item.extra_code.begin()});
             }
-        return found;
+        return;
     }
     const rime::table::TrunkIndexNode *third = find_node(second->next_level.get(), prefix[2]);
-    if (!third || !third->next_level.get()) return found;
+    if (!third || !third->next_level.get()) return;
     size_t extra = prefix.size() - 3;
     for (const auto &item : third->next_level.get()->tail()) {
         size_t size = item.extra_code.size;
         if (size <= extra || size > extra + 2) continue;
         if (!std::equal(prefix.begin() + 3, prefix.end(), item.extra_code.begin())) continue;
-        Syllables code(prefix.begin(), prefix.begin() + 3);
-        code.insert(code.end(), item.extra_code.begin(), item.extra_code.end());
-        found.push_back({&item.entry, code});
+        const auto *suffix = item.extra_code.begin() + extra;
+        found.push_back({&item.entry, &prefix, suffix[0], size == extra + 2 ? suffix[1] : -1});
     }
-    return found;
 }
 
 char *copy(const char *text) {
@@ -386,16 +394,18 @@ void vime_rime_set_option(VimeRimeSession session, const char *option, bool valu
     guarded([&] { api()->set_option(session, option, value); return true; });
 }
 
-static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidateLimit, bool readCommit) {
+enum class SnapshotMode { Full, Preview, Lookup };
+
+static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidateLimit, SnapshotMode mode) {
     VimeRimeSnapshot snapshot = {};
     snapshot.highlighted = -1;
     guarded([&] {
         RIME_STRUCT(RimeCommit, commit);
-        if (readCommit && api()->get_commit(session, &commit)) {
-            snapshot.commit = copy(commit.text);
+        if (mode != SnapshotMode::Preview && api()->get_commit(session, &commit)) {
+            if (mode == SnapshotMode::Full) snapshot.commit = copy(commit.text);
             std::lock_guard<std::mutex> lock(commit_lock);
             auto last = last_commits.find(session);
-            if (last != last_commits.end() && commit.text && last->second.text == commit.text
+            if (mode == SnapshotMode::Full && last != last_commits.end() && commit.text && last->second.text == commit.text
                 && !last->second.word.empty()) {
                 snapshot.commitWord = copy(last->second.word.c_str());
                 // Table words (仓颉, 速成) may carry no code; they are continued by text.
@@ -404,21 +414,33 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
             if (last != last_commits.end()) last_commits.erase(last);
             api()->free_commit(&commit);
         }
-        RIME_STRUCT(RimeContext, context);
-        if (!api()->get_context(session, &context)) return true;
-        if (context.composition.length > 0) {
-            snapshot.input = copy(api()->get_input(session));
-            snapshot.preedit = copy(context.composition.preedit);
-            snapshot.cursor = context.composition.cursor_pos;
-            snapshot.selectionStart = context.composition.sel_start;
-            snapshot.selectionEnd = context.composition.sel_end;
-            snapshot.inputCaret = int32_t(api()->get_caret_pos(session));
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *ctx = owner ? owner->context() : nullptr;
+        if (!ctx) return true;
+        if (mode == SnapshotMode::Lookup) {
+            // Completion filtering needs the preedit. Avoid building a second,
+            // disposable page of C candidates through RimeGetContext.
+            if (ctx->IsComposing()) {
+                const auto preedit = ctx->GetPreedit();
+                if (!preedit.text.empty()) snapshot.preedit = copy(preedit.text.c_str());
+            }
+        } else {
+            RIME_STRUCT(RimeContext, context);
+            if (!api()->get_context(session, &context)) return true;
+            if (context.composition.length > 0) {
+                snapshot.input = copy(api()->get_input(session));
+                snapshot.preedit = copy(context.composition.preedit);
+                snapshot.cursor = context.composition.cursor_pos;
+                snapshot.selectionStart = context.composition.sel_start;
+                snapshot.selectionEnd = context.composition.sel_end;
+                snapshot.inputCaret = int32_t(api()->get_caret_pos(session));
+            }
+            snapshot.pageSize = context.menu.page_size;
+            if (context.menu.num_candidates > 0)
+                snapshot.highlighted = context.menu.page_no * context.menu.page_size
+                    + context.menu.highlighted_candidate_index;
+            api()->free_context(&context);
         }
-        snapshot.pageSize = context.menu.page_size;
-        if (context.menu.num_candidates > 0)
-            snapshot.highlighted = context.menu.page_no * context.menu.page_size
-                + context.menu.highlighted_candidate_index;
-        api()->free_context(&context);
 
         if (candidateLimit <= 0) return true;
         snapshot.candidates = static_cast<VimeRimeCandidate *>(
@@ -426,13 +448,8 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
         if (!snapshot.candidates) return true;
         // Read each menu entry once. The public snapshot still owns its strings
         // even if a later key replaces the menu before the client frees it.
-        rime::an<rime::Menu> menu;
-        size_t inputLength = 0;
-        if (auto owner = rime::Service::instance().GetSession(session)) {
-            rime::Context *ctx = owner->context();
-            if (ctx && ctx->HasMenu()) menu = ctx->composition().back().menu;
-            if (ctx) inputLength = ctx->input().length();
-        }
+        auto menu = ctx->HasMenu() ? ctx->composition().back().menu : nullptr;
+        const auto inputLength = ctx->input().length();
         while (menu && snapshot.candidateCount < candidateLimit) {
             auto candidate = menu->GetCandidateAt(size_t(snapshot.candidateCount));
             if (!candidate) break;
@@ -459,7 +476,11 @@ static VimeRimeSnapshot read_snapshot(VimeRimeSession session, int32_t candidate
 }
 
 VimeRimeSnapshot vime_rime_snapshot(VimeRimeSession session, int32_t candidateLimit) {
-    return read_snapshot(session, candidateLimit, true);
+    return read_snapshot(session, candidateLimit, SnapshotMode::Full);
+}
+
+VimeRimeSnapshot vime_rime_lookup_snapshot(VimeRimeSession session, int32_t candidateLimit) {
+    return read_snapshot(session, candidateLimit, SnapshotMode::Lookup);
 }
 
 VimeRimeSnapshot vime_rime_preview_initials(VimeRimeSession session, const char *spelling, int32_t limit) {
@@ -480,7 +501,7 @@ VimeRimeSnapshot vime_rime_preview_initials(VimeRimeSession session, const char 
         if (expected != spelling) return false;
         rime::Context::Preview preview(*ctx);
         ctx->set_input(spelling);
-        result = read_snapshot(session, limit, false);
+        result = read_snapshot(session, limit, SnapshotMode::Preview);
         return true;
     });
     return result;
@@ -510,10 +531,8 @@ VimeRimeContinuations collect_continuations(rime::Table *table, const std::vecto
     VimeRimeContinuations result = {};
     size_t headLength = utf8_length(head);
     std::vector<Continuation> found;
-    for (const auto &prefix : prefixes) {
-        auto more = continuations(table, prefix);
-        found.insert(found.end(), more.begin(), more.end());
-    }
+    for (const auto &prefix : prefixes)
+        append_continuations(table, prefix, found);
     std::stable_sort(found.begin(), found.end(),
                      [](const Continuation &a, const Continuation &b) { return a.entry->weight > b.entry->weight; });
     result.items = static_cast<VimeRimeContinuation *>(std::calloc(size_t(limit), sizeof(VimeRimeContinuation)));
@@ -532,12 +551,10 @@ VimeRimeContinuations collect_continuations(rime::Table *table, const std::vecto
             std::string converted = to_traditional(opencc, text);
             shown = utf8_length(converted) == utf8_length(text) ? utf8_drop(converted, headLength) : to_traditional(opencc, rest);
         }
-        size_t prefixLength = std::min(headLength, item.code.size());
-        Syllables restCode(item.code.begin() + prefixLength, item.code.end());
         VimeRimeContinuation &out = result.items[result.count++];
         out.text = copy(shown.c_str());
         out.genuine = copy(rest.c_str());
-        out.code = copy(join(restCode).c_str());
+        out.code = copy(join(item.remaining(headLength)).c_str());
     }
     return result;
 }

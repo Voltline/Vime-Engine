@@ -13,6 +13,7 @@ import Foundation
         let engine = RimeEngine(data: root.appendingPathComponent("RimeData.bundle"), userDirectory: user,
                                 permitsLearning: false)
         let input = ChineseInputSession(engine: engine)
+        if CommandLine.arguments.last == "nine" { input.setChineseLayout(.nineKey) }
         input.setChineseLanguageModel(true)
         func settle() async throws {
             for _ in 0..<500 {

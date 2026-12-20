@@ -29,6 +29,38 @@ final class RimeSmokeTests: XCTestCase {
         return (raw.input.map { String(cString: $0) }, raw.commit.map { String(cString: $0) }, candidates)
     }
 
+    func testLookupMatchesFullSnapshot() {
+        func text(_ field: UnsafeMutablePointer<CChar>?) -> String? { field.map { String(cString: $0) } }
+        for (schema, keys) in [("vime_pinyin", ["ni", "xuexi", "jin'tian", "tushuguan", "mingtianwanshang"]),
+                               ("vime_t9", ["64", "94664", "64648426"])] {
+            let a = vime_rime_create_session(), b = vime_rime_create_session()
+            defer { vime_rime_destroy_session(a); vime_rime_destroy_session(b) }
+            XCTAssertTrue(vime_rime_select_schema(a, schema))
+            XCTAssertTrue(vime_rime_select_schema(b, schema))
+            for limit: Int32 in [1, 8, 60] {
+                for key in keys {
+                    XCTAssertTrue(vime_rime_set_input(a, key))
+                    XCTAssertTrue(vime_rime_set_input(b, key))
+                    var full = vime_rime_snapshot(a, limit)
+                    var lookup = vime_rime_lookup_snapshot(b, limit)
+                    defer { vime_rime_snapshot_free(&full); vime_rime_snapshot_free(&lookup) }
+                    XCTAssertNil(lookup.input)
+                    XCTAssertEqual(text(full.preedit), text(lookup.preedit))
+                    XCTAssertEqual(full.candidateCount, lookup.candidateCount)
+                    for i in 0..<Int(min(full.candidateCount, lookup.candidateCount)) {
+                        let x = full.candidates[i], y = lookup.candidates[i]
+                        XCTAssertEqual(text(x.text), text(y.text))
+                        XCTAssertEqual(text(x.genuine), text(y.genuine))
+                        XCTAssertEqual(text(x.comment), text(y.comment))
+                        XCTAssertEqual(x.quality, y.quality)
+                        XCTAssertEqual([x.coversInput, x.userPhrase, x.sentence, x.correction, x.completion],
+                                       [y.coversInput, y.userPhrase, y.sentence, y.correction, y.completion])
+                    }
+                }
+            }
+        }
+    }
+
     func testFullPinyinAndSelection() throws {
         let session = vime_rime_create_session()
         XCTAssertNotEqual(session, 0)
