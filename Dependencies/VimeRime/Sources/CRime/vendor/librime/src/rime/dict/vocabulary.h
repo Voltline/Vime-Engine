@@ -57,6 +57,10 @@ struct DictEntry {
   int commit_count = 0;
   int remaining_code_length = 0;
   int matching_code_size = 0;
+  // Vime: a user dictionary entry that was imported (a cell dictionary or a
+  // learned-words file) and never typed here. It ranks by weight instead of
+  // taking a user phrase's place ahead of the system dictionary.
+  bool imported = false;
 
   DictEntry() = default;
   ShortDictEntry ToShort() const { return {text, code, weight}; }

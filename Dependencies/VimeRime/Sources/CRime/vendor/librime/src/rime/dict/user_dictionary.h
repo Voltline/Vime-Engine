@@ -97,6 +97,12 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
                                                 double credibility = 0.0,
                                                 double quality_len = 0.0,
                                                 string* full_code = nullptr);
+  // Vime: an imported entry never typed here; see user_dictionary.cc.
+  static constexpr double kImportedWeight = -21.0;
+  static void MarkImported(DictEntry* e,
+                           TickCount tick,
+                           int commits,
+                           double credibility);
 
  protected:
   bool Initialize();
