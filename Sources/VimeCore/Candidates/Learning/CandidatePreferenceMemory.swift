@@ -83,6 +83,8 @@ public nonisolated final class CandidatePreferenceMemory {
     private var pendingClear = false
     /// Reading/surface pairs the user removed, applied to the archive at the next flush.
     private var pendingForgets: Set<String> = []
+    /// Entries from a restored backup, merged at the next flush.
+    private var pendingRestore: [Entry] = []
     private struct Revision: Equatable {
         let device: dev_t
         let inode: ino_t
@@ -604,6 +606,13 @@ public nonisolated final class CandidatePreferenceMemory {
             } else {
                 var merged = latest.entries.filter { !forgotten($0.value) }
                 for event in pendingEvents.values { apply(event, to: &merged) }
+                for entry in pendingRestore {
+                    // A backup restores a preference, it does not add to it:
+                    // the stronger record stays, so restoring twice changes nothing.
+                    if let old = merged[key(entry)],
+                       (old.confirmations, old.selectedAt) >= (entry.confirmations, entry.selectedAt) { continue }
+                    merged[key(entry)] = entry
+                }
                 let previous = entries
                 entries = merged; prune()
                 do {
@@ -615,7 +624,7 @@ public nonisolated final class CandidatePreferenceMemory {
                     lastWritten = loadedRevision.map { ($0, archive) }
                 } catch { entries = previous; loadedRevision = nil; lastWritten = nil; throw error }
             }
-            pendingEvents = [:]; pendingForgets = []; pendingClear = false; dirty = false
+            pendingEvents = [:]; pendingForgets = []; pendingRestore = []; pendingClear = false; dirty = false
             rebuildIndex(); persistenceError = nil
         } catch { persistenceError = String(describing: error) }
     }
@@ -631,6 +640,36 @@ public nonisolated final class CandidatePreferenceMemory {
         rebuildIndex(); dirty = true; flush()
     }
     private func forgetKey(_ reading: String, _ surface: String) -> String { reading + "\0" + surface }
+
+    // MARK: Backup
+
+    /// Every stored preference, for a settings backup; nil when there are none.
+    public func backupData() -> Data? {
+        flush()
+        guard !entries.isEmpty else { return nil }
+        return try? JSONEncoder().encode(Archive(epoch: nil, entries: entries))
+    }
+
+    /// The preferences in a backup that this store would keep, or nil when
+    /// the data is not a preference archive. Reads without changing anything.
+    public func backupEntryCount(_ data: Data) -> Int? { backupEntries(data)?.count }
+
+    private func backupEntries(_ data: Data) -> [Entry]? {
+        guard data.count <= Policy.maximumFileBytes,
+              let archive = try? JSONDecoder().decode(Archive.self, from: data), archive.version == 2 else { return nil }
+        return archive.entries.values.filter(valid)
+    }
+
+    /// Merges a backup into the shared archive and writes it through; the
+    /// number of preferences that were not here before.
+    @discardableResult
+    public func restoreBackup(_ data: Data) -> Int {
+        guard let restored = backupEntries(data), !restored.isEmpty else { return 0 }
+        let added = Set(restored.map(key)).subtracting(entries.keys).count
+        pendingRestore += restored
+        dirty = true; flush()
+        return persistenceError == nil ? added : 0
+    }
     private func forgotten(_ e: Entry) -> Bool {
         !pendingForgets.isEmpty && pendingForgets.contains(forgetKey(e.reading, e.surface))
     }

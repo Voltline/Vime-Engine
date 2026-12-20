@@ -115,7 +115,27 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         return (contents.name, result.added, result.skipped)
     }
 
-    private func importText(_ text: String) throws -> (added: Int, skipped: Int) {
+    // MARK: Backup
+
+    /// Learned words in Rime's text export, for a settings backup; nil when none.
+    public func backupData() throws -> Data? {
+        let words = try words()
+        return words.isEmpty ? nil : Self.exportText(words)
+    }
+
+    /// Whether a backup's text can be read; checks without changing anything.
+    public static func isReadableBackup(_ data: Data) -> Bool { String(data: data, encoding: .utf8) != nil }
+
+    /// Leaves a backup's words for the keyboard, which merges them when it
+    /// next starts Rime: each word keeps the higher of the two counts. The
+    /// number of words handed over.
+    @discardableResult
+    public func restoreBackup(_ data: Data) throws -> Int {
+        guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidFile }
+        return try importText(text, allowingNone: true).added
+    }
+
+    private func importText(_ text: String, allowingNone: Bool = false) throws -> (added: Int, skipped: Int) {
         var lines = "", added = 0, skipped = 0
         let active = LearningExclusionPolicy.isActive()
         for line in text.split(whereSeparator: \.isNewline) {
@@ -127,7 +147,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             lines += word.text + "\t" + word.pinyin + "\t" + String(min(word.commits, 1000)) + "\n"
             added += 1
         }
-        guard added > 0 || skipped == 0, added + skipped > 0 else { throw Failure.invalidFile }
+        guard allowingNone || (added > 0 || skipped == 0) && added + skipped > 0 else { throw Failure.invalidFile }
         if added > 0 { try leave(lines) }
         return (added, skipped)
     }

@@ -197,6 +197,76 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         }
     }
 
+    // MARK: Backup
+
+    /// The learned words and next-word pairs, for a settings backup; nil when none.
+    public func backupData() -> Data? {
+        reloadIfModified()
+        lock.lock()
+        ensureLoadedLocked()
+        let archive = Archive(resetID: nil, words: Array(words.values), bigrams: Array(bigrams.values))
+        lock.unlock()
+        guard !archive.words.isEmpty || !archive.bigrams.isEmpty else { return nil }
+        return try? JSONEncoder().encode(archive)
+    }
+
+    /// The words of a backup this store would keep, or nil when the data is
+    /// not a Korean learning archive. Reads without changing anything.
+    public static func backupWordCount(_ data: Data) -> Int? { backupRecords(data)?.words.count }
+
+    private static func backupRecords(_ data: Data) -> (words: [WordRecord], bigrams: [BigramRecord])? {
+        guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else { return nil }
+        let active = LearningExclusionPolicy.isActive()
+        let words = archive.words.compactMap { record -> WordRecord? in
+            guard record.count > 0, record.surface.count <= 20, HangulComposer.isHangul(record.surface),
+                  LearningExclusionPolicy.allowsLearning(record.surface, active: active) else { return nil }
+            return WordRecord(surface: record.surface, jamo: String(HangulComposer.decomposeToJamo(record.surface)),
+                              count: min(record.count, 1000), updatedAt: record.updatedAt)
+        }
+        let bigrams = archive.bigrams.filter { $0.count > 0 && !$0.next.isEmpty && $0.next.count <= 20 && HangulComposer.isHangul($0.next) }
+        return (words, bigrams)
+    }
+
+    /// Merges a backup and writes the file at once, as `forgetAndPersist`
+    /// does. Each word or pair keeps the higher count, so restoring twice
+    /// changes nothing. The number of words that were not here before.
+    @discardableResult
+    public func restoreBackup(_ data: Data, now: Date = Date()) -> Int {
+        guard let records = Self.backupRecords(data), !records.words.isEmpty || !records.bigrams.isEmpty else { return 0 }
+        reloadIfModified()
+        lock.lock()
+        ensureLoadedLocked()
+        var added = 0
+        for record in records.words {
+            if let old = words[record.surface], old.count >= record.count { continue }
+            if words[record.surface] == nil { added += 1 }
+            words[record.surface] = record
+        }
+        for record in records.bigrams {
+            let key = "\(record.prevHash)|\(record.next)"
+            if let old = bigrams[key], old.count >= record.count { continue }
+            bigrams[key] = record
+        }
+        let ts = now.timeIntervalSince1970
+        if words.count > Self.maxWords { trimWordsLocked(now: ts, keeping: "") }
+        if bigrams.count > Self.maxBigrams { trimBigramsLocked(now: ts, keeping: "") }
+        pendingFlushWork?.cancel()
+        pendingFlushWork = nil
+        dirty = false
+        let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
+        let url = fileURL
+        lock.unlock()
+        if let url {
+            ioQueue.sync { Self.write(archive, to: url) }
+            lock.lock()
+            let (exists, mtime) = Self.diskState(at: url)
+            lastLoadedExisted = exists
+            lastLoadedMtime = mtime
+            lock.unlock()
+        }
+        return added
+    }
+
     /// Checks whether the backing file was modified or deleted by another process
     /// (e.g. the containing app deleting a word or clearing all records) and reloads
     /// from disk when needed. Does nothing if the store has not been loaded yet.

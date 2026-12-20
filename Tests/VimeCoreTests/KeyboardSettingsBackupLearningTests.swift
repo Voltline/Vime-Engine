@@ -1,0 +1,134 @@
+import XCTest
+@testable import VimeCore
+
+/// A settings backup carries Chinese learned words, candidate preferences
+/// and Korean learning, and restoring merges them into what is there.
+final class KeyboardSettingsBackupLearningTests: XCTestCase {
+    var root: URL!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("BackupLearning-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+
+    var suites: [String] = []
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+        for suite in suites { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    }
+
+    struct Device {
+        let defaults: UserDefaults
+        let japanese: JapaneseUserDictionaryStore
+        let chinese: ChineseUserDictionaryStore
+        let learning: KeyboardSettingsBackup.Learning
+        let preferenceDirectory: URL
+    }
+
+    func device(_ name: String) -> Device {
+        let directory = root.appendingPathComponent(name, isDirectory: true)
+        let suite = "BackupLearning-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        suites.append(suite)
+        let preferences = directory.appendingPathComponent("AzooKeyMemory", isDirectory: true)
+        let learning = KeyboardSettingsBackup.Learning(
+            chinese: ChineseLearnedWords(userDirectory: directory.appendingPathComponent("Rime"),
+                                         pendingDirectory: directory.appendingPathComponent("RimePending"), defaults: defaults),
+            preferences: CandidatePreferenceMemory(directory: preferences),
+            korean: KoreanPersonalLearningStore(directory: directory))
+        return Device(defaults: defaults, japanese: JapaneseUserDictionaryStore(directory: directory),
+                      chinese: ChineseUserDictionaryStore(directory: directory), learning: learning,
+                      preferenceDirectory: preferences)
+    }
+
+    func make(_ d: Device, learning: Bool = true) throws -> Data {
+        try KeyboardSettingsBackup.make(defaults: d.defaults, japanese: d.japanese, chinese: d.chinese,
+                                        learning: learning ? d.learning : nil)
+    }
+
+    func restore(_ data: Data, to d: Device) throws -> KeyboardSettingsBackup.Summary {
+        try KeyboardSettingsBackup.restore(data, defaults: d.defaults, japanese: d.japanese, chinese: d.chinese, learning: d.learning)
+    }
+
+    func learn(_ d: Device) throws {
+        try d.learning.chinese.restoreBackup(Data("你好\tni hao\t3\n".utf8))
+        let preferences = try XCTUnwrap(d.learning.preferences)
+        preferences.record(reading: "フンイキ", surface: "雰囲気")
+        preferences.record(reading: "フンイキ", surface: "雰囲気")
+        preferences.flush()
+        d.learning.korean.record(word: "안녕", exclusionsActive: false)
+        d.learning.korean.record(word: "안녕", exclusionsActive: false)
+        d.learning.korean.release()
+    }
+
+    func testLearningTravelsWithTheBackup() throws {
+        let old = device("old"), new = device("new")
+        try learn(old)
+        let data = try make(old)
+        let summary = try restore(data, to: new)
+        XCTAssertEqual(summary.learnedRecords, 3)
+        XCTAssertEqual(try new.learning.chinese.words().map(\.text), ["你好"])
+        XCTAssertEqual(try new.learning.chinese.words().first?.commits, 3)
+        // Another instance, as the keyboard would open it, reads the merge.
+        let conversions = CandidatePreferenceMemory(directory: new.preferenceDirectory).learnedConversions
+        XCTAssertEqual(conversions.map(\.surface), ["雰囲気"])
+        XCTAssertEqual(conversions.first?.count, 2)
+        let korean = KoreanPersonalLearningStore(directory: root.appendingPathComponent("new", isDirectory: true)).allWords()
+        XCTAssertEqual(korean.map(\.surface), ["안녕"])
+        XCTAssertEqual(korean.first?.count, 2)
+    }
+
+    func testRestoringTwiceChangesNothing() throws {
+        let old = device("old"), new = device("new")
+        try learn(old)
+        let data = try make(old)
+        _ = try restore(data, to: new)
+        XCTAssertEqual(try restore(data, to: new).learnedRecords, 1, "Chinese words are handed over again; the keyboard keeps the higher count")
+        XCTAssertEqual(CandidatePreferenceMemory(directory: new.preferenceDirectory).learnedConversions.first?.count, 2)
+        XCTAssertEqual(KoreanPersonalLearningStore(directory: root.appendingPathComponent("new", isDirectory: true)).allWords().first?.count, 2)
+        XCTAssertEqual(try new.learning.chinese.words().first?.commits, 3)
+    }
+
+    func testStrongerLocalLearningStays() throws {
+        let old = device("old"), new = device("new")
+        try learn(old)
+        let preferences = try XCTUnwrap(new.learning.preferences)
+        for _ in 0..<5 { preferences.record(reading: "フンイキ", surface: "雰囲気") }
+        preferences.flush()
+        _ = try restore(try make(old), to: new)
+        XCTAssertEqual(CandidatePreferenceMemory(directory: new.preferenceDirectory).learnedConversions.first?.count, 5)
+    }
+
+    func testLearningCanBeLeftOut() throws {
+        let old = device("old"), new = device("new")
+        try learn(old)
+        let data = try make(old, learning: false)
+        XCTAssertEqual(try restore(data, to: new).learnedRecords, 0)
+        XCTAssertNil(new.learning.preferences?.backupData())
+    }
+
+    func testDamagedLearningStopsBeforeAnyChange() throws {
+        let old = device("old"), new = device("new")
+        try learn(old)
+        old.defaults.set(true, forKey: KeyboardPreferences.backupKeys[0])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try make(old)) as? [String: Any])
+        json["koreanLearning"] = Data("not json".utf8).base64EncodedString()
+        let damaged = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertThrowsError(try restore(damaged, to: new))
+        XCTAssertNil(new.defaults.object(forKey: KeyboardPreferences.backupKeys[0]))
+        XCTAssertNil(new.learning.preferences?.backupData())
+        XCTAssertEqual(try new.learning.chinese.words(), [])
+    }
+
+    func testBackupsWithoutLearningStillRestore() throws {
+        let old = device("old"), new = device("new")
+        old.defaults.set(true, forKey: KeyboardPreferences.backupKeys[0])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try make(old)) as? [String: Any])
+        XCTAssertNil(json["chineseLearnedWords"])
+        json["created"] = "2026-01-01T00:00:00Z"
+        let summary = try restore(try JSONSerialization.data(withJSONObject: json), to: new)
+        XCTAssertEqual(summary.learnedRecords, 0)
+        XCTAssertEqual(summary.settings, 1)
+    }
+}
