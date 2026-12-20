@@ -1,0 +1,6 @@
+eligible full5 partial2 577 382 218
+policy inserted gained lostPartial2 lostFull displacedPrefix
+base 122 9 12 0 16
+single 2 0 0 0 1
+changed 44 3 3 0 5
+both 0 0 0 0 0

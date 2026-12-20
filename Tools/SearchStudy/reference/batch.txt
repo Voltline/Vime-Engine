@@ -1,0 +1,2 @@
+mode N smaller skipped optionsA optionsB tokensA tokensB usA usB changedDecision changedResult
+batch 354 6 6 41456 40917 168781 167245 17317947 16942199 0 0

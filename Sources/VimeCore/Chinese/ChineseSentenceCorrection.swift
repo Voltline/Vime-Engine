@@ -322,6 +322,14 @@ nonisolated enum ChineseSentenceCorrection {
         return !(skipped || (exact && trailing))
     }
 
+    /// Even a perfect candidate has summed log probability at most zero.
+    /// Mirror decide's subtraction order and strict margin. Keep competitive
+    /// batches intact so their prefix grouping and numeric results stay stable.
+    static func needsScoring(_ options: [Option], literal: Double?) -> Bool {
+        guard let literal else { return !options.isEmpty }
+        return options.contains { -$0.penalty - literal > showMargin }
+    }
+
     /// The best option against the sentence as typed (`text`, scoring
     /// `literal`), when it beats it after its penalty; nil otherwise.
     /// Without a sentence as typed (`literal` nil: Shuangpin keys that are

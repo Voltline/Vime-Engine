@@ -46,3 +46,27 @@ assert list(map(sum,zip(*individual)))==read('verified',748,4)['all']
 pauses=read('pauses',160,4)
 assert pauses['pause0']==pauses['pause4'] and pauses['pause1']==pauses['pause3']
 print('Paired checks passed for all twelve reports.')
+
+def reference(name):
+    return (Path(__file__).parent/'reference'/f'{name}.txt').read_text().splitlines()[1:]
+
+for name in ['budget','prefix','batch']:
+    tag,*nums = reference(name)[0].split()
+    n,smaller,skipped,a,b,x,y,ta,tb,diff,result = map(int,nums)
+    assert tag == name and n == 354 and 0 <= skipped <= smaller <= n
+    assert a >= b and min(ta,tb,x,y)>0 and diff == 0
+    if name == 'batch':
+        assert smaller == skipped > 0 and result == 0 and x > y
+
+support = reference('support')
+assert [line.rsplit(' | ',1)[0] for line in support] == reference('joint')
+for line in support:
+    for triple in line.rsplit(' | ',1)[1].split():
+        moved,gained,missed = map(int,triple.split(','))
+        assert moved == gained + missed
+for line in reference('segments')[1:]:
+    inserted,gained,lost,full,prefix = map(int,line.split()[1:])
+    assert inserted >= max(gained,prefix) and prefix >= lost and full == 0
+for line in reference('userdb'):
+    assert line.split()[4:6] == ['0.0','0.0']
+print('Segment, corroboration, user dictionary and scoring checks passed.')

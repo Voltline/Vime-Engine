@@ -1,0 +1,2 @@
+mode N smaller skipped optionsA optionsB tokensA tokensB usA usB changedDecision changedResult
+budget 354 13 6 41456 40819 168781 167037 16641994 16373039 0 0

@@ -388,12 +388,13 @@ bool UserDictionary::BuildCache() {
                       blob.substr(rec.text_off, rec.text_len), rec.dee,
                       rec.commits, rec.tick});
   }
-  sort(cache_.begin(), cache_.end(),
-       [](const CacheEntry& a, const CacheEntry& b) {
-         if (a.code != b.code)
-           return a.code < b.code;
-         return a.text < b.text;
-       });
+  // LevelDB normally yields code + tab + text in this order. Keep the
+  // fallback for other accessors and unusual imported keys.
+  auto less = [](const CacheEntry& a, const CacheEntry& b) {
+    return a.code != b.code ? a.code < b.code : a.text < b.text;
+  };
+  if (!std::is_sorted(cache_.begin(), cache_.end(), less))
+    std::sort(cache_.begin(), cache_.end(), less);
   auto transactional = As<Transactional>(db_);
   if (!transactional || !transactional->in_transaction())
     pending_.clear();
@@ -867,13 +868,7 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
   } else {
     pu.type = PendingUpdate::kUpdate;
   }
-  // replace any existing pending update for the same key
-  auto it = pending_.find(pu.code + '\t' + pu.text);
-  if (it != pending_.end()) {
-    it->second = pu;
-  } else {
-    pending_[pu.code + '\t' + pu.text] = pu;
-  }
+  pending_.insert_or_assign(key, std::move(pu));
   // periodically rebuild cache if pending_ grows too large
   auto transactional = As<Transactional>(db_);
   if (pending_.size() > 1000 &&

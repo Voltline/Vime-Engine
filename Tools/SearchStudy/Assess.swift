@@ -14,21 +14,59 @@ func assess(_ kind: String, _ input: String, _ goal: String, _ context: String,
     let text = lead.genuine
     let tokens = try model.tokenScores(context: context, text: text)
     let literal = tokens.reduce(0) { $0 + $1.logProbability }
+    let prefix = CommandLine.arguments.last == "prefix"
+    let batch = CommandLine.arguments.last == "batch"
+    let budget = batch || prefix || CommandLine.arguments.last == "budget"
     let windows = C.windows(tokens: tokens, text: text, input: input, lexicon: lexicon)
     let variants = C.spellings(for: input, windows: windows)
     let edits = Dictionary(variants.map { ($0.spelling,$0.edit) }, uniquingKeysWith: { a,_ in a })
     let options = C.options(variants.map {
         ($0.spelling, lookup(session, $0.spelling, force: false, limit: Int32(C.lookupLimit)))
     }, edits: edits, literal: text, allows: { _ in true })
+    let mark = ProcessInfo.processInfo.systemUptime
+    let before = model.batch.scoreTokensRun + model.batch.prefixTokensRun
     let values = options.isEmpty ? [] : try ChinesePrefixScoring.scores(
         context: context, candidates: options.map(\.candidate.genuine), model: model.batch, tokenizer: model.tokenizer)
+    if budget {
+        let elapsed = ProcessInfo.processInfo.systemUptime - mark
+        let cost = model.batch.scoreTokensRun + model.batch.prefixTokensRun - before
+        let keep: [C.Option]
+        if batch {
+            keep = C.needsScoring(options, literal: literal) ? options : []
+        } else {
+            keep = prefix ? options : options.filter { -$0.penalty - literal > C.showMargin }
+        }
+        if prefix { model.batch.reusesPrefixes = false }
+        defer { if prefix { model.batch.reusesPrefixes = true } }
+        let again = ProcessInfo.processInfo.systemUptime
+        let start = model.batch.scoreTokensRun + model.batch.prefixTokensRun
+        let filtered = keep.isEmpty ? [] : try ChinesePrefixScoring.scores(
+            context: context, candidates: keep.map(\.candidate.genuine), model: model.batch, tokenizer: model.tokenizer)
+        let revised = ProcessInfo.processInfo.systemUptime - again
+        let after = model.batch.scoreTokensRun + model.batch.prefixTokensRun - start
+        let old = C.decide(literal: literal, text: text, options: options, scores: values, typed: input, lexicon: lexicon)
+        let new = C.decide(literal: literal, text: text, options: keep, scores: filtered, typed: input, lexicon: lexicon)
+        print(kind,options.count,keep.count,cost,after,Int(elapsed*1e6),Int(revised*1e6),
+              old?.option == new?.option && old?.leads == new?.leads ? 0 : 1,old == new ? 0 : 1)
+        return
+    }
     if let joint {
         guard let decision = C.decide(literal: literal, text: text, options: options, scores: values,
                                       typed: input, lexicon: lexicon), decision.leads else {
             print(kind, "noLead")
             return
         }
-        try generate(kind, input, context, goal, [lead], [], model, joint, competing: decision)
+        let keys = Array(input)
+        var rank = Int.max
+        for i in keys.indices.dropFirst() where keys[i] == keys[i-1] {
+            var shortened = keys
+            shortened.remove(at: i)
+            let words = lookup(session, String(shortened), force: false, limit: 8)
+            if let place = words.firstIndex(where: { $0.coversInput && $0.genuine == decision.option.candidate.genuine && !$0.correction }) {
+                rank = min(rank, place)
+            }
+        }
+        try generate(kind, input, context, goal, [lead], [], model, joint, competing: decision, support: rank)
         return
     }
     func check(_ ids: [Int]) -> [Int] {

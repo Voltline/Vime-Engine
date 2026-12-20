@@ -2533,7 +2533,10 @@ public final class ChineseInputSession: KeyboardInputSession {
                 let options = ChineseSentenceCorrection.options(converted, edits: edits, literal: literal) {
                     LearningExclusionPolicy.allowsLearning($0, active: active, list: list) && !blocklist.matches($0)
                 }
-                guard !options.isEmpty else { self.sentenceRequest = nil; return }
+                guard ChineseSentenceCorrection.needsScoring(options, literal: found.score) else {
+                    self.sentenceRequest = nil
+                    return
+                }
                 self.scoreSentenceOptions(options, literal: found.score, text: literal, protected: protected,
                                           context: context, key: key, request: request)
             }

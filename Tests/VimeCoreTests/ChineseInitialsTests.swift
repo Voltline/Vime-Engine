@@ -18,6 +18,17 @@ final class ChineseInitialsTests: XCTestCase {
                                                protected: protected, typed: keys, lexicon: lexicon))
     }
 
+    func testCorrectionBudgetPreservesStrictMarginAndMissingLiteral() {
+        let option = Correction.Option(spelling: "shouji", edit: .swap, rank: 0,
+                                       candidate: RimeCandidate(text: "手机", comment: nil))
+        let tie = -Correction.showMargin - option.penalty
+        XCTAssertFalse(Correction.needsScoring([], literal: nil))
+        XCTAssertTrue(Correction.needsScoring([option], literal: nil))
+        XCTAssertFalse(Correction.needsScoring([option], literal: tie))
+        XCTAssertTrue(Correction.needsScoring([option], literal: tie.nextDown))
+        XCTAssertFalse(Correction.needsScoring([option], literal: tie.nextUp))
+    }
+
     func testKeepsLiteralAndStillOffersAlternative() throws {
         let result = try decision("nhsj", literal: "你好世界", proposal: "手机")
         XCTAssertFalse(result.leads)

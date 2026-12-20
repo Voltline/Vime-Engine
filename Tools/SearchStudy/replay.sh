@@ -30,11 +30,11 @@ import sys
 mode=sys.argv[1]
 if mode=='admission':
     rows=[*cases(),*holdout()]
-elif mode in ('generation','correction'):
+elif mode in ('generation','correction','budget','batch','prefix'):
     rows=[*scoring(),*holdout()]
-elif mode in ('trust','secondary','reserve'):
+elif mode in ('trust','secondary','reserve','segments'):
     rows=[*trust(),*scoring(),*holdout()]
-    if mode=='reserve':
+    if mode in ('reserve','segments'):
         rows.extend(repeat_controls())
 elif mode=="pauses":
     rows=list(pauses())
