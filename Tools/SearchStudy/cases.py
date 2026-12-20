@@ -126,3 +126,188 @@ def holdout():
         yield 'testLeft',d+e+'ba',b+'吧',a
         yield 'testFull',c+d+e,a+b,'我们'
         yield 'testMix',c+d[0]+e[0],a+b,'我们'
+
+def trust():
+    # Independent, paired controls. Swap at an internal boundary, never choose by output.
+    for line in """预约 体检 yu yue ti jian
+练习 书法 lian xi shu fa
+挑选 礼物 tiao xuan li wu
+复习 英语 fu xi ying yu
+提前 排队 ti qian pai dui
+查看 订单 cha kan ding dan
+学习 绘画 xue xi hui hua
+开始 录音 kai shi lu yin
+安排 行程 an pai xing cheng
+确认 时间 que ren shi jian
+取消 订阅 qu xiao ding yue
+分享 照片 fen xiang zhao pian
+整理 书桌 zheng li shu zhuo
+参加 聚会 can jia ju hui
+收下 快递 shou xia kuai di
+打开 冰箱 da kai bing xiang
+制作 饼干 zhi zuo bing gan
+预订 车票 yu ding che piao
+联系 客服 lian xi ke fu
+打印 作业 da yin zuo ye
+提交 申请 ti jiao shen qing
+购买 文具 gou mai wen ju
+发送 文件 fa song wen jian
+修理 单车 xiu li dan che
+完成 任务 wan cheng ren wu
+保存 草稿 bao cun cao gao
+打扫 厨房 da sao chu fang
+关闭 闹钟 guan bi nao zhong
+加入 购物车 jia ru gou wu che
+检查 自行车 jian cha zi xing che
+清洗 咖啡机 qing xi ka fei ji
+准备 三明治 zhun bei san ming zhi""".splitlines():
+        a,b,*syl = line.split()
+        keys = ''.join(syl)
+        short = ''.join(s[0] for s in syl)
+        mixed = ''.join(syl[:2])+short[2:]
+        for tag,key in [('abbr',short),('hybrid',mixed),('normal',keys)]:
+            yield tag,key,a+b,'请帮我'
+            if tag != 'abbr':
+                i = next(i for i in range(len(syl[0])-1,len(key)-1) if key[i]!=key[i+1])
+                yield tag+'Slip',key[:i]+key[i+1]+key[i]+key[i+2:],a+b,'请帮我'
+
+def abbreviation_edits():
+    # Keep all distinct one-swap variants, including those forming other valid initials.
+    for tag,keys,target,left in trust():
+        if tag != 'abbr':
+            continue
+        for i in range(len(keys)-1):
+            if keys[i]!=keys[i+1]:
+                yield 'abbrSwap',keys[:i]+keys[i+1]+keys[i]+keys[i+2:],target,left
+        for i in range(len(keys)):
+            if i==0 or keys[i]!=keys[i-1]:
+                yield 'abbrRepeat',keys[:i]+keys[i]+keys[i:],target,left
+
+def repeat_controls():
+    # Some valid expressions contain adjacent equal initials by design.
+    for row in """mmkf 一起 磨磨咖啡
+ddwc 晚点 等待晚餐
+xxzl 放学后 学习资料
+kkyy 周末 看看英语
+jjwt 讨论一下 解决问题
+zzjh 年末 制作计划
+ttxq 午饭后 谈谈心情
+ccms 旅行时 尝尝美食
+mmdd 大家 慢慢等待
+hhxx 今天 好好休息
+xxbz 真心 谢谢帮助
+bbjz 老师 帮帮家长
+ssdy 晚上 搜索电影
+ttyy 有空 听听音乐
+sssg 饭后 试试水果
+zzgg 周末 走走逛逛
+dkwj 请 打开文件
+fxyd 我想 分享阅读
+kshy 准备 开始会议
+jczj 旅行前 检查证件
+clzp 正在 处理照片
+cqmx 明天 出去买鞋
+xghm 现在 修改号码
+gbsj 记得 关闭手机
+tyyp 请 体验样品
+tjkm 接着 添加科目
+qmyl 下午 去买饮料
+jtdk 老师 今天代课
+lxpk 每天 练习跑酷
+gkgj 现在 观看歌剧
+zyys 在家 注意饮食
+psty 周末 爬山听雨""".splitlines():
+        keys,left,goal=row.split()
+        yield 'repeatClean' if any(a==b for a,b in zip(keys,keys[1:])) else 'newClean',keys,goal,left
+        yield 'newRepeat',keys[:2]+keys[1:],goal,left
+        yield 'newSwap',keys[1]+keys[0]+keys[2:] if keys[0]!=keys[1] else keys[:1]+keys[2]+keys[1]+keys[3:],goal,left
+
+def blind():
+    # Frozen before scoring. Only pinyin initials; repeat each possible key once.
+    for line in """cclx 周五 出差旅行
+txbg 明天 填写表格
+dqzd 需要 读取字典
+gmmp 提前 购买门票
+jsjf 今天 计算积分
+ckrq 请 查看日期
+ydzw 记得 预订座位
+tsyd 推荐 图书阅读
+zbyc 下午 准备演出
+lyjd 周末 旅游景点
+qwcz 出门 前往车站
+hssc 今天 红烧水产
+tqlj 需要 提前了解
+glsj 学习 管理时间
+dqyx 尝试 读取音效
+yqjb 我们 一起加班
+ccdg 今天 尝尝蛋糕
+xxjs 认真 学习技术
+ddtz 在家 等待通知
+mmld 我想 慢慢朗读
+kkds 休息 看看电视
+hhlx 我们 好好练习
+zzsd 顺路 找找书店
+jjsj 记得 记记时间
+lltp 想要 浏览图片
+fsxx 记得 发送信息
+ssyg 回家 收拾衣柜
+ttgs 想要 听听故事
+rryd 提倡 人人运动
+ppzp 在这里 拍拍照片
+qqyp 帮我 取取样品
+bbls 想要 帮帮老师""".splitlines():
+        keys,left,goal=line.split()
+        assert len(keys)==len(goal)
+        yield 'blindClean',keys,goal,left
+        for i in range(len(keys)):
+            if not i or keys[i]!=keys[i-1]:
+                yield 'blindRepeat',keys[:i]+keys[i:],goal,left
+            if i and keys[i]!=keys[i-1]:
+                yield 'blindSwap',keys[:i-1]+keys[i]+keys[i-1]+keys[i+1:],goal,left
+
+def positive_probe():
+    # Same left context as the first probe, different verbs and objects.
+    for line in """qxdd 取消订单
+jsfy 计算费用
+dydz 打印地址
+fswz 发送位置
+tzsj 调整时间
+gght 更改话题
+xgmm 修改密码
+ckye 查看余额
+zlkp 整理卡片
+yswj 压缩文件
+jysy 检验声音
+szzn 设置指南
+tjdz 添加地址
+ksbf 开始播放
+xzsp 下载视频
+bcwj 保存文件
+qchc 清除缓存
+dkdt 打开地图
+gbcl 关闭窗帘
+ddkc 等待开车
+tqxd 提前下单
+jlyd 记录要点
+fyzj 翻译字句
+qklb 清空列表
+jctx 检查图像
+lxls 联系老师
+dbwj 打包文件
+tjbg 提交报告
+sjsj 收集数据
+yysj 预约时间
+jsgz 结束工作
+bjzp 编辑照片""".splitlines():
+        keys,goal=line.split()
+        yield 'probeClean',keys,goal,'请帮我'
+        for i in range(len(keys)):
+            if not i or keys[i]!=keys[i-1]:
+                yield 'probeRepeat',keys[:i]+keys[i:],goal,'请帮我'
+
+def pauses():
+    # Each row is a settled prefix, reset before lookup. Backspace revisits prior prefixes.
+    for kind,keys,goal,left in blind():
+        if kind=='blindClean':
+            for index,suffix in enumerate(['','b','ba','b','']):
+                yield 'pause'+str(index),keys+suffix,goal+('吧' if suffix else ''),left

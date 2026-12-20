@@ -1,0 +1,5 @@
+group N skip unreachable before1 exactAbbr ambiguousLead | default protect exceptEdit exceptReading strongReading (moves correct wrongLead lost1)
+blindClean 32 0 0 6 31 4 | 4,6,4,0 0,6,0,0 0,6,0,0 1,6,1,0 1,6,1,0
+all 218 0 0 27 212 33 | 33,27,33,0 0,27,0,0 0,27,0,0 6,27,6,0 5,27,5,0
+blindRepeat 109 0 0 21 106 14 | 14,21,14,0 0,21,0,0 0,21,0,0 3,21,3,0 3,21,3,0
+blindSwap 77 0 0 0 75 15 | 15,0,15,0 0,0,0,0 0,0,0,0 2,0,2,0 1,0,1,0
