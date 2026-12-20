@@ -878,12 +878,21 @@ public final class JapaneseCandidateWorker {
     /// unseen sentences follow them, so the model still scores 20. Partial
     /// candidates keep their order. Offline (12-18, 40 phrases): top-5 35 → 39,
     /// top-1 31 → 33, model median +2 ms on an M3.
+    ///
+    /// A learned word lifts every path through it, so after 箸で食べる the
+    /// sentences for はしでまつ are mostly 箸で… variants (箸で茉, 箸で祀) and
+    /// 橋で待つ falls behind them. Sentences that start with a learned word
+    /// therefore come after the others; without learning the order is
+    /// unchanged. Offline (12-20, model on): other continuations of 9 unseen
+    /// learned phrases in the top five 7 → 9, everything else unchanged.
     nonisolated static func addingWholeSentences(_ sentences: [CandidateSnapshot],
                                                  to values: [CandidateSnapshot]) -> [CandidateSnapshot] {
         let kept = values.indices.filter { values[$0].fullConsumption }.prefix(JapaneseLanguageModelV6.azookeyLimit - wholeSentenceAdditions)
         guard let last = kept.last, !sentences.isEmpty else { return values }
         var seen = Set(kept.map { values[$0].text })
-        let added = Array(sentences.filter { seen.insert($0.text).inserted }.prefix(wholeSentenceAdditions))
+        let unseen = sentences.filter { seen.insert($0.text).inserted }
+        let startsLearned = { (s: CandidateSnapshot) in s.candidate.data.first?.metadata.contains(.isLearned) ?? false }
+        let added = Array((unseen.filter { !startsLearned($0) } + unseen.filter(startsLearned)).prefix(wholeSentenceAdditions))
         guard !added.isEmpty else { return values }
         let addedTexts = Set(added.map(\.text))
         return Array(values[...last]) + added
