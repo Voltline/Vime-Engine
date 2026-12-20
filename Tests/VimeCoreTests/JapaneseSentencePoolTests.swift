@@ -111,11 +111,22 @@ final class JapaneseSentencePoolTests: XCTestCase {
     /// azooKey ranks it 8th of its sentences, past the 3 added.)
     func testLearnedPhraseKeepsOtherContinuationsReachable() throws {
         var lost: [String] = []
-        for (p, learned, other, fresh) in try learnedLists() {
+        for (p, learned, other, fresh) in try learnedLists() + learnedLists(holdout) {
             XCTAssertEqual(learned.first?.text, p[1] + p[5], p.joined(separator: " "))
             if modelInput(fresh).contains(p[4]) && !modelInput(other).contains(p[4]) { lost.append(p[4]) }
         }
         XCTAssertEqual(lost, [], "Continuations that learning took away from the model")
+    }
+
+    /// Learning 箸 lifts every 箸で… sentence above 橋で待つ; the sentences
+    /// added for the model start with other words first.
+    func testAddedSentencesPreferWordsNotLearned() throws {
+        let rows = try learnedLists(holdout).filter { ["橋で待つ", "花を生ける"].contains($0.sample[4]) }
+        XCTAssertEqual(rows.count, 2)
+        for (p, _, other, fresh) in rows {
+            XCTAssertTrue(modelInput(fresh).contains(p[4]), p[4])
+            XCTAssertTrue(modelInput(other).contains(p[4]), p[4])
+        }
     }
 
     /// Unseen phrases (12-20): learned in parts, then both readings retyped.
@@ -167,15 +178,14 @@ final class JapaneseSentencePoolTests: XCTestCase {
         }
         XCTAssertEqual(learnedFirst, continuations.count, "Learned phrases lead after the model")
         XCTAssertGreaterThanOrEqual(otherTop5, continuations.count - 1, "Other continuations in the model's top five")
-        // Unseen phrases: every learned phrase leads; learning still hides
-        // 花を生ける and 橋で待つ from the model's list (a known gap), the
-        // other seven keep the top five.
+        // Unseen phrases: every learned phrase leads, and every other
+        // continuation keeps the top five.
         var heldFirst = 0, heldOther = 0
         for (p, learned, other, _) in try learnedLists(holdout) {
             if try rank(learned, p[0], p[1] + p[5]) == 1 { heldFirst += 1 }
             if try rank(other, p[3], p[4]) <= 5 { heldOther += 1 }
         }
         XCTAssertEqual(heldFirst, holdout.count, "Unseen learned phrases lead after the model")
-        XCTAssertGreaterThanOrEqual(heldOther, holdout.count - 2, "Unseen other continuations in the model's top five")
+        XCTAssertEqual(heldOther, holdout.count, "Unseen other continuations in the model's top five")
     }
 }
