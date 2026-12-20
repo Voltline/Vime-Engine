@@ -581,7 +581,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Opt-in replay adapter. A publication alone never constitutes exposure.
     /// The caller must report the visible range separately for this exact token.
-    func shadowMenu(for token: CandidateSelectionToken) -> FeedbackEvent.Kind? {
+    @_spi(M8Survey) public func shadowMenu(for token: CandidateSelectionToken) -> FeedbackEvent.Kind? {
         guard engine.permitsLearning, !english, isComposing, candidatesAreCurrent,
               token.sessionID == sessionID, token.kind == .composition, token.generation == generation,
               slots.indices.contains(token.index), presentations.count == slots.count,
