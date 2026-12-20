@@ -85,6 +85,7 @@ nonisolated struct CandidateSnapshot: Sendable {
                 ?? (source == .specialConversion ? String(localized: "格式转换") : source == .emoji ? String(localized: "表情")
                 : source == .userDictionary ? String(localized: "用户词典")
                 : source == .rememberedConversion ? String(localized: "个人记忆")
+                : source == .misreading ? String(localized: "正确读音 \(Self.hiraganaAnnotation(reading))")
                 : !fullConsumption ? String(localized: "\(Self.hiraganaAnnotation(reading)) · 部分转换") : nil),
             rubyReading: source == .pinyinLookup && lookupNote == nil ? Self.hiraganaAnnotation(reading) : nil,
             lateCorrection: lateCorrection)

@@ -7,6 +7,8 @@ nonisolated enum CandidateSource: String, Codable, Sendable {
     case pinyinLookup
     /// Katakana for an English word typed whole (EnglishKatakanaCandidates).
     case englishKatakana
+    /// A word typed by a common misreading (JapaneseMisreadingCandidates).
+    case misreading
     // Compatibility for existing callers; diagnostics use the canonical source.
     static let kana = Self.scriptVariant
     static let correction = Self.typoCorrection
