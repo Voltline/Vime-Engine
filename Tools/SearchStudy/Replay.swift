@@ -31,13 +31,13 @@ func lookup(_ session: VimeRimeSession, _ input: String, force: Bool, limit: Int
         precondition(vime_rime_start(root.appendingPathComponent("RimeData.bundle").path, user.path))
         let session = vime_rime_create_session()
         defer { vime_rime_destroy_session(session); vime_rime_stop() }
-        let corrections = ["correction","trust","duplicate"].contains(CommandLine.arguments.last!)
+        let corrections = ["correction","trust","duplicate","joint"].contains(CommandLine.arguments.last!)
         let lexicon = ChinesePinyinLexicon(table: root.appendingPathComponent("RimeData.bundle/vime_pinyin.table.bin"))!
         let secondary = vime_rime_create_session()
         precondition(vime_rime_select_schema(secondary, "vime_pinyin"))
         defer { vime_rime_destroy_session(secondary) }
         var generator: Gen.Storage.Generator?
-        if ["generation","secondary","reserve"].contains(CommandLine.arguments.last!) {
+        if ["generation","secondary","reserve","joint"].contains(CommandLine.arguments.last!) {
             let vocabulary = Search.Vocabulary(tokenizer: model.tokenizer, size: model.batch.vocabularySize, lexicon: lexicon)
             generator = Gen.Storage.Generator(mode: model.decodingMode, model: ChineseKVGenerator(batch: model.batch),
                 tokenizer: model.tokenizer, vocabulary: vocabulary, lexicon: lexicon)
@@ -75,6 +75,12 @@ func lookup(_ session: VimeRimeSession, _ input: String, force: Bool, limit: Int
                 Rank.order(count: list.count, sentences: run, slots: chosen, scores: values).map { list[$0].genuine }
             }
             let original = order(base, slots, scores)
+            if CommandLine.arguments.last == "joint", let generator {
+                let ranked = Rank.order(count: base.count, sentences: run, slots: slots, scores: scores)
+                try assess(kind, input, goal, context, ranked.first.map { base[$0] }, secondary, lexicon, model,
+                           joint: generator)
+                continue
+            }
             if let generator {
                 let ranked = Rank.order(count: base.count, sentences: run, slots: slots, scores: scores)
                 try generate(kind, input, context, goal, ranked.map { base[$0] }, extra, model, generator)

@@ -42,10 +42,10 @@ elif mode=="probe":
     rows=list(positive_probe())
 elif mode=="blind":
     rows=list(blind())
-elif mode in ('duplicate','verify'):
+elif mode in ('duplicate','verify','joint'):
     rows=[*repeat_controls(),*abbreviation_edits(),*(r for r in trust() if r[0]=='abbr'),
           *(r for r in cases() if r[0]=='short')]
-    if mode=='verify':
+    if mode in ('verify','joint'):
         rows.extend(blind())
         rows.extend(positive_probe())
 elif mode=='edits':

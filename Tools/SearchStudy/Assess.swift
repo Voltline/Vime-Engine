@@ -4,7 +4,7 @@ import CRime
 
 func assess(_ kind: String, _ input: String, _ goal: String, _ context: String,
             _ lead: RimeCandidate?, _ session: VimeRimeSession,
-            _ lexicon: ChinesePinyinLexicon, _ model: ChineseLanguageModel) throws {
+            _ lexicon: ChinesePinyinLexicon, _ model: ChineseLanguageModel, joint: Gen.Storage.Generator? = nil) throws {
     typealias C = ChineseSentenceCorrection
     guard C.wants(input), let lead, lead.coversInput,
           lead.genuine.unicodeScalars.contains(where: { $0.properties.isIdeographic }) else {
@@ -22,6 +22,15 @@ func assess(_ kind: String, _ input: String, _ goal: String, _ context: String,
     }, edits: edits, literal: text, allows: { _ in true })
     let values = options.isEmpty ? [] : try ChinesePrefixScoring.scores(
         context: context, candidates: options.map(\.candidate.genuine), model: model.batch, tokenizer: model.tokenizer)
+    if let joint {
+        guard let decision = C.decide(literal: literal, text: text, options: options, scores: values,
+                                      typed: input, lexicon: lexicon), decision.leads else {
+            print(kind, "noLead")
+            return
+        }
+        try generate(kind, input, context, goal, [lead], [], model, joint, competing: decision)
+        return
+    }
     func check(_ ids: [Int]) -> [Int] {
         let subset = ids.map { options[$0] }
         let decision = C.decide(literal: literal, text: text, options: subset, scores: ids.map { values[$0] }, typed: input)
@@ -60,7 +69,10 @@ func assess(_ kind: String, _ input: String, _ goal: String, _ context: String,
     let fast = choice.map { InitialsPolicy.veto(keys: input, literal: text,
                             proposed: $0.option.candidate.genuine, lexicon: lexicon) } ?? false
     if duplicateMode && promotes {
-        precondition(fast == (protect && !fitsShorter))
+        let shipping = C.decide(literal: literal, text: text, options: options, scores: values,
+                                typed: input, lexicon: lexicon)
+        precondition(shipping?.option == choice?.option && shipping?.total == choice?.total)
+        precondition(shipping?.leads == !fast)
     }
     let rules = duplicateMode ? [false, protect, protect && !dropsDuplicate, fast, protect && !(fitsShorter && aboveFull)]
                               : [false, ambiguous && !aboveFull, protect, ambiguous]

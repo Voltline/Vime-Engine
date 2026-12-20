@@ -6,7 +6,8 @@ typealias Search = ChineseConstrainedGeneration
 
 func generate(_ kind: String, _ input: String, _ context: String, _ goal: String,
               _ ordered: [RimeCandidate], _ extra: [RimeCandidate],
-              _ model: ChineseLanguageModel, _ generator: Gen.Storage.Generator) throws {
+              _ model: ChineseLanguageModel, _ generator: Gen.Storage.Generator,
+              competing: ChineseSentenceCorrection.Decision? = nil) throws {
     let full = Gen.isFullSyllables(input)
     guard Gen.wants(input), let first = ordered.first, first.coversInput,
           let keys = ChinesePinyinKeys(input, wholeSyllables: full, wholePieces: false) else {
@@ -51,6 +52,28 @@ func generate(_ kind: String, _ input: String, _ context: String, _ goal: String
         let subset = pool.filter { $0.generated || $0.text == lead || words.contains($0.text) }
         let decision = output.isEmpty ? nil : Gen.decide(pool: subset, currentLead: lead,
             leadProtected: protected, fullSyllables: full)
+        if let competing {
+            typealias C = ChineseSentenceCorrection
+            let correction = competing.option.candidate.genuine
+            let generated = decision?.leads == true ? decision?.candidate : nil
+            let rival = generated?.text ?? lead
+            let current = generated == nil || C.overtakesGenerated(competing, typed: input,
+                                                                   generatedScore: generated?.modelScore)
+            let before = current ? correction : rival
+            let margin = competing.total - (generated?.modelScore ?? 0)
+            let repeated = input.utf8.count == lead.unicodeScalars.count &&
+                correction.unicodeScalars.count + 1 == input.utf8.count &&
+                literalPath(lead, input, generator.lexicon) &&
+                !PinyinSpellingCorrection.isFullSyllables(input)
+            var metrics = [generated != nil, current, before == goal, correction == goal]
+            for threshold in [C.overGeneratedMargin, C.overGeneratedFullMargin] {
+                let change = !current && repeated && margin >= threshold && correction != rival
+                let after = change ? correction : before
+                metrics += [change, after == goal, change && after != goal, before == goal && after != goal]
+            }
+            print(kind, metrics.map { $0 ? "1" : "0" }.joined(separator: " "))
+            return
+        }
         let selected = decision?.candidates.map(\.text) ?? []
         let head = decision?.leads == true ? selected : [lead] + selected
         let result = head + initial.filter { !head.contains($0) }

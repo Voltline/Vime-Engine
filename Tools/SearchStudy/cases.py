@@ -311,3 +311,9 @@ def pauses():
         if kind=='blindClean':
             for index,suffix in enumerate(['','b','ba','b','']):
                 yield 'pause'+str(index),keys+suffix,goal+('吧' if suffix else ''),left
+
+def recovered():
+    # All eight successful baseline correction decisions in the repeat stress set.
+    rows = list(abbreviation_edits())
+    for index in (49,96,116,117,129,130,185,187):
+        yield rows[index]

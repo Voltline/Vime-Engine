@@ -2562,7 +2562,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                     let typed = self.keyed == nil && !self.nineKey ? key.components(separatedBy: "\u{0}").last : nil
                     guard let scores,
                           let decision = ChineseSentenceCorrection.decide(literal: literal, text: text, options: options,
-                                                                          scores: scores, protected: protected, typed: typed)
+                                                                          scores: scores, protected: protected, typed: typed,
+                                                                          lexicon: typed == nil ? nil : ChinesePinyinLexicon.bundled)
                     else { return }
                     self.sentenceCorrection = (decision.option.spelling, decision.option.candidate)
                     // It was weighed against Rime's sentence: a generated
