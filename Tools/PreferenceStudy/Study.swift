@@ -92,12 +92,14 @@ import Foundation
             let open = Rank.slots(menu, penalized: { _ in true }, allows: allows)
             let run = Rank.sentenceRun(menu)
             let area = open.all.map { menu[$0].genuine }
-            func top(_ slots: Rank.Slots, _ values: [Double]) -> String {
-                guard slots.canReorder else { return menu[0].text }
+            func shown(_ slots: Rank.Slots, _ values: [Double]) -> [String] {
+                guard slots.canReorder else { return menu.map(\.text) }
                 let personal = Rank.personal(menu, slots: slots, before: before, input: keys, cache: cache)
                 let order = Rank.order(count: menu.count, sentences: run, slots: slots, scores: values, personal: personal)
-                return menu[order[0]].text
+                return order.map { menu[$0].text }
             }
+            func top(_ slots: Rank.Slots, _ values: [Double]) -> String { shown(slots, values)[0] }
+            func place(_ list: [String], _ text: String) -> Int { list.firstIndex(of: text) ?? -1 }
             let calls = scoringCalls
             // The first key after a commit starts cold: no prefix kept from earlier scoring.
             model.batch.forgetPrefix()
@@ -110,7 +112,10 @@ import Foundation
             let base = locked.canReorder ? try scores(before, locked.all.map { menu[$0].genuine }) : []
             let blank = try scores("", area)
             let openTop = top(open, contextual)
+            let baseList = shown(locked, base), openList = shown(open, contextual)
             var row: [String: Any] = [
+                "basePlace": [place(baseList, word), place(baseList, other)],
+                "openPlace": [place(openList, word), place(openList, other)],
                 "lead": menu.first?.userPhrase == true && menu.first?.text == word,
                 "available": area.contains(other),
                 "baseTop": top(locked, base), "openTop": openTop, "menuTop": menu[0].text,
@@ -135,8 +140,14 @@ import Foundation
             let keys = p[0], word = p[1 + 2 * side], other = p[3 - 2 * side]
             let same = p[2 + 2 * side], different = p[4 - 2 * side]
             let first = engine.sendAndWait(.setInput(keys)).candidates
+            // Public frequency: for a whole-input phrase Rime's quality is
+            // exp(weight) - 1 + 1, the dictionary weight itself.
+            func quality(_ text: String) -> Double {
+                first.first { $0.text == text && $0.coversInput && !$0.userPhrase }?.quality ?? 0
+            }
             let base: [String: Any] = ["split": fresh ? "fresh" : index >= 31 ? "test" : "dev", "keys": keys,
-                                       "side": side, "word": word, "other": other]
+                                       "side": side, "word": word, "other": other,
+                                       "qWord": quality(word), "qOther": quality(other)]
             guard let at = first.firstIndex(where: { $0.text == word && $0.coversInput }),
                   allows(word), allows(other) else {
                 emit(base.merging(["kind": "skip"]) { $1 })

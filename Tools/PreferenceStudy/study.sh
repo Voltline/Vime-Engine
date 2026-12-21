@@ -19,4 +19,9 @@ for split in old fresh; do
         "$dest/study" "$VIME_RESOURCES" "$side" "$split" > "$dest/$split-$side.jsonl"
     done
 done
-[[ -f Tools/PreferenceStudy/study.py ]] && python3 Tools/PreferenceStudy/study.py "$dest"
+# Public phrase weights from the compiled pinyin table (for weigh.py).
+bash -c 'args=(.build/out/Intermediates.noindex/VimeEngine.build/Debug/CRime-t.build/Objects-normal/*/*common-args.resp)
+    xcrun clang++ @"${args[0]}" -mmacosx-version-min=14.0 Tools/PreferenceStudy/Weights.cpp .build/out/Products/Debug/CRime.o -o "$0/weights"' "$dest" 2>/dev/null
+cat Tools/PreferenceStudy/pairs.txt Tools/PreferenceStudy/fresh.txt | awk '{print $1, $2; print $1, $4}' \
+    | "$dest/weights" "$VIME_RESOURCES/RimeData.bundle/vime_pinyin.table.bin" > "$dest/weights.tsv"
+[[ -f Tools/PreferenceStudy/study.py ]] && python3 Tools/PreferenceStudy/study.py "$dest" && python3 Tools/PreferenceStudy/weigh.py "$dest"
