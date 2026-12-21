@@ -1177,6 +1177,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         /// What the last key's first sentence settled, and the letters after
         /// it, when no sentence keeps all of it.
         let stitch: (settled: String, spelling: String)?
+        /// The learned phrase Rime put first, when the model may move it
+        /// (`ChineseCandidateRanking.learnedGuard`), and the slots that
+        /// keep it in place, for when it stays.
+        var learnedLead: Int?
+        var lockedSlots = ChineseCandidateRanking.Slots()
         /// The settled text with the rest converted, once looked up.
         var stitched: ChineseMixedInput.Option?
         /// The model's part may run past the window, to refine the list
@@ -1250,15 +1255,31 @@ public final class ChineseInputSession: KeyboardInputSession {
             rimeOrder = rimeOrder.filter(reads) + rimeOrder.filter { !reads($0) }
         }
         let ranks = usesModel && !radical
-        let slots = ranks ? ChineseCandidateRanking.slots(
-            next.candidates,
-            sentenceLimit: sentenceLimit,
-            penalized: {
-                ChinesePersonalRankingCache.shared.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
-            }
-        ) {
-            LearningExclusionPolicy.allowsLearning($0, active: active, list: list)
-        } : ChineseCandidateRanking.Slots()
+        func slots(opening lead: String?) -> ChineseCandidateRanking.Slots {
+            ranks ? ChineseCandidateRanking.slots(
+                next.candidates,
+                sentenceLimit: sentenceLimit,
+                penalized: {
+                    $0 == lead
+                        || ChinesePersonalRankingCache.shared.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
+                }
+            ) {
+                LearningExclusionPolicy.allowsLearning($0, active: active, list: list)
+            } : ChineseCandidateRanking.Slots()
+        }
+        let lockedSlots = slots(opening: nil)
+        // A learned phrase Rime puts first competes too, but only after text
+        // in the same sentence, and keeps its place unless that text clearly
+        // asks for another word (`learnedGuard`).
+        var learnedLead = ranks && !nineKey && keyed == nil && !modelContext.isEmpty
+            ? ChineseCandidateRanking.learnedLead(next.candidates) : nil
+        if let lead = learnedLead, lockedSlots.scoreIndex(of: lead) != nil { learnedLead = nil }
+        let opened = learnedLead.map { slots(opening: next.candidates[$0].text) }
+        if let opened, let lead = learnedLead,
+           opened.scoreIndex(of: lead) == nil || !lockedSlots.all.allSatisfy({ opened.scoreIndex(of: $0) != nil }) {
+            learnedLead = nil
+        }
+        let slots = learnedLead == nil ? lockedSlots : opened!
         let splits = next.isComposing && !nineKey && keyed == nil && !radical ? casedUnchosen.map { ChineseMixedInput.splits(for: $0.rest) } ?? [] : []
         // Reads the message just sent too, as generation does (offline, the
         // first sentence after it: live top 1 +1.5 points full pinyin, +2 nine-key).
@@ -1293,7 +1314,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             return show(next.candidates, order: rimeOrder)
         }
         let kept = kept(next, run: run)
-        let stitch = warm && !slots.sentences.isEmpty && ChineseCandidateRanking.stitchCost.isFinite
+        let stitch = warm && !lockedSlots.sentences.isEmpty && ChineseCandidateRanking.stitchCost.isFinite
             ? stitch(next, run: run, kept: kept) : nil
         let round = Round(candidates: next.candidates, run: run, rimeOrder: rimeOrder, slots: slots,
                           splits: splits, context: context, scores: warm, kept: kept,
@@ -1301,6 +1322,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                                                                            before: personalPrev,
                                                                            input: personalInput) : [:],
                           stitch: stitch)
+        round.learnedLead = learnedLead
+        round.lockedSlots = lockedSlots
         self.round = round
         rankingStartedAt = KeyboardPerformance.start()
         KeyboardPerformance.record(.chineseRoundPreparation, since: roundPreparationStartedAt)
@@ -1356,13 +1379,15 @@ public final class ChineseInputSession: KeyboardInputSession {
         let edit = eligible ? scoreEdit : nil
         let reuse = edit == .delete ? scoreHistory.take(input: state.input, context: round.context,
                                                         texts: texts, generation: generation) : nil
-        ChineseCandidateRanking.score(texts, context: round.context, request: round.model, reuse: reuse) { [weak self] scores in
+        let blank = round.learnedLead == nil ? [] : round.slots.all.map { round.candidates[$0].genuine }
+        ChineseCandidateRanking.score(texts, context: round.context, request: round.model, reuse: reuse,
+                                      blank: blank) { [weak self] scores in
             guard let self else { return }
             if self.round === round, !round.missedWindow {
                 if edit == .append, self.scoreEdit == .append, self.sent == sequence,
                    let scores, !round.model.isCancelled, let generation, storage.readyChineseGeneration == generation {
                     self.scoreHistory.save(input: self.state.input, context: round.context, texts: texts,
-                                           batch: .init(generation: generation, scores: scores))
+                                           batch: .init(generation: generation, scores: Array(scores.prefix(texts.count))))
                 }
                 return self.finishRound(round, scores: scores, reused: reuse != nil)
             }
@@ -1442,7 +1467,12 @@ public final class ChineseInputSession: KeyboardInputSession {
         let options = round.options ?? []
         let count = round.slots.count
         let extra = round.stitched == nil ? 0 : 1
-        let scores = scores.flatMap { $0.count == count + options.count + extra && $0.allSatisfy(\.isFinite) ? $0 : nil }
+        let blankCount = round.learnedLead == nil ? 0 : count
+        let blank = scores.map { Array($0.suffix(blankCount)) }
+        let scores = scores.flatMap {
+            $0.count == count + options.count + extra + blankCount && $0.allSatisfy(\.isFinite)
+                ? Array($0.dropLast(blankCount)) : nil
+        }
         let rimeScores = scores.map { Array($0.prefix(count)) }
         let mixedScores = scores.map { Array($0.dropFirst(count).prefix(options.count)) }
         // A correction rule's spelling that Rime did not put first needs to
@@ -1455,10 +1485,18 @@ public final class ChineseInputSession: KeyboardInputSession {
                 personal[index, default: 0] -= rulePenalty
             }
         }
-        let order = rimeScores.map {
+        var order = rimeScores.map {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
                                           kept: round.kept, personal: personal)
         } ?? round.rimeOrder
+        if let lead = round.learnedLead, let rimeScores, let blank, let rival = order.first, rival != lead,
+           ChineseCandidateRanking.keepsLearned(lead, against: rival, slots: round.slots, scores: rimeScores, blank: blank) {
+            // The learned phrase stays: order the rest as if it had never competed.
+            let locked = round.lockedSlots.all.compactMap { round.slots.scoreIndex(of: $0).map { rimeScores[$0] } }
+            order = ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run,
+                                                  slots: round.lockedSlots, scores: locked,
+                                                  kept: round.kept, personal: personal)
+        }
         if scores != nil {
             KeyboardPerformance.record(.candidateModelUsed, since: KeyboardPerformance.start())
             if order != round.rimeOrder { KeyboardPerformance.record(.candidateModelOrderChanged, since: KeyboardPerformance.start()) }
