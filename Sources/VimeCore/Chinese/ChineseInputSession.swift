@@ -34,22 +34,36 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var pendingTrialField: String?
     private var pendingSkip: ChineseActiveTrial.Skip?
 
-    @_spi(M8Survey) public func configureTrial(cache: Bool, spelling: Bool, corrections: Bool,
-        resetID: String?, defaults: UserDefaults, directory: URL, field: @escaping () -> String?) {
-        let options = ChineseActiveTrial.Options(cache: cache, spelling: spelling, corrections: corrections, resetID: resetID)
+    @_spi(M8Survey) public func configureTrial(cache: Bool, spelling: Bool, corrections: Bool, semantic: Bool = false,
+        resetID: String?, semanticClearID: String? = nil, defaults: UserDefaults, directory: URL,
+        field: @escaping () -> String?) {
+        let options = ChineseActiveTrial.Options(cache: cache, spelling: spelling, corrections: corrections,
+                                                 semantic: semantic, resetID: resetID, semanticClearID: semanticClearID)
         if trial?.options == options { trial?.field = field; return }
         if let trial {
+            trial.flushSemantic()
             trial.cache?.flushSynchronously()
             lastCommitUndo = nil
             pendingSpelling = nil
         }
         pendingTrialField = nil
         pendingSkip = nil
-        trial = engine.permitsLearning && (cache || spelling || corrections)
+        trial = engine.permitsLearning && (cache || spelling || corrections || semantic)
             ? ChineseActiveTrial(options: options, defaults: defaults, directory: directory, field: field) : nil
     }
 
     @_spi(M8Survey) public var observesTrialCorrections: Bool { trial?.options.corrections == true }
+
+    /// The preference holding the semantic profile's clear request.
+    @_spi(M8Survey) public static let semanticClearKey = "m8.semantic.clearID"
+
+    /// Removes the semantic nomination profile from `defaults` (the keyboard
+    /// preference store), leaving every other kind of learning, and asks a
+    /// keyboard still holding it to drop it when it next reads its options.
+    @_spi(M8Survey) public static func clearSemanticProfile(in defaults: UserDefaults) {
+        ChineseSemanticProfileStore.clear(in: defaults)
+        defaults.set(UUID().uuidString, forKey: semanticClearKey)
+    }
 
     /// Called immediately before the corresponding choice, after the host
     /// has verified stable visibility, scroll position and document identity.
@@ -222,7 +236,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         var sample = M8TrialMetrics()
         sample.count(.kept)
         if tap { sample.count(.taps) }
-        if let ranking = trial.ranking, ranking.actual == order {
+        // A shown semantic swap is compared as the list it replaced.
+        let swap = trial.semanticSwap.flatMap { $0.after == order ? $0 : nil }
+        if let swap, case .rime(let i) = slots[index], i == swap.nominee { sample.count(.semanticChosen) }
+        if let ranking = trial.ranking, ranking.actual == (swap?.before ?? order) {
             sample.count(.cacheScored)
             if let baseline = ranking.baseline {
                 var chosen: Int?
@@ -393,6 +410,11 @@ public final class ChineseInputSession: KeyboardInputSession {
     public var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
     public var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
     public var showsStrip: Bool { !stripPresentations.isEmpty }
+    /// Rime's words as shown, in order, without emoji, corrections or other
+    /// slots (tests and offline checks).
+    var shownWords: [String] {
+        slots.compactMap { if case .rime(let i) = $0 { shownCandidates[i].text } else { nil } }
+    }
     var suggestionTexts: [String] { isComposing ? [] : suggestionPresentations.map(\.text) }
     /// Old candidates stay visible while commands run but cannot be chosen.
     public var candidatesAreCurrent: Bool { literalBuffer != nil || !vBuffer.isEmpty || (received == sent && round == nil) }
@@ -783,6 +805,14 @@ public final class ChineseInputSession: KeyboardInputSession {
                     trial?.kept(features, day: day)
                 }
             }
+            if let trial, trial.options.semantic, let field = undo.field, trial.field() == field,
+               engine.permitsLearning, undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                let before = trial.semanticProfile
+                trial.learnSemantic(undo.text)
+                if trial.semanticProfile != before { trial.semanticPending.count(.semanticLearned) }
+                trial.flushSemantic()
+            }
             var confirmed = false
             if let skip = undo.skip, engine.permitsLearning, undo.document == learningContextProvider?()?.document {
                 confirmed = trial?.keptSkip(skip, text: undo.text) == true
@@ -806,6 +836,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard allowNegative,
               ProcessInfo.processInfo.systemUptime - undo.at <= ChinesePersonalRankingCache.Policy.undoWindowSeconds,
               undo.deletes == undo.text.count else { return }
+        if let trial, (undo.metrics?[.semanticChosen] ?? 0) > 0, let field = undo.field, trial.field() == field {
+            var sample = M8TrialMetrics()
+            sample.count(.semanticUndone)
+            sample.append(to: trial.directory)
+        }
         learningCache?.recordNegative(
             prevText: undo.prevText,
             input: undo.input,
@@ -1039,6 +1074,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func reset(preservingContext: Bool) {
+        trial?.flushSemantic()
         let preservedUndo = shouldPreserveCommitUndoOnReset() ? lastCommitUndo : nil
         if !preservingContext { hostEpoch += 1; suppressesEnglishCompletions = false }
         era += 1
@@ -1379,6 +1415,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         /// Nil until looked up.
         var options: [ChineseMixedInput.Option]?
         var missedWindow = false
+        /// The model's scores, held while the semantic pair check runs.
+        var semanticHeld: (scores: [Double], reused: Bool)?
         let startedAt = ProcessInfo.processInfo.systemUptime
         init(candidates: [RimeCandidate], run: Range<Int>, rimeOrder: [Int], slots: ChineseCandidateRanking.Slots,
              splits: [[ChineseMixedInput.Segment]], context: String, scores: Bool, kept: [Int: Double],
@@ -1521,6 +1559,10 @@ public final class ChineseInputSession: KeyboardInputSession {
             DispatchQueue.main.asyncAfter(deadline: .now() + rankingWindow) { [weak self] in
                 guard let self, self.round === round else { return }
                 round.missedWindow = true
+                // A semantic pair check still running: show the model's order without it.
+                if let held = round.semanticHeld {
+                    return self.finishRound(round, scores: held.scores, reused: held.reused, semantic: .skipped)
+                }
                 // Still looking up: the list shows once the readings are in.
                 if round.options != nil { self.finishRound(round, scores: nil) }
             }
@@ -1620,8 +1662,10 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Shows a round's list: `scores` (for Rime's slots, then the readings)
     /// when the model came in time, else the order without it.
-    private func finishRound(_ round: Round, scores: [Double]?, reused: Bool = false) {
+    private func finishRound(_ round: Round, scores: [Double]?, reused: Bool = false,
+                             semantic: SemanticOutcome? = nil) {
         guard self.round === round else { return }
+        if semantic == nil, let scores, startSemanticCheck(round, scores: scores, reused: reused) { return }
         self.round = nil
         // Shown without the model in time: its scores may still come late.
         let goesLate = scores == nil && round.missedWindow && round.scores && !round.model.isCancelled
@@ -1642,11 +1686,60 @@ public final class ChineseInputSession: KeyboardInputSession {
             // Only actual inference time can justify a larger sentence budget.
             weighedSentences = min(ChineseCandidateRanking.sentenceLimit, weighedSentences * 2)
         }
-        let order: [Int]
+        var order: [Int]
         (order, mixedPlacement, mixed, stitchedLead) = arrange(round, scores: scores)
+        trial?.semanticSwap = nil
+        if case .accepted(let nominee)? = semantic, let trial {
+            let placed = ChineseSemanticNomination.placing(nominee, in: order)
+            precondition(placed.prefix(ChineseSemanticNomination.place) == order.prefix(ChineseSemanticNomination.place))
+            trial.semanticSwap = (order, placed, nominee.candidate)
+            trial.semanticPending.count(.semanticShown)
+            order = placed
+        }
         show(round.candidates, order: order)
         if received == sent { announceCandidates() }
         finishPendingSpace()
+    }
+
+    enum SemanticOutcome {
+        case accepted(ChineseSemanticNomination.Nominee)
+        case skipped
+    }
+
+    /// The semantic nomination trial for a round whose model scores came in
+    /// time: Chinese abbreviated input after text in the current sentence,
+    /// the default 60-candidate list, a profile, and a nominee. Holds the
+    /// round and asks the model to compare the nominee with fifth place,
+    /// within what is left of the window; the list then shows once, with
+    /// or without it. False when the trial does not apply.
+    private func startSemanticCheck(_ round: Round, scores: [Double], reused: Bool) -> Bool {
+        guard let trial, trial.options.semantic, let table = trial.semanticTable, !round.missedWindow,
+              !expanded, !english, !traditional, !hasCapitals, keyed == nil, !nineKey, state.caret == nil,
+              open.chosen.isEmpty, behaviorFeatures?.initialsOnly == true,
+              !modelContext.isEmpty, round.context == modelContext,
+              (round.options ?? []).isEmpty, round.stitched == nil,
+              let profile = trial.semanticDirection() else { return false }
+        trial.semanticPending.count(.semanticTriggered)
+        let (order, placement, _, stitched) = arrange(round, scores: scores)
+        let list = exclusions, blocked = blocklist
+        guard placement == .none, !stitched,
+              let nominee = ChineseSemanticNomination.nominee(
+                  candidates: round.candidates, rimeOrder: round.rimeOrder, order: order, profile: profile,
+                  vector: table.vector,
+                  allows: { LearningExclusionPolicy.allowsLearning($0, active: true, list: list) && !blocked.matches($0) })
+        else { return false }
+        trial.semanticPending.count(.semanticNominated)
+        round.semanticHeld = (scores, reused)
+        let pair = [round.candidates[nominee.fifth].genuine, round.candidates[nominee.candidate].genuine]
+        let request = ChineseCandidateRanking.Request(deadline: round.startedAt + rankingWindow * 0.9)
+        ChineseCandidateRanking.score(pair, context: round.context, request: request) { [weak self] result in
+            guard let self, self.round === round, round.semanticHeld != nil else { return }
+            round.semanticHeld = nil
+            let accepted = result.map(ChineseSemanticNomination.accepts) ?? false
+            if accepted { self.trial?.semanticPending.count(.semanticPassed) }
+            self.finishRound(round, scores: scores, reused: reused, semantic: accepted ? .accepted(nominee) : .skipped)
+        }
+        return true
     }
 
     /// A round's display order and readings, with the model's `scores`

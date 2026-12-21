@@ -7,6 +7,11 @@ import Foundation
         case movedUp, movedDown, newlyRanked, tappedUp
         case full, abbreviated, mixed, expanded, extraOffered, extraChosen
         case correctionSecond, confirmedSkip, deferred, choseLiteral, choseDeferred
+        // Semantic nomination: rounds that met the conditions, had a nominee,
+        // passed the model's pair check, were shown with it; commits of the
+        // nominee kept, and taken back at once.
+        case semanticTriggered, semanticNominated, semanticPassed, semanticShown
+        case semanticChosen, semanticUndone, semanticLearned
     }
 
     private var totals: [String: Int] = [:]
