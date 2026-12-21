@@ -53,6 +53,10 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     @_spi(M8Survey) public var observesTrialCorrections: Bool { trial?.options.corrections == true }
+    /// Whether the semantic nomination trial is on, and which clear request it follows.
+    @_spi(M8Survey) public var observesTrialSemantic: (on: Bool, clearID: String?) {
+        (trial?.options.semantic == true, trial?.options.semanticClearID)
+    }
 
     /// The preference holding the semantic profile's clear request.
     @_spi(M8Survey) public static let semanticClearKey = "m8.semantic.clearID"
