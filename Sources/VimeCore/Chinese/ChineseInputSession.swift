@@ -212,8 +212,45 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Open pinyin input snapshot captured right before a candidate commit.
     var spellingShadow: ChineseBehaviorShadow?
     private var pendingSpelling: ChineseBehaviorFeatures?
-    private func captureSpelling(at index: Int) {
+    private var pendingMetrics: M8TrialMetrics?
+
+    // Snapshot one menu at acceptance. Only persist it after the existing undo
+    // and document checks. Refreshes and abandoned prefixes do not count.
+    private func trialSample(at index: Int, tap: Bool) -> M8TrialMetrics? {
+        guard let trial, pendingTrialField != nil, engine.permitsLearning, !english, !traditional,
+              !pendingCommitInput.isEmpty, slots.indices.contains(index), state.caret == nil else { return nil }
+        var sample = M8TrialMetrics()
+        sample.count(.kept)
+        if tap { sample.count(.taps) }
+        if let ranking = trial.ranking, ranking.actual == order {
+            sample.count(.cacheScored)
+            if let baseline = ranking.baseline {
+                var chosen: Int?
+                if case .rime(let i) = slots[index] { chosen = i }
+                sample.compare(order, baseline: baseline, chosen: chosen, tap: tap)
+            }
+        }
+        if trial.options.spelling, scheduledSearchBudget == .reusePool {
+            sample.count(.expanded)
+            if let extra = trial.extraIndex, slots.contains(.generated(extra)) {
+                sample.count(.extraOffered)
+                if slots[index] == .generated(extra) { sample.count(.extraChosen) }
+            }
+        }
+        if trial.options.corrections, slots.count > 1 {
+            if trial.deferred {
+                sample.count(.correctionSecond)
+                sample.count(.deferred)
+                if index == 1 { sample.count(.choseLiteral) }
+                if index == 2 { sample.count(.choseDeferred) }
+            } else if case .correction = slots[1] { sample.count(.correctionSecond) }
+        }
+        return sample
+    }
+
+    private func captureSpelling(at index: Int, tap: Bool = false) {
         pendingTrialField = trial?.field()
+        if trial != nil { pendingMetrics = trialSample(at: index, tap: tap) }
         guard spellingShadow != nil || (trial?.options.spelling == true && pendingTrialField != nil),
               engine.permitsLearning, !english, !traditional,
               !pendingCommitInput.isEmpty, slots.indices.contains(index) else { return }
@@ -227,10 +264,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         pendingSpelling = behaviorFeatures
     }
     private var pendingCommitInput = "" {
-        didSet { pendingSpelling = nil; pendingTrialField = nil; pendingSkip = nil }
+        didSet { pendingSpelling = nil; pendingTrialField = nil; pendingSkip = nil; pendingMetrics = nil }
     }
     /// Tracks immediate backspaces after a commit to record negative feedback.
-    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int, spelling: ChineseBehaviorFeatures?, field: String?, skip: ChineseActiveTrial.Skip?)?
+    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int, spelling: ChineseBehaviorFeatures?, field: String?, skip: ChineseActiveTrial.Skip?, metrics: M8TrialMetrics?)?
     /// Opt-in profiling only (nil otherwise): when the latest key was typed,
     /// until its candidates show, and when the waiting for the model began.
     private var inputStartedAt: TimeInterval?
@@ -614,7 +651,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             )
         }
         pendingCommitInput = chosenFull != nil ? inputSnapshot : ""
-        captureSpelling(at: token.index)
+        captureSpelling(at: token.index, tap: true)
         if let selection = trial?.selection, selection.0 == token { pendingSkip = selection.1 }
         trial?.selection = nil
         // A quick acceptance also cancels the preference. Only skipping
@@ -722,6 +759,12 @@ public final class ChineseInputSession: KeyboardInputSession {
         }
     }
 
+    private func recorded(_ metrics: M8TrialMetrics?, since promotions: Int) -> M8TrialMetrics? {
+        guard var sample = metrics else { return nil }
+        sample.count(.promotedEntries, (trial?.cache?.promotionCount ?? 0) - promotions)
+        return sample
+    }
+
     /// Resolves a pending commit tracker when the user moves on:
     /// - If the user deleted the exact length of the committed word within the undo window,
     ///   records a conservative negative feedback event (`undoWeight`).
@@ -740,8 +783,18 @@ public final class ChineseInputSession: KeyboardInputSession {
                     trial?.kept(features, day: day)
                 }
             }
+            var confirmed = false
             if let skip = undo.skip, engine.permitsLearning, undo.document == learningContextProvider?()?.document {
-                trial?.keptSkip(skip, text: undo.text)
+                confirmed = trial?.keptSkip(skip, text: undo.text) == true
+            }
+            if var sample = undo.metrics, let trial, let field = undo.field, trial.field() == field,
+               engine.permitsLearning, undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                if confirmed { sample.count(.confirmedSkip) }
+                if let f = undo.spelling, trial.options.spelling, f.syllableCount > 0 {
+                    sample.count(f.fullSyllables ? .full : (f.initialsOnly ? .abbreviated : .mixed))
+                }
+                sample.append(to: trial.directory)
             }
             learningCache?.clearPenalty(
                 prevText: undo.prevText,
@@ -1229,7 +1282,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                 if !english {
                     let prevText = leftContextProvider?() ?? ""
                     let inputForCommit = pendingCommitInput
-                    let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip
+                    let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip, metrics = pendingMetrics
+                    let promotions = trial?.cache?.promotionCount ?? 0
                     pendingCommitInput = ""
                     let trackUndo = !result.isComposing && !inputForCommit.isEmpty
                     learningCache?.record(
@@ -1243,7 +1297,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                     if trackUndo {
                         lastCommitUndo = (document: learningContextProvider?()?.document,
                                           prevText: prevText, input: inputForCommit, text: commit,
-                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip)
+                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip, metrics: recorded(metrics, since: promotions))
                     } else {
                         lastCommitUndo = nil
                     }
@@ -1364,6 +1418,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         round?.cancel()
         round = nil
         dropLate()
+        trial?.ranking = nil
         roundKey = key
         let active = exclusionsActive, list = exclusions
         let run = ChineseCandidateRanking.sentenceRun(next.candidates)
@@ -1593,6 +1648,12 @@ public final class ChineseInputSession: KeyboardInputSession {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
                                           kept: round.kept, personal: personal)
         } ?? round.rimeOrder
+        if let trial, trial.options.cache, let rimeScores, count > 0, rulePenalty == 0, trial.field() != nil {
+            let baseline = round.personal.isEmpty ? nil : ChineseCandidateRanking.order(
+                count: round.candidates.count, sentences: round.run, slots: round.slots,
+                scores: rimeScores, kept: round.kept)
+            trial.ranking = (order, baseline)
+        } else { trial?.ranking = nil }
         if scores != nil {
             KeyboardPerformance.record(.candidateModelUsed, since: KeyboardPerformance.start())
             if order != round.rimeOrder { KeyboardPerformance.record(.candidateModelOrderChanged, since: KeyboardPerformance.start()) }
@@ -1681,10 +1742,13 @@ public final class ChineseInputSession: KeyboardInputSession {
                 return behaviorPolicy.deferSuggestion(sentence ? .sentence : .spelling, position: position, features: features)
             }
         }
+        trial?.deferred = false
         if let trial, trial.options.corrections, !english, !traditional, behaviorFeatures != nil {
+            let second = slots.dropFirst().first
             trial.placeCorrection(&slots, candidates: shownCandidates) { source in
                 sentenceCorrection?.candidate.text == corrections[source].candidate.text ? .sentence : .spelling
             }
+            trial.deferred = second != slots.dropFirst().first
         }
         self.slots = slots
         // Keep the continuity/stitch anchor aligned with the actual displayed lead
@@ -2737,6 +2801,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private func clearGeneration() {
         cancelSentenceGeneration()
         generationInput = ""
+        trial?.extraIndex = nil
         scheduledSearchBudget = .standard
         generatedCandidates = []
         generatedLeads = false
@@ -2751,7 +2816,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         let prevText = leftContextProvider?() ?? ""
         let inputForCommit = negativeFeedbackInputKey
         let committed = open.chosen + text
-        let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip
+        let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip, metrics = pendingMetrics
+        let promotions = trial?.cache?.promotionCount ?? 0
         let edits = commitInstead(text)
         if !english, !committed.isEmpty {
             let trackUndo = !inputForCommit.isEmpty
@@ -2766,7 +2832,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             if trackUndo {
                 lastCommitUndo = (document: learningContextProvider?()?.document,
                                   prevText: prevText, input: inputForCommit, text: committed,
-                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip)
+                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip, metrics: recorded(metrics, since: promotions))
             }
         }
         return edits
@@ -2931,6 +2997,7 @@ public final class ChineseInputSession: KeyboardInputSession {
               generatedCandidates.isEmpty else { return }
         generationRequest = nil
         guard let decision else { return }
+        trial?.extraIndex = decision.supplemented ? decision.candidates.indices.last : nil
         generatedCandidates = decision.candidates.map(\.text)
         generatedLeads = decision.leads && !sentenceLeads
         // Scored under generationContext, as the sentence correction is.

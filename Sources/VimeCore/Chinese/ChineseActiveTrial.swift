@@ -16,6 +16,10 @@ import Foundation
 
     let options: Options
     let cache: ChinesePersonalRankingCache?
+    let directory: URL
+    var ranking: (actual: [Int], baseline: [Int]?)?
+    var deferred = false
+    var extraIndex: Int?
     let defaults: UserDefaults
     var field: () -> String?
     private var model: PersonalBehaviorModel
@@ -25,6 +29,7 @@ import Foundation
     var selection: (CandidateSelectionToken, Skip)?
 
     init(options: Options, defaults: UserDefaults, directory: URL, field: @escaping () -> String?) {
+        self.directory = directory
         self.options = options
         self.defaults = defaults
         self.field = field
@@ -61,10 +66,10 @@ import Foundation
     // Never persist fingerprints. Accepting that correction class cancels deferral.
     private var minimum: Int { Int(model.config.minEffectiveExposureToSuppress.rounded(.up)) }
 
-    func keptSkip(_ skip: Skip, text: String) {
+    @discardableResult func keptSkip(_ skip: Skip, text: String) -> Bool {
         guard options.corrections, field() == skip.document, text == skip.expected,
-              (skipped[skip.kind]?.count ?? 0) < minimum else { return }
-        skipped[skip.kind, default: []].insert(skip.fingerprint)
+              (skipped[skip.kind]?.count ?? 0) < minimum else { return false }
+        return skipped[skip.kind, default: []].insert(skip.fingerprint).inserted
     }
 
     func accepted(_ kind: ChineseCorrectionKind) { skipped[kind] = nil }

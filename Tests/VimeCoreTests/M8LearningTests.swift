@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import VimeCore
+@_spi(M8Survey) @testable import VimeCore
 
 final class M8LearningTests: XCTestCase {
     private func directory() throws -> URL {
@@ -8,6 +8,34 @@ final class M8LearningTests: XCTestCase {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
         addTeardownBlock { try FileManager.default.removeItem(at: url) }
         return url
+    }
+
+    func testTrialMetrics() throws {
+        let root = try directory()
+        let file = root.appendingPathComponent("totals-v1.json")
+        XCTAssertEqual(try M8TrialMetrics.read(directory: root)[.kept], 0)
+        try Data(#"{"unknown":1,"kept":-1}"#.utf8).write(to: file)
+        var sample = M8TrialMetrics()
+        sample.compare([1, 0], baseline: [0, 1], chosen: 1, tap: true)
+        sample.compare([1, 0], baseline: [0, 1], chosen: 0, tap: true)
+        sample.compare([0, 2], baseline: [0, 1], chosen: 2, tap: false)
+        sample.compare([0], baseline: [0], chosen: nil, tap: false)
+        for _ in 0..<4 { sample.append(to: root) }
+        M8TrialMetrics.drainForTesting()
+        let result = try M8TrialMetrics.read(directory: root)
+        XCTAssertEqual(result[.cacheHit], 16)
+        XCTAssertEqual(result[.changed], 12)
+        XCTAssertEqual(result[.leadChanged], 8)
+        XCTAssertEqual(result[.movedUp], 4)
+        XCTAssertEqual(result[.tappedUp], 4)
+        XCTAssertEqual(result[.movedDown], 4)
+        XCTAssertEqual(result[.newlyRanked], 4)
+        XCTAssertEqual(result[.kept], 0)
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("unknown"))
+        try Data("invalid".utf8).write(to: file)
+        sample.append(to: root)
+        M8TrialMetrics.drainForTesting()
+        XCTAssertThrowsError(try M8TrialMetrics.read(directory: root))
     }
 
     func testTrialPromotionReloadAndReset() throws {

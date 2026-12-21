@@ -409,6 +409,13 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         return count
     }
 
+    private var promotions = 0
+    var promotionCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return promotions
+    }
+
     var trialCount: Int {
         lock.lock()
         defer { lock.unlock() }
@@ -585,6 +592,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
             var evidence = weight
             if trials != nil {
                 guard let first = trials?.observe(key, weight: weight, at: ts) else { return }
+                promotions += 1
                 evidence += decayed(first.weight, elapsed: max(0, ts - first.at))
             }
             let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: evidence,

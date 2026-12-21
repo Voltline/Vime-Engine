@@ -87,17 +87,23 @@ import Foundation
                              defaults: defaults, directory: sandbox, field: { "test" })
         precondition(input.observesTrialCorrections == learning)
         input.leftContextProvider = { "今天" }
-        for _ in 0..<6 {
+        for attempt in 0..<9 {
+            let allowed = attempt != 8
+            input.configureTrial(cache: true, spelling: true, corrections: true, resetID: "test",
+                                 defaults: defaults, directory: sandbox, field: { allowed ? "test" : nil })
             _ = input.type("nh")
             for _ in 0..<1500 {
                 if input.candidatesAreCurrent && !input.candidatePresentations.isEmpty { break }
                 try await Task.sleep(for: .milliseconds(2))
             }
-            _ = input.space()
+            if attempt >= 6 {
+                _ = input.chooseCandidate(input.candidatePresentations.first!.selectionToken!)
+            } else { _ = input.space() }
             for _ in 0..<1500 {
                 if !input.isComposing && input.candidatesAreCurrent { break }
                 try await Task.sleep(for: .milliseconds(2))
             }
+            if attempt == 7 { input.noteDeletedBackward(count: 2) }
             input.finishLearningFeedback()
         }
         precondition((defaults.data(forKey: "m8.active.forms.v1") != nil) == learning)
@@ -109,6 +115,11 @@ import Foundation
         input.configureTrial(cache: false, spelling: false, corrections: false, resetID: "test",
                              defaults: defaults, directory: sandbox, field: { "test" })
         precondition(!input.observesTrialCorrections)
+        M8TrialMetrics.drainForTesting()
+        let totals = try M8TrialMetrics.read(directory: sandbox)
+        precondition(totals[.kept] == (learning ? 7 : 0) && totals[.taps] == (learning ? 1 : 0))
+        precondition(totals[.abbreviated] == totals[.kept])
+        precondition((totals[.promotedEntries] > 0) == learning)
         let reloaded = ChinesePersonalRankingCache(directory: sandbox, parameters: .init(capacity: .probation))
         precondition((reloaded.entryCount > 0) == learning)
         precondition(!FileManager.default.fileExists(atPath: sandbox.appendingPathComponent("ChinesePersonalRanking.json").path))

@@ -86,6 +86,7 @@ nonisolated enum ChineseSentenceGeneration {
     }
 
     struct Decision: Equatable, Sendable {
+        var supplemented = false
         let candidates: [Candidate]
         /// True when the generated sentence should take rank 1; false for rank 2+.
         let leads: Bool
@@ -463,7 +464,9 @@ nonisolated enum ChineseSentenceGeneration {
                                                tokens: item.tokens.count, generated: true)
                                     }
                                 }
+                                let originalCount = selected?.candidates.count ?? 0
                                 selected = supplement(selected, pool: pool, reserve: reserve, lead: currentLead)
+                                if (selected?.candidates.count ?? 0) > originalCount { selected?.supplemented = true }
                             }
                             if let raw = selected {
                                 decision = transform == nil ? raw
