@@ -62,9 +62,10 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var corrections: [(spelling: String, candidate: RimeCandidate)] = []
     private var correctionInput = ""
     private var correctionRequest: ChineseCandidateRanking.Request?
-    static let correctionDelay = 0.08
-    /// The wait before corrections and generation start (eval knob).
-    static var pauseDelay: TimeInterval { EvalKnobs.value("zh.pauseDelayMs", default: correctionDelay * 1000) / 1000 }
+    /// The wait before corrections and generation start. They start at once:
+    /// a later key cancels them, and results that come within `stableAfter`
+    /// of the list read as part of it (13 Pro A/B 12-21: top-1 unchanged).
+    static var pauseDelay: TimeInterval { EvalKnobs.value("zh.pauseDelayMs", default: 0) / 1000 }
     /// The model's sentence correction (ChineseSentenceCorrection), first
     /// among `corrections` while it stands; it leads the list when it won clearly.
     private var sentenceRequest: ChineseCandidateRanking.Request?
@@ -111,9 +112,11 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Changes that came after the list had been on screen for
     /// `stableAfter`, by source (eval counts).
     var lateUpdates: [String: Int] = [:]
-    /// How long a shown list may still change; nil keeps every late change.
+    /// How long after a list shows it may still change (nil: always). Later
+    /// corrections, generation and model scores are dropped, so a tap lands
+    /// on the word the user aimed at.
     static var stableAfter: TimeInterval? {
-        let ms = EvalKnobs.value("zh.freezeAfterMs", default: 0)
+        let ms = EvalKnobs.value("zh.freezeAfterMs", default: 100)
         return ms > 0 ? ms / 1000 : nil
     }
 
@@ -994,6 +997,14 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard LearningExclusionPolicy.allowsLearning(word, active: active, list: exclusions),
               !blocklist.matches(word) else { return }
         let request = suggestionGeneration, list = exclusions, blocklist = blocklist
+        // The strip stays empty while suggestions may come, so they never
+        // replace toolbar buttons under the finger; it gives up after a while.
+        awaitingSuggestions = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.suggestionWait) { [weak self] in
+            guard let self, self.awaitingSuggestions == request else { return }
+            self.awaitingSuggestions = nil
+            self.onCandidatesChange?()
+        }
         let allows: @Sendable (RimeContinuation) -> Bool = {
             LearningExclusionPolicy.allowsLearning(word + $0.genuine, active: active, list: list)
                 && !blocklist.matches(word + $0.genuine)
@@ -1071,7 +1082,15 @@ public final class ChineseInputSession: KeyboardInputSession {
         return true
     }
 
+    /// The longest the strip stays empty for suggestions after a commit.
+    static let suggestionWait: TimeInterval = 0.3
+    private var awaitingSuggestions: Int?
+    /// Suggestions for the latest commit may still come; the strip keeps
+    /// its toolbar buttons away until they do or the wait ends.
+    public var awaitsSuggestions: Bool { awaitingSuggestions != nil && !isComposing }
+
     private func showSuggestions(_ found: [RimeContinuation]) {
+        awaitingSuggestions = nil
         generation += 1
         suggestions = found
         suggestionPresentations = found.enumerated().map { index, item in
