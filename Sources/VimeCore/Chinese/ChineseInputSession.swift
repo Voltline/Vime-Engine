@@ -176,6 +176,24 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// A round shown without the model when it missed the window, and the
     /// commands sent then: its scores may still reorder that list once.
     private var late: (round: Round, sent: Int)?
+    /// When the list for the current input first showed (uptime).
+    private var listShownAt: TimeInterval?
+    /// Changes that came after the list had been on screen for
+    /// `stableAfter`, by source (eval counts).
+    var lateUpdates: [String: Int] = [:]
+    /// How long a shown list may still change; nil keeps every late change.
+    static var stableAfter: TimeInterval? {
+        let ms = EvalKnobs.value("zh.freezeAfterMs", default: 0)
+        return ms > 0 ? ms / 1000 : nil
+    }
+
+    /// Whether a late change from `source` may still alter the shown list.
+    private func allowsLateUpdate(_ source: String) -> Bool {
+        guard let shown = listShownAt,
+              ProcessInfo.processInfo.systemUptime - shown > (Self.stableAfter ?? 0.15) else { return true }
+        lateUpdates[source, default: 0] += 1
+        return Self.stableAfter == nil
+    }
     /// How long a new list waits for the model; tests shorten it.
     var rankingWindow = ChineseCandidateRanking.window
     private var chineseModelEnabled = true
@@ -1820,6 +1838,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let (order, placement, mixed, stitched) = arrange(round, scores: scores)
         guard order != self.order || placement != mixedPlacement || mixed.map(\.genuine) != self.mixed.map(\.genuine)
         else { return }
+        guard allowsLateUpdate("refine") else { return }
         if order.first != self.order.first || stitched != stitchedLead {
             sentenceRequest?.cancel()
             sentenceRequest = nil
@@ -1830,7 +1849,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             collectCorrections()
         }
         (mixedPlacement, self.mixed, stitchedLead) = (placement, mixed, stitched)
-        show(round.candidates, order: order)
+        show(round.candidates, order: order, late: true)
         onCandidatesChange?()
     }
 
@@ -1845,7 +1864,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    private func show(_ candidates: [RimeCandidate], order: [Int], pauseUpdate: Bool = false) {
+    private func show(_ candidates: [RimeCandidate], order: [Int], pauseUpdate: Bool = false, late: Bool = false) {
+        if !pauseUpdate && !late { listShownAt = ProcessInfo.processInfo.systemUptime }
         generation += 1
         self.order = order
         shownCandidates = candidates
@@ -2744,6 +2764,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                   !blocklist.matches(phrase.genuine) else { return nil }
             return (item.spelling, phrase)
         }
+        guard !phrases.isEmpty, allowsLateUpdate("word") else { return }
         // Commoner words first; equal ones keep the order of their edits.
         wordCorrections = phrases.enumerated().sorted {
             $0.element.candidate.quality == $1.element.candidate.quality
@@ -2914,6 +2935,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                                                                           scores: scores, protected: protected, typed: typed,
                                                                           lexicon: typed == nil ? nil : ChinesePinyinLexicon.bundled)
                     else { return }
+                    guard self.allowsLateUpdate("sentence") else { return }
                     self.sentenceCorrection = (decision.option.spelling, decision.option.candidate)
                     // It was weighed against Rime's sentence: a generated
                     // sentence that took the lead meanwhile keeps it, rather
@@ -3134,6 +3156,7 @@ public final class ChineseInputSession: KeyboardInputSession {
               generatedCandidates.isEmpty else { return }
         generationRequest = nil
         guard let decision else { return }
+        if !decision.candidates.isEmpty, !allowsLateUpdate("generation") { return }
         trial?.extraIndex = decision.supplemented ? decision.candidates.indices.last : nil
         generatedCandidates = decision.candidates.map(\.text)
         generatedLeads = decision.leads && !sentenceLeads
