@@ -82,7 +82,37 @@ import Foundation
         }
         input.reset(preservingContext: false)
         precondition(input.shadowMenu(for: token) == nil)
-        print("PASS Rime menu snapshot, learning enabled =", learning)
+        let sandbox = user.appendingPathComponent("trial")
+        input.configureTrial(cache: true, spelling: true, corrections: true, resetID: "test",
+                             defaults: defaults, directory: sandbox, field: { "test" })
+        precondition(input.observesTrialCorrections == learning)
+        input.leftContextProvider = { "今天" }
+        for _ in 0..<6 {
+            _ = input.type("nh")
+            for _ in 0..<1500 {
+                if input.candidatesAreCurrent && !input.candidatePresentations.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            _ = input.space()
+            for _ in 0..<1500 {
+                if !input.isComposing && input.candidatesAreCurrent { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            input.finishLearningFeedback()
+        }
+        precondition((defaults.data(forKey: "m8.active.forms.v1") != nil) == learning)
+        let trial = ChineseActiveTrial(options: .init(cache: false, spelling: true, corrections: false, resetID: "test"),
+                                       defaults: defaults, directory: sandbox, field: { "test" })
+        let features = ChineseBehaviorFeatures(letters: "nh", preedit: "n h")!
+        let day = Date().timeIntervalSince1970 / 86400
+        precondition(trial.budget(features, day: day) == (learning ? .reusePool : .standard))
+        input.configureTrial(cache: false, spelling: false, corrections: false, resetID: "test",
+                             defaults: defaults, directory: sandbox, field: { "test" })
+        precondition(!input.observesTrialCorrections)
+        let reloaded = ChinesePersonalRankingCache(directory: sandbox, parameters: .init(capacity: .probation))
+        precondition((reloaded.entryCount > 0) == learning)
+        precondition(!FileManager.default.fileExists(atPath: sandbox.appendingPathComponent("ChinesePersonalRanking.json").path))
+        print("PASS Rime menu, active trial and rollback, learning enabled =", learning)
     }
 
     @MainActor static func main() async throws {

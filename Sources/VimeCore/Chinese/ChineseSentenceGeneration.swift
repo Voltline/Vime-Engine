@@ -372,6 +372,7 @@ nonisolated enum ChineseSentenceGeneration {
         leftContext: String,
         personalContext: String? = nil,
         personalInput: String? = nil,
+        cache: ChinesePersonalRankingCache = .shared,
         currentLead: String?,
         currentLeadDisplay: String? = nil,
         leadProtected: Bool,
@@ -437,7 +438,6 @@ nonisolated enum ChineseSentenceGeneration {
                         let members = allowed + scored
                         if !stop(), let lm = try? model.scores(context: context, candidates: members.map(\.text), cancelled: stop),
                            lm.count == members.count, !stop() {
-                            let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
                             let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let pool = zip(members, lm).map { member, score in
@@ -479,7 +479,6 @@ nonisolated enum ChineseSentenceGeneration {
 
                         if let allScores = try? model.scores(context: context, candidates: textsToScore, cancelled: stop),
                            allScores.count == textsToScore.count, !stop() {
-                            let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
                             let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let adjustedScores = zip(textsToScore, allScores).map { text, score in
@@ -613,6 +612,7 @@ nonisolated enum ChineseSentenceGeneration {
         leftContext: String,
         personalContext: String? = nil,
         personalInput: String? = nil,
+        cache: ChinesePersonalRankingCache = .shared,
         currentLead: String,
         currentLeadDisplay: String? = nil,
         leadProtected: Bool,
@@ -654,7 +654,6 @@ nonisolated enum ChineseSentenceGeneration {
                 if !searched.isEmpty,
                    let lm = try? model.scores(context: context, candidates: texts, cancelled: stop),
                    lm.count == texts.count, !stop() {
-                    let cache = ChinesePersonalRankingCache.shared
                     let prevText = personalContext ?? leftContext
                     let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? digits)
                     var scores: [String: Double] = [:]

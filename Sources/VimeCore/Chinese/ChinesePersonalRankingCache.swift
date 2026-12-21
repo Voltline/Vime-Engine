@@ -373,6 +373,18 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         }
     }
 
+    /// A trial cache belongs to a session. Retain it through the last write
+    /// even when the keyboard switches languages during the coalescing delay.
+    func flushOnHide() {
+        lock.lock()
+        defer { lock.unlock() }
+        pendingFlushWork?.cancel()
+        pendingFlushWork = nil
+        guard let snapshot = makeArchiveSnapshotLocked() else { return }
+        dirty = false
+        ioQueue.async { self.writeArchiveToDisk(snapshot) }
+    }
+
     /// Forces any pending coalesced write to disk immediately (used in tests and lifecycle hooks).
     func flushSynchronously() {
         lock.lock()

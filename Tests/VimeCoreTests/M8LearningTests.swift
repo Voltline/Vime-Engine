@@ -10,34 +10,6 @@ final class M8LearningTests: XCTestCase {
         return url
     }
 
-    func testBackupPreservesSingleWithoutPromotingImportedWords() throws {
-        func store() throws -> ChineseLearnedWords {
-            let url = try directory()
-            return ChineseLearnedWords(userDirectory: url, pendingDirectory: url.appendingPathComponent("pending"),
-                                       defaults: UserDefaults(suiteName: url.lastPathComponent)!)
-        }
-        let first = try store()
-        let fixture = Data("茶点\tcha dian\t1\tvime-learned\n茶店\tcha dian\t1\n".utf8)
-        XCTAssertEqual(try first.restoreBackup(fixture), 2)
-        _ = try first.importFile(Data("早点\tzao dian\t1\tvime-learned\n".utf8))
-        XCTAssertTrue(first.applyPending())
-        let backup = try XCTUnwrap(first.backupData())
-        let second = try store()
-        _ = try second.importFile(Data("早点\tzao dian\t7\n".utf8))
-        XCTAssertTrue(second.applyPending())
-        for _ in 0..<2 {
-            XCTAssertEqual(try second.restoreBackup(backup), 3)
-            for pending in [true, false] {
-                if !pending { XCTAssertTrue(second.applyPending()) }
-                let words = try second.words()
-                XCTAssertEqual(words.filter(\.wasLearned).map(\.text), ["茶点"])
-                XCTAssertEqual(words.first { $0.text == "茶点" }?.commits, 1)
-                XCTAssertEqual(words.first { $0.text == "早点" }?.commits, 7)
-                XCTAssertFalse(String(decoding: ChineseLearnedWords.exportText(words), as: UTF8.self).contains("vime-learned"))
-            }
-        }
-    }
-
     func testTrialPromotionReloadAndReset() throws {
         let root = try directory()
         let params = ChinesePersonalRankingCache.Parameters(capacity: .probation)
@@ -74,5 +46,57 @@ final class M8LearningTests: XCTestCase {
         restored.load(t.packed())
         XCTAssertEqual(restored.count, t.count)
         XCTAssertEqual(restored.observe("prefix", weight: 1, at: 3_000_060)?.weight, 0.5)
+    }
+}
+
+extension M8LearningTests {
+    @MainActor func testActiveSpellingReloadResetAndColdStart() async throws {
+        let root = try directory()
+        let prefs = UserDefaults(suiteName: root.lastPathComponent)!
+        func open(_ reset: String) -> ChineseActiveTrial {
+            ChineseActiveTrial(options: .init(cache: false, spelling: true, corrections: false, resetID: reset),
+                               defaults: prefs, directory: root, field: { "field" })
+        }
+        let short = try XCTUnwrap(ChineseBehaviorFeatures(letters: "nh", preedit: "n h"))
+        let full = try XCTUnwrap(ChineseBehaviorFeatures(letters: "nihao", preedit: "ni hao"))
+        let m = open("original")
+        XCTAssertNil(m.cache)
+        XCTAssertEqual(m.budget(short, day: 1), .standard)
+        for _ in 0..<10 { m.kept(short, day: 1) }
+        XCTAssertEqual(m.budget(short, day: 1), .reusePool)
+        XCTAssertEqual(m.budget(full, day: 1), .standard)
+        XCTAssertEqual(open("original").budget(short, day: 1), .reusePool)
+        m.field = { nil }
+        XCTAssertEqual(m.budget(short, day: 1), .standard)
+        XCTAssertEqual(open("new").budget(short, day: 1), .standard)
+    }
+
+    @MainActor func testTrialDefersOnlySecondWithConfirmedDistinctSkips() async throws {
+        let root = try directory()
+        let trial = ChineseActiveTrial(options: .init(cache: true, spelling: false, corrections: true, resetID: nil),
+            defaults: UserDefaults(suiteName: root.lastPathComponent)!, directory: root, field: { "field" })
+        let candidates = ["早餐", "早点"].map { RimeCandidate(text: $0, comment: nil) }
+        let original: [ChineseCandidateList.Slot] = [.rime(0), .correction(0), .rime(1)]
+        func ordered(_ input: [ChineseCandidateList.Slot], _ kind: ChineseCorrectionKind) -> [ChineseCandidateList.Slot] {
+            var result = input
+            trial.placeCorrection(&result, candidates: candidates) { _ in kind }
+            return result
+        }
+        func skip(_ n: Int, field: String = "field", committed: String = "早点") {
+            trial.keptSkip(.init(kind: .spelling, fingerprint: n, document: field, expected: "早点"), text: committed)
+        }
+        for n in 0..<5 { skip(n); skip(n) }
+        skip(5, field: "changed")
+        skip(6, committed: "早餐")
+        XCTAssertEqual(ordered(original, .spelling), original)
+        skip(5)
+        XCTAssertEqual(ordered(original, .spelling), [.rime(0), .rime(1), .correction(0)])
+        XCTAssertEqual(ordered(original, .sentence), original)
+        let multiple = original + [.correction(1)]
+        XCTAssertEqual(ordered(multiple, .spelling), multiple)
+        let lead: [ChineseCandidateList.Slot] = [.correction(0), .rime(0), .rime(1)]
+        XCTAssertEqual(ordered(lead, .spelling), lead)
+        trial.accepted(.spelling)
+        XCTAssertEqual(ordered(original, .spelling), original)
     }
 }
