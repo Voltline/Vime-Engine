@@ -230,6 +230,7 @@ public enum ChineseEvaluation {
                 }
                 session.lateUpdates = [:]
                 for letter in keys { _ = session.type(String(letter)); settle(0.0) }
+                let typing = session.lateUpdates
                 session.lateUpdates = [:]
                 settle(1.0)
                 let late = session.lateUpdates
@@ -245,6 +246,7 @@ public enum ChineseEvaluation {
                     "variant": variant.name, "prod": shown, "gen": Array(generated), "genMs": genMs, "reinjected": reinjected]
                 if !origin.isEmpty { line["origin"] = origin }
                 if !late.isEmpty { line["late"] = late }
+                if !typing.isEmpty { line["lateTyping"] = typing }
                 if recordsPool { line["pool"] = { poolLock.lock(); defer { poolLock.unlock() }; return lastPool }() }
                 try write(line)
             }

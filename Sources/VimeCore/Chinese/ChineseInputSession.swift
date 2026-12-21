@@ -135,6 +135,8 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var correctionInput = ""
     private var correctionRequest: ChineseCandidateRanking.Request?
     static let correctionDelay = 0.08
+    /// The wait before corrections and generation start (eval knob).
+    static var pauseDelay: TimeInterval { EvalKnobs.value("zh.pauseDelayMs", default: correctionDelay * 1000) / 1000 }
     /// The model's sentence correction (ChineseSentenceCorrection), first
     /// among `corrections` while it stands; it leads the list when it won clearly.
     private var sentenceRequest: ChineseCandidateRanking.Request?
@@ -190,8 +192,12 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Whether a late change from `source` may still alter the shown list.
     private func allowsLateUpdate(_ source: String) -> Bool {
         guard let shown = listShownAt,
-              ProcessInfo.processInfo.systemUptime - shown > (Self.stableAfter ?? 0.15) else { return true }
+              ProcessInfo.processInfo.systemUptime - shown > (Self.stableAfter ?? 0.15) else {
+            lateUpdates["changed", default: 0] += 1
+            return true
+        }
         lateUpdates[source, default: 0] += 1
+        if Self.stableAfter == nil { lateUpdates["changed", default: 0] += 1 }
         return Self.stableAfter == nil
     }
     /// How long a new list waits for the model; tests shorten it.
@@ -1692,6 +1698,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // Shown without the model in time: its scores may still come late.
         let goesLate = scores == nil && round.missedWindow && round.scores && !round.model.isCancelled
             && round.slots.count + (round.options?.count ?? 0) > 1
+        if round.missedWindow { lateUpdates["missedWindow", default: 0] += 1 }
         if goesLate {
             round.lookup.cancel()
             late = (round, sent)
@@ -2741,7 +2748,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let request = ChineseCandidateRanking.Request(deadline: .infinity)
         correctionRequest = request
         correctionInput = key
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.correctionRequest === request, !request.isCancelled else { return }
             let spellings = PinyinSpellingCorrection.spellings(for: input)
             guard !spellings.isEmpty else { self.correctionRequest = nil; return }
@@ -2826,7 +2833,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         sentenceInput = key
         let context = generationContext
         let text = covers ? literal?.genuine ?? "" : ""
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.sentenceRequest === request, !request.isCancelled else { return }
             JapaneseCandidateWorker.modelQueue.async {
                 let ranAt = KeyboardPerformance.start()
@@ -3106,7 +3113,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             return shownCandidates[index].genuine
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.generationRequest === request, !request.isCancelled,
                   self.openKey == key, self.sent == scheduledSent, self.round == nil,
                   self.traditional == scheduledTraditional else { return }
