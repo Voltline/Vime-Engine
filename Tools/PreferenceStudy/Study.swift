@@ -5,7 +5,10 @@ import Foundation
 /// loop and scenarios, with raw scores printed as JSON lines so that every
 /// policy is decided offline in study.py from one replay.
 ///
-/// Arguments: resources side split(old|fresh)
+/// Arguments: resources side split(old|fresh) [natural.tsv]
+/// With natural.tsv (natural.py output) only kind=natural rows are printed:
+/// each natural context of either word, on the frozen menu of both
+/// history profiles, with the current sentence as context.
 /// Rows:
 ///   kind=menu   one frozen-menu scenario step (history steps 0..3 included)
 ///   kind=cross  a cross-sentence test on the frozen menu (local history)
@@ -32,6 +35,14 @@ import Foundation
         _ = engine.sendAndWait(.setCandidateLimit(64))
         let dir = "Tools/PreferenceStudy/"
         let data = try String(contentsOfFile: dir + (fresh ? "fresh.txt" : "pairs.txt"), encoding: .utf8)
+        var natural: [String: [(word: String, left: String, id: String)]]? = nil
+        if CommandLine.arguments.count > 4 {
+            natural = [:]
+            for line in try String(contentsOfFile: CommandLine.arguments[4], encoding: .utf8).split(separator: "\n") {
+                let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+                natural![f[0], default: []].append((f[1], f[2], f[3]))
+            }
+        }
         var topics: [String: [String: String]] = [:]
         for line in try String(contentsOfFile: dir + "cross.txt", encoding: .utf8).split(separator: "\n") {
             let f = line.split(separator: "\t").map(String.init)
@@ -139,6 +150,7 @@ import Foundation
             let p = line.split(separator: " ").map(String.init)
             let keys = p[0], word = p[1 + 2 * side], other = p[3 - 2 * side]
             let same = p[2 + 2 * side], different = p[4 - 2 * side]
+            if let natural, natural[keys] == nil { continue }
             let first = engine.sendAndWait(.setInput(keys)).candidates
             // Public frequency: for a whole-input phrase Rime's quality is
             // exp(weight) - 1 + 1, the dictionary weight itself.
@@ -174,6 +186,27 @@ import Foundation
 
             for (profile, history) in [local, global].enumerated() {
                 let cache = ChinesePersonalRankingCache(directory: root.appendingPathComponent(UUID().uuidString))
+                if let contexts = natural?[keys] {
+                    for (index, before) in history.enumerated() {
+                        if index > 0 { cache.record(prevText: history[index - 1], committed: word, exclusionsActive: false) }
+                        var row = try evaluate(snapshots[index], before: before, keys: keys, word: word, other: other,
+                                               cache: cache, history: history)
+                        row.merge(base) { $1 }
+                        row.merge(["kind": "history", "profile": profile, "step": index, "before": before]) { $1 }
+                        emit(row)
+                    }
+                    cache.record(prevText: history[3], committed: word, exclusionsActive: false)
+                    for item in contexts {
+                        let before = VimeLanguageModel.sentenceContext(item.left)
+                        var row = try evaluate(snapshots[4], before: before, keys: keys, word: word, other: other,
+                                               cache: cache, history: history)
+                        row.merge(base) { $1 }
+                        row.merge(["kind": "natural", "profile": profile, "before": before,
+                                   "wanted": item.word, "sentence": item.id]) { $1 }
+                        emit(row)
+                    }
+                    continue
+                }
                 for (step, before) in (history + tests + [""]).enumerated() {
                     let menu = snapshots[min(step, history.count)]
                     var row = try evaluate(menu, before: before, keys: keys, word: word, other: other,

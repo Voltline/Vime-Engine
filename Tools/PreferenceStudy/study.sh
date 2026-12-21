@@ -24,4 +24,19 @@ bash -c 'args=(.build/out/Intermediates.noindex/VimeEngine.build/Debug/CRime-t.b
     xcrun clang++ @"${args[0]}" -mmacosx-version-min=14.0 Tools/PreferenceStudy/Weights.cpp .build/out/Products/Debug/CRime.o -o "$0/weights"' "$dest" 2>/dev/null
 cat Tools/PreferenceStudy/pairs.txt Tools/PreferenceStudy/fresh.txt | awk '{print $1, $2; print $1, $4}' \
     | "$dest/weights" "$VIME_RESOURCES/RimeData.bundle/vime_pinyin.table.bin" > "$dest/weights.tsv"
+# Optional natural contexts: TATOEBA=/path/to/cmn_sentences.tsv (the Tatoeba
+# per-language export, https://downloads.tatoeba.org/exports/per_language/cmn/).
+if [[ -n "${TATOEBA:-}" ]]; then
+    bash -c 'args=(.build/out/Intermediates.noindex/VimeEngine.build/Debug/CRime-t.build/Objects-normal/*/*common-args.resp)
+        xcrun clang++ @"${args[0]}" -mmacosx-version-min=14.0 -I Dependencies/VimeRime/Sources/CRime/include \
+            Tools/PreferenceStudy/Simplify.cpp .build/out/Products/Debug/CRime.o -o "$0/simplify"' "$dest" 2>/dev/null
+    "$dest/simplify" "$VIME_RESOURCES/RimeData.bundle" < "$TATOEBA" > "$dest/cmn_simplified.tsv"
+    python3 -I Tools/PreferenceStudy/natural.py "$dest/cmn_simplified.tsv" "$dest/natural.tsv"
+    for split in old fresh; do
+        for side in 0 1; do
+            "$dest/study" "$VIME_RESOURCES" "$side" "$split" "$dest/natural.tsv" > "$dest/natural-$split-$side.ndjson"
+        done
+    done
+fi
 [[ -f Tools/PreferenceStudy/study.py ]] && python3 Tools/PreferenceStudy/study.py "$dest" && python3 Tools/PreferenceStudy/weigh.py "$dest"
+if [[ -n "${TATOEBA:-}" ]]; then python3 Tools/PreferenceStudy/naturalweigh.py "$dest"; fi
