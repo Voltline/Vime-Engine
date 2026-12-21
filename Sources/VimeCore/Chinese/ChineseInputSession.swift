@@ -244,7 +244,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             if let baseline = ranking.baseline {
                 var chosen: Int?
                 if case .rime(let i) = slots[index] { chosen = i }
-                sample.compare(order, baseline: baseline, chosen: chosen, tap: tap)
+                sample.compare(swap?.before ?? order, baseline: baseline, chosen: chosen, tap: tap)
             }
         }
         if trial.options.spelling, scheduledSearchBudget == .reusePool {
