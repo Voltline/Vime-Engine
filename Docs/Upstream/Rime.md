@@ -36,3 +36,9 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 - C 桥和光标位于 [Bridge.cc](../../Dependencies/VimeRime/Sources/CRime/Bridge.cc) 与 include/VimeRime.h。会话、纠错、个性化和模型排序见 [Chinese](../../Sources/VimeCore/Chinese)。分段选词、音节锁定和中间编辑需走宿主回放。
 - 方案在 [Schema](../../Dependencies/VimeRime/Schema)。词典、OpenCC、Boost 等有独立来源，不随 librime 游标自动更新。格式变化需验证现有资源、全新安装和已有用户词库副本；必要时同步 iOS 构建脚本与 Android 资源包。
 - 测试入口为 [CRimeTests](../../Dependencies/VimeRime/Tests/CRimeTests)、中文会话测试和 [M4 报告](../Research/M4Performance.md)。对优化记录开关模型的首批就绪、首选、有序前五、上屏及学习结果。
+
+### 备份与单次学习
+
+Bridge.cc 的内部备份在普通三列之外用 vime-learned 标记有学习时间的记录。恢复仍按 UserDbImporter 合并次数，保留本地已有时间，仅在缺少时间时补最小正值，避免 MarkImported 将仅学习一次的词当成未使用过的导入词。普通文本导出仍为三列，普通导入不接受来源标记。旧备份无法区别两类单次记录，沿用原有处理。该格式不重建动态词频或原始时间。
+
+上游修改 TableDb、UserDbImporter 或 MarkImported 时，复跑 ChineseLearnedProvenanceTests 并单独启动 RimeImportedWordTests。核对普通导入、单次学习、重复恢复及更高的本地次数。

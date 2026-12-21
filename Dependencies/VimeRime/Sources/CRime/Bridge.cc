@@ -724,14 +724,20 @@ char *vime_rime_schema_opencc_config(VimeRimeSession session, const char *name_s
 
 void vime_rime_string_free(char *text) { std::free(text); }
 
-int32_t vime_rime_userdb_export(const char *database, const char *name, const char *text) {
+static int32_t exportWords(const char *database, const char *name, const char *text, bool backup) {
     if (!database || !name || !text) return -1;
     try {
         rime::UserDbWrapper<rime::LevelDb> db{rime::path(database), name};
         if (!db.OpenReadOnly()) return -1;
         int32_t count = -1;
         if (rime::UserDbHelper(&db).IsUserDb()) {
-            rime::TsvWriter writer(rime::path(text), rime::TableDb::format.formatter);
+            rime::TsvWriter writer(rime::path(text), [backup](const std::string& key,
+                    const std::string& value, rime::Tsv* row) {
+                if (!rime::TableDb::format.formatter(key, value, row)) return false;
+                if (backup && rime::UserDbValue(value).tick > 0)
+                    row->push_back("vime-learned");
+                return true;
+            });
             writer.file_description = "Rime user dictionary export";
             rime::DbSource source(&db);
             count = writer << source;
@@ -743,20 +749,81 @@ int32_t vime_rime_userdb_export(const char *database, const char *name, const ch
     }
 }
 
-int32_t vime_rime_userdb_import(const char *database, const char *name, const char *text) {
+int32_t vime_rime_userdb_export(const char *database, const char *name, const char *text) {
+    return exportWords(database, name, text, false);
+}
+
+int32_t vime_rime_userdb_backup(const char *database, const char *name, const char *text) {
+    return exportWords(database, name, text, true);
+}
+
+class BackupImporter final : public rime::UserDbImporter {
+public:
+    using UserDbImporter::UserDbImporter;
+    bool failed = false;
+    bool Put(const std::string& key, const std::string& value) override {
+        // TsvReader continues after a failed write. Keep the pending batch
+        // for idempotent retry rather than reporting partial success.
+        if (failed || !UserDbImporter::Put(key, value) ||
+            (rime::UserDbValue(value).tick && !restoreProvenance(key))) {
+            failed = true;
+            return false;
+        }
+        return true;
+    }
+
+private:
+    bool restoreProvenance(const std::string& key) {
+        std::string merged;
+        if (!db_->Fetch(key, &merged)) return false;
+        rime::UserDbValue word(merged);
+        if (word.tick || word.commits <= 0) return true;
+        // Preserve provenance without importing another database's clock.
+        word.tick = 1;
+        std::string tick;
+        if ((!db_->MetaFetch("/tick", &tick) || tick == "0") && !db_->MetaUpdate("/tick", "1"))
+            return false;
+        return db_->Update(key, word.Pack());
+    }
+};
+
+static int32_t importWords(const char *database, const char *name, const char *text, bool restore) {
     if (!database || !name || !text) return -1;
     try {
         rime::UserDbWrapper<rime::LevelDb> db{rime::path(database), name};
         if (!db.Open()) return -1;
         int32_t count = -1;
         if (rime::UserDbHelper(&db).IsUserDb()) {
-            rime::TsvReader reader(rime::path(text), rime::TableDb::format.parser);
-            rime::UserDbImporter importer(&db);
-            count = reader >> importer;
+            rime::TsvReader reader(rime::path(text), [restore](const rime::Tsv& row,
+                    std::string* key, std::string* value) {
+                if (!rime::TableDb::format.parser(row, key, value)) return false;
+                if (restore && row.size() == 4 && row[3] == "vime-learned") {
+                    rime::UserDbValue word(*value);
+                    if (word.commits > 0) word.tick = 1;
+                    *value = word.Pack();
+                }
+                return true;
+            });
+            if (restore) {
+                BackupImporter importer(&db);
+                count = reader >> importer;
+                if (importer.failed) count = -1;
+            } else {
+                rime::UserDbImporter importer(&db);
+                count = reader >> importer;
+            }
         }
         db.Close();
         return count;
     } catch (...) {
         return -1;
     }
+}
+
+int32_t vime_rime_userdb_import(const char *database, const char *name, const char *text) {
+    return importWords(database, name, text, false);
+}
+
+int32_t vime_rime_userdb_restore(const char *database, const char *name, const char *text) {
+    return importWords(database, name, text, true);
 }
