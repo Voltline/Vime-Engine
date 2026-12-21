@@ -54,6 +54,7 @@ class PhraseSyllabifier {
   virtual ~PhraseSyllabifier() = default;
 
   virtual Spans Syllabify(const Phrase* phrase) = 0;
+  virtual string CorrectionPath(const Phrase*) const { return {}; }
 };
 
 //
@@ -79,6 +80,9 @@ class Phrase : public Candidate {
   double weight() const { return entry_->weight; }
   void set_weight(double weight) { entry_->weight = weight; }
   // Vime: spelled through a correction rule, not as typed.
+  string correction_path() const {
+    return correction_ && syllabifier_ ? syllabifier_->CorrectionPath(this) : string();
+  }
   bool correction() const { return correction_; }
   void set_correction(bool correction) { correction_ = correction; }
   Code& code() const { return entry_->code; }

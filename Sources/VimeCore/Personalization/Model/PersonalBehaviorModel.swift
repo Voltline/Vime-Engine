@@ -311,12 +311,14 @@ public struct PersonalBehaviorModel: Equatable, Sendable {
                 )
 
                 // Map utility drop below public threshold into continuous suppression intent in [0, 1].
-                if personalUtility < config.publicMinUtility {
+                // A public decision below its own modeled threshold cannot be
+                // attributed to this user's feedback.
+                if pubUtility >= config.publicMinUtility && personalUtility < config.publicMinUtility {
                     let deficit = config.publicMinUtility - personalUtility
                     let scale = max(0.15, pubUtility - config.publicMinUtility + 0.30)
                     suppressionIntent = min(1.0, max(0.50, 0.50 + 0.50 * (deficit / scale)))
                     shouldSuppress = suppressionIntent >= config.suppressionDecisionThreshold
-                } else if personalUtility < pubUtility {
+                } else if pubUtility >= config.publicMinUtility && personalUtility < pubUtility {
                     let ratio = (pubUtility - personalUtility) / max(pubUtility - config.publicMinUtility, 0.05)
                     suppressionIntent = min(0.49, max(0.0, 0.49 * ratio))
                     shouldSuppress = false
@@ -373,6 +375,16 @@ public struct PersonalBehaviorModel: Equatable, Sendable {
             tracker.suppressedSinceProbe = 0
         }
         state.probeTrackers[correctionKind] = tracker
+    }
+
+    /// A kept composition is independent of suggestion exposure. Use the
+    /// same ordered undo journal, without updating any correction posterior.
+    @discardableResult
+    public mutating func recordSpellingCommit(eventID: UInt64, length: BehaviorInputLengthBucket,
+                                              form: BehaviorSpellingForm, day: Double) -> BehaviorUpdateResult {
+        recordFeedback(.init(eventID: eventID, correctionKind: .abbreviationExpansion,
+                             lengthBucket: length, spellingForm: form, slot: nil, wasExposed: false,
+                             publicCorrectProb: 0, outcome: .accepted, timestampDays: day))
     }
 
     /// Updates internal posteriors from an explicit post-interaction feedback event.
@@ -578,6 +590,7 @@ public struct PersonalBehaviorModel: Equatable, Sendable {
             touchedAny = true
 
         case .accepted, .explicitDismiss:
+            guard !event.wasExposed, event.slot == nil, event.outcome == .accepted else { return touchedAny }
             // Determine whether recent repeated retreats are active on this length bucket;
             // if so, dampen negative pull of silent full-pinyin commits on abbreviation forms
             // to prevent feedback-retreat loop poisoning.

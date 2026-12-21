@@ -6,6 +6,7 @@ public nonisolated struct ChineseLearnedWord: Identifiable, Hashable, Sendable {
     /// Syllables separated by spaces, as Rime keeps them.
     public var pinyin: String
     public var commits: Int
+    var wasLearned = false
     public var id: String { pinyin + "\t" + text }
 }
 
@@ -74,7 +75,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             // A lock file copied from the open database would keep the copy closed.
             try? files.removeItem(at: target.appendingPathComponent("LOCK"))
             let text = copy.appendingPathComponent("export.txt")
-            guard vime_rime_userdb_export(target.path, Self.dictionary, text.path) >= 0 else { throw Failure.unreadable }
+            guard vime_rime_userdb_backup(target.path, Self.dictionary, text.path) >= 0 else { throw Failure.unreadable }
             for word in Self.parse(try String(contentsOf: text, encoding: .utf8)) { words[word.id] = word }
         }
         for file in pendingFiles() {
@@ -82,7 +83,8 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             for word in Self.parse(text, allowingDeletions: true) {
                 if word.commits < 0 { words[word.id] = nil }
                 else { words[word.id] = ChineseLearnedWord(text: word.text, pinyin: word.pinyin,
-                                                          commits: max(word.commits, words[word.id]?.commits ?? 0)) }
+                                                          commits: max(word.commits, words[word.id]?.commits ?? 0),
+                                                          wasLearned: word.wasLearned || words[word.id]?.wasLearned == true) }
             }
         }
         return words.values.filter { $0.commits > 0 }
@@ -120,7 +122,9 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// Learned words in Rime's text export, for a settings backup; nil when none.
     public func backupData() throws -> Data? {
         let words = try words()
-        return words.isEmpty ? nil : Self.exportText(words)
+        return words.isEmpty ? nil : Data(("# Rime user dictionary export\n" + words.map {
+            "\($0.text)\t\($0.pinyin)\t\($0.commits)" + ($0.wasLearned ? "\tvime-learned" : "") + "\n"
+        }.joined()).utf8)
     }
 
     /// Whether a backup's text can be read; checks without changing anything.
@@ -132,10 +136,10 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     @discardableResult
     public func restoreBackup(_ data: Data) throws -> Int {
         guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidFile }
-        return try importText(text, allowingNone: true).added
+        return try importText(text, restoring: true).added
     }
 
-    private func importText(_ text: String, allowingNone: Bool = false) throws -> (added: Int, skipped: Int) {
+    private func importText(_ text: String, restoring: Bool = false) throws -> (added: Int, skipped: Int) {
         var lines = "", added = 0, skipped = 0
         let active = LearningExclusionPolicy.isActive()
         for line in text.split(whereSeparator: \.isNewline) {
@@ -144,10 +148,11 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             guard let word = Self.word(line, checkingPinyin: true), word.commits > 0, word.text.count <= 64,
                   LearningExclusionPolicy.allowsLearning(word.text, active: active)
             else { skipped += 1; continue }
-            lines += word.text + "\t" + word.pinyin + "\t" + String(min(word.commits, 1000)) + "\n"
+            lines += word.text + "\t" + word.pinyin + "\t" + String(min(word.commits, 1000))
+                + (restoring && word.wasLearned ? "\tvime-learned" : "") + "\n"
             added += 1
         }
-        guard allowingNone || (added > 0 || skipped == 0) && added + skipped > 0 else { throw Failure.invalidFile }
+        guard restoring || (added > 0 || skipped == 0) && added + skipped > 0 else { throw Failure.invalidFile }
         if added > 0 { try leave(lines) }
         return (added, skipped)
     }
@@ -203,7 +208,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: userDirectory, withIntermediateDirectories: true)
         for file in pendingFiles() {
             if shouldStop() { return false }
-            if vime_rime_userdb_import(database.path, Self.dictionary, file.path) >= 0 {
+            if vime_rime_userdb_restore(database.path, Self.dictionary, file.path) >= 0 {
                 try? FileManager.default.removeItem(at: file)
             }
         }
@@ -229,6 +234,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
                 : columns[1].split(separator: " ").map(String.init),
               !syllables.isEmpty else { return nil }
         let commits = columns.count >= 3 ? Int(columns[2].trimmingCharacters(in: .whitespaces)) ?? 1 : 1
-        return ChineseLearnedWord(text: text, pinyin: syllables.joined(separator: " "), commits: commits)
+        return ChineseLearnedWord(text: text, pinyin: syllables.joined(separator: " "), commits: commits,
+                                  wasLearned: columns.count == 4 && columns[3] == "vime-learned")
     }
 }

@@ -30,8 +30,9 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     private let engine: RimeEngine
+    private let injectedCache: ChinesePersonalRankingCache?
     private var learningCache: ChinesePersonalRankingCache? {
-        engine.permitsLearning ? .shared : nil
+        engine.permitsLearning ? (injectedCache ?? .shared) : nil
     }
     private let inbox = RimeResultInbox()
     private let sessionID = UUID()
@@ -167,9 +168,25 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// deleting it also takes back what Rime learned from it.
     private var commitIsForgettable = false
     /// Open pinyin input snapshot captured right before a candidate commit.
-    private var pendingCommitInput = ""
+    var spellingShadow: ChineseBehaviorShadow?
+    private var pendingSpelling: ChineseBehaviorFeatures?
+    private func captureSpelling(at index: Int) {
+        guard spellingShadow != nil, engine.permitsLearning, !english, !traditional,
+              !pendingCommitInput.isEmpty, slots.indices.contains(index) else { return }
+        switch slots[index] {
+        case .rime(let source):
+            guard shownCandidates.indices.contains(source), !shownCandidates[source].correction,
+                  !shownCandidates[source].completion else { return }
+        case .generated: break
+        default: return
+        }
+        pendingSpelling = behaviorFeatures
+    }
+    private var pendingCommitInput = "" {
+        didSet { pendingSpelling = nil }
+    }
     /// Tracks immediate backspaces after a commit to record negative feedback.
-    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int)?
+    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int, spelling: ChineseBehaviorFeatures?)?
     /// Opt-in profiling only (nil otherwise): when the latest key was typed,
     /// until its candidates show, and when the waiting for the model began.
     private var inputStartedAt: TimeInterval?
@@ -192,7 +209,9 @@ public final class ChineseInputSession: KeyboardInputSession {
     init(engine: RimeEngine, exclusions: LearningExclusionList = .shared,
          exclusionsApply: @escaping () -> Bool = { LearningExclusionPolicy.isActive() },
          blocklist: LearningExclusionList = PredictionBlocklist.shared,
-         userDictionary: ChineseUserDictionaryStore = ChineseUserDictionaryStore()) {
+         userDictionary: ChineseUserDictionaryStore = ChineseUserDictionaryStore(),
+         learningCache: ChinesePersonalRankingCache? = nil) {
+        injectedCache = learningCache
         self.engine = engine
         self.userDictionary = userDictionary
         self.exclusions = exclusions
@@ -551,6 +570,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             )
         }
         pendingCommitInput = chosenFull != nil ? inputSnapshot : ""
+        captureSpelling(at: token.index)
         switch slots[token.index] {
         case .phrase(let index): return choosePhrase(index)
         case .contact(let index): return chooseContact(index)
@@ -601,7 +621,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             case .rime(let source):
                 let corrected = shownCandidates[source].correction
                 items.append(.init(text: text, source: corrected ? .rimeRule : .rime,
-                                   rule: corrected ? .unknown : .none))
+                                   rule: corrected ? .unknown : .none, correctionPath: shownCandidates[source].correctionPath))
             case .correction:
                 let sentence = sentenceCorrection?.candidate.text == text
                 items.append(.init(text: text, source: sentence ? .sentenceCorrection : .wordCorrection,
@@ -659,6 +679,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard let undo = lastCommitUndo else { return }
         lastCommitUndo = nil
         if undo.deletes == 0 {
+            if let features = undo.spelling, engine.permitsLearning,
+               undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                spellingShadow?.keptSpelling(features, day: Date().timeIntervalSince1970 / 86400)
+            }
             learningCache?.clearPenalty(
                 prevText: undo.prevText,
                 input: undo.input,
@@ -708,6 +733,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // iOS system Cangjie: do not commit the raw ASCII letters.
         if isShapeCode && slots.isEmpty { return [] }
         pendingCommitInput = fullInputCandidateText(at: 0) != nil ? negativeFeedbackInputKey : ""
+        captureSpelling(at: 0)
         switch slots.first {
         case .phrase(let index)?: return choosePhrase(index)
         case .contact(let index)?: return chooseContact(index)
@@ -1142,6 +1168,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                 if !english {
                     let prevText = leftContextProvider?() ?? ""
                     let inputForCommit = pendingCommitInput
+                    let spelling = pendingSpelling
                     pendingCommitInput = ""
                     let trackUndo = !result.isComposing && !inputForCommit.isEmpty
                     learningCache?.record(
@@ -1155,7 +1182,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                     if trackUndo {
                         lastCommitUndo = (document: learningContextProvider?()?.document,
                                           prevText: prevText, input: inputForCommit, text: commit,
-                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0)
+                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling)
                     } else {
                         lastCommitUndo = nil
                     }
@@ -2657,6 +2684,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let prevText = leftContextProvider?() ?? ""
         let inputForCommit = negativeFeedbackInputKey
         let committed = open.chosen + text
+        let spelling = pendingSpelling
         let edits = commitInstead(text)
         if !english, !committed.isEmpty {
             let trackUndo = !inputForCommit.isEmpty
@@ -2671,7 +2699,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             if trackUndo {
                 lastCommitUndo = (document: learningContextProvider?()?.document,
                                   prevText: prevText, input: inputForCommit, text: committed,
-                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0)
+                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling)
             }
         }
         return edits

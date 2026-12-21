@@ -107,7 +107,15 @@ class ScriptSyllabifier : public PhraseSyllabifier {
   size_t BuildSyllableGraph(Prism& prism);
   string GetPreeditString(const Phrase& cand) const;
   string GetOriginalSpelling(const Phrase& cand) const;
-  bool IsCorrection(const Code& code, size_t code_length) const;
+  bool IsCorrection(const Code& code, size_t code_length,
+                    string* trace = nullptr) const;
+  string CorrectionPath(const Phrase* phrase) const override {
+    string trace;
+    if (phrase->end() < start_ ||
+        !IsCorrection(phrase->code(), phrase->end() - start_, &trace))
+      return {};
+    return trace;
+  }
 
   const SyllableGraph& syllable_graph() const { return syllable_graph_; }
 
@@ -435,7 +443,8 @@ size_t ScriptSyllabifier::BuildSyllableGraph(Prism& prism) {
 }
 
 bool ScriptSyllabifier::IsCorrection(const Code& code,
-                                     size_t code_length) const {
+                                     size_t code_length, string* trace) const {
+  vector<size_t> checkpoints;
   vector<bool> path_attributes;
   path_attributes.reserve(8);
 
@@ -445,6 +454,8 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
       [&](SyllabifyTask* task, size_t depth, size_t current_pos,
           size_t next_pos) {
         auto id = task->code[depth];
+        if (trace)
+          checkpoints.push_back(trace->size());
 
         auto start_iter = syllable_graph_.edges.find(current_pos);
         if (start_iter != syllable_graph_.edges.end()) {
@@ -452,7 +463,16 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
           if (end_iter != start_iter->second.end()) {
             auto prop_iter = end_iter->second.find(id);
             if (prop_iter != end_iter->second.end()) {
-              path_attributes.push_back(prop_iter->second.is_correction);
+              const auto& props = prop_iter->second;
+              if (trace && props.is_correction) {
+                // Offsets are in the session input, not the displayed preedit.
+                *trace += std::to_string(start_ + current_pos) + ":" +
+                          std::to_string(start_ + next_pos) + ":" +
+                          std::to_string(id) + ":" +
+                          std::to_string(static_cast<int>(props.type)) +
+                          (props.from_corrector ? ":1;" : ":0;");
+              }
+              path_attributes.push_back(props.is_correction);
               return;
             }
           }
@@ -461,7 +481,13 @@ bool ScriptSyllabifier::IsCorrection(const Code& code,
         path_attributes.push_back(false);
       },
       // pop
-      [&](SyllabifyTask* task, size_t depth) { path_attributes.pop_back(); }};
+      [&](SyllabifyTask* task, size_t depth) {
+        if (trace) {
+          trace->resize(checkpoints.back());
+          checkpoints.pop_back();
+        }
+        path_attributes.pop_back();
+      }};
 
   if (syllabify_dfs(&task, 0, 0)) {
     for (bool is_correction : path_attributes) {

@@ -15,6 +15,15 @@ import Foundation
     private var menu: Menu?
     private var accepted: (id: UInt64, context: BehaviorPredictionContext)?
     private(set) var model: PersonalBehaviorModel
+    private var nextCommitID = UInt64.max
+    func keptSpelling(_ features: ChineseBehaviorFeatures, day: Double) {
+        guard features.syllableCount > 0 else { return }
+        let form: BehaviorSpellingForm = features.fullSyllables ? .fullPinyin :
+            (features.initialsOnly ? .abbreviated : .mixedPinyin)
+        model.recordSpellingCommit(eventID: nextCommitID, length: .from(syllableCount: features.syllableCount),
+                                   form: form, day: day)
+        nextCommitID &-= 1
+    }
     var aggregates: FeedbackAggregates { learner.aggregates }
 
     init(snapshot: FeedbackSnapshot? = nil) throws {

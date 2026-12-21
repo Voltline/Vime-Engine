@@ -17,6 +17,8 @@ final class RimeImportedWordTests: XCTestCase {
             .write(to: text)
         let database = user.appendingPathComponent("vime_pinyin.userdb")
         precondition(vime_rime_userdb_import(database.path, "vime_pinyin", text.path) == 6)
+        try! Data("茶点\tcha dian\t1\tvime-learned\n茶店\tcha dian\t1\n".utf8).write(to: text)
+        precondition(vime_rime_userdb_restore(database.path, "vime_pinyin", text.path) == 2)
         precondition(vime_rime_start(RimeSmokeTests.data.path, user.path))
     }
 
@@ -36,6 +38,12 @@ final class RimeImportedWordTests: XCTestCase {
         return (0..<Int(raw.candidateCount)).map {
             (String(cString: raw.candidates[$0].text), raw.candidates[$0].userPhrase)
         }
+    }
+
+    func testRestoredSingleKeepsLearnedStatus() throws {
+        let menu = candidates("chadian")
+        XCTAssertTrue(try XCTUnwrap(menu.first { $0.text == "茶点" }).userPhrase)
+        XCTAssertFalse(try XCTUnwrap(menu.first { $0.text == "茶店" }).userPhrase)
     }
 
     func testImportedWordsFollowEverydayWords() throws {

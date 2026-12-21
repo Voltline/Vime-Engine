@@ -1,5 +1,5 @@
 import Foundation
-@testable import VimeCore
+@_spi(M8Survey) @testable import VimeCore
 
 /// A synthetic, single-suggestion fixture. These features belong only to
 /// the fixture. Live q and displaced mass require calibration.
@@ -11,7 +11,9 @@ import Foundation
         let defaults = UserDefaults(suiteName: id)!
         let engine = RimeEngine(data: data, userDirectory: user,
             resetRequests: KeyboardLearningResetRequests(defaults: defaults), permitsLearning: learning)
-        let input = ChineseInputSession(engine: engine)
+        let input = ChineseInputSession(engine: engine, learningCache: .init(directory: nil))
+        let history = try ChineseBehaviorShadow()
+        input.spellingShadow = history
         input.leftContextProvider = { "" }
         input.setChineseLanguageModel(false)
         _ = input.type("zaocan")
@@ -35,6 +37,49 @@ import Foundation
             precondition(input.shadowMenu(for: token) == nil)
         }
         precondition(input.candidatePresentations.map(\.text) == before)
+        _ = input.space()
+        for _ in 0..<1500 {
+            if !input.isComposing && input.candidatesAreCurrent { break }
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        input.finishLearningFeedback()
+        precondition(history.model.snapshot.formUsageByLength.isEmpty == !learning, "kept space commit")
+        precondition(history.model.snapshot.acceptanceByKind.isEmpty)
+        let kept = history.model.snapshot
+        for undo in [true, false] {
+            _ = input.type("zaocan")
+            for _ in 0..<1500 {
+                if input.candidatesAreCurrent && !input.candidatePresentations.isEmpty { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            let next = input.candidatePresentations.first!.selectionToken!
+            _ = input.chooseCandidate(next)
+            for _ in 0..<1500 {
+                if !input.isComposing && input.candidatesAreCurrent { break }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            if undo { input.noteDeletedBackward(count: 2) }
+            input.finishLearningFeedback()
+            precondition((history.model.snapshot == kept) == (undo || !learning), "tap/undo isolation")
+        }
+        if learning {
+            for (keys, form) in [("nh", BehaviorSpellingForm.abbreviated), ("nihaosj", .mixedPinyin)] {
+                _ = input.type(keys)
+                for _ in 0..<1500 {
+                    if input.candidatesAreCurrent && !input.candidatePresentations.isEmpty { break }
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+                _ = input.space()
+                for _ in 0..<1500 {
+                    if !input.isComposing && input.candidatesAreCurrent { break }
+                    try await Task.sleep(for: .milliseconds(2))
+                }
+                input.finishLearningFeedback()
+                precondition(history.model.snapshot.formUsageByLength.values.contains { ($0[form]?.longPos ?? 0) > 0 },
+                             "missing spelling form")
+            }
+            precondition(history.model.snapshot.acceptanceByKind.isEmpty)
+        }
         input.reset(preservingContext: false)
         precondition(input.shadowMenu(for: token) == nil)
         print("PASS Rime menu snapshot, learning enabled =", learning)

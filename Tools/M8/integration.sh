@@ -8,6 +8,12 @@ for name in CVimeABI CRime CSentencePiece _NumericsShims; do
         if [[ -f "$map" ]]; then flags+=(-Xcc "-fmodule-map-file=$PWD/$map"); fi
     done
 done
+if [[ "${1:-}" == "--aging" ]]; then
+    swiftc -O -parse-as-library -module-cache-path "$dest/modules" -I "$out" "${flags[@]}" Tools/M8/AgingProbe.swift "$out"/*.o -lc++ -o "$dest/probe"
+    "$dest/probe"
+    if [[ -n "${VIME_RIME_DATA:-}" ]]; then "$dest/probe" "$VIME_RIME_DATA"; fi
+    exit 0
+fi
 swiftc -O -parse-as-library -module-cache-path "$dest/modules" -I "$out" "${flags[@]}" Tools/M8/{Integration,ModelAdapter}.swift "$out"/*.o -lc++ -o "$dest/check"
 "$dest/check"
 if [[ -n "${VIME_RIME_DATA:-}" ]]; then

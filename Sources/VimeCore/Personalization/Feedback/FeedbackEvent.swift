@@ -65,8 +65,11 @@ public struct FeedbackListItem: Sendable, Equatable {
     public var source: FeedbackSource
     public var rule: FeedbackRule
     public var coversInput: Bool
+    /// Ephemeral Rime edge identifiers. Never part of a persisted label.
+    public var correctionPath: String?
 
-    public init(text: String, source: FeedbackSource, rule: FeedbackRule = .none, coversInput: Bool = true) {
+    public init(text: String, source: FeedbackSource, rule: FeedbackRule = .none, coversInput: Bool = true, correctionPath: String? = nil) {
+        self.correctionPath = correctionPath
         self.text = text
         self.source = source
         self.rule = rule

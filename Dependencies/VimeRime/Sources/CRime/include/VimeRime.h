@@ -164,12 +164,20 @@ char *vime_rime_opencc_convert(const char *config, const char *text);
 /// "s2t.json" or "s2twp.json"; NULL `name_space` reads "simplifier"), or NULL
 /// when unavailable. Free with vime_rime_string_free.
 char *vime_rime_schema_opencc_config(VimeRimeSession session, const char *name_space);
+/// Already materialized menu entries only. Each corrected edge is
+/// start:end:dictionarySyllableID:spellingType:source; (byte offsets, end exclusive).
+/// Source 0 = spelling graph rule, 1 = runtime corrector.
+/// Free with vime_rime_string_free. NULL if unavailable.
+char *vime_rime_correction_path(VimeRimeSession session, int32_t index);
 void vime_rime_string_free(char *text);
 
 /// Writes the entries of the user dictionary database at `database` (a
 /// `.userdb` folder named `name`) as Rime's text export, one
 /// "phrase<TAB>code<TAB>commits" line each; the number written, or -1. The
 /// database must not be open elsewhere: read a copy of one in use.
+// Internal backup format preserves learned provenance in an optional column.
+int32_t vime_rime_userdb_backup(const char *database, const char *name, const char *text);
+int32_t vime_rime_userdb_restore(const char *database, const char *name, const char *text);
 int32_t vime_rime_userdb_export(const char *database, const char *name, const char *text);
 /// Merges such a text file into the database, creating it if needed: a
 /// positive count adds a phrase or raises it, a negative one deletes it. The

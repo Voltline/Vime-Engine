@@ -162,6 +162,7 @@ int Syllabifier::BuildSyllableGraph(const string& input,
             if (corrector_ && exact_match_syllables.find(m.value) ==
                                   exact_match_syllables.end()) {
               props.is_correction = true;
+              props.from_corrector = true;
               props.credibility = kCorrectionCredibility;
             }
             // Vime: never throw away the last letter typed.

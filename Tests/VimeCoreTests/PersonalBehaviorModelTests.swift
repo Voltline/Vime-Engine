@@ -4,6 +4,27 @@ import XCTest
 
 final class PersonalBehaviorModelTests: XCTestCase {
 
+    func testAcceptingUsersKeepPublicBackSlotsAndSeparateFormHistory() {
+        var m = PersonalBehaviorModel()
+        for i in 0..<80 {
+            m.recordFeedback(.init(eventID: UInt64(i), correctionKind: .fuzzyPinyin, lengthBucket: .medium,
+                spellingForm: .mixedPinyin, slot: .second, wasExposed: true,
+                publicCorrectProb: 0.3, outcome: .accepted, timestampDays: Double(i)))
+        }
+        for (q, d) in [(0.3, 0.2), (0.5, 0.4), (0.8, 0.1)] {
+            let prediction = m.predict(for: makeContext(q: q, displacedMass: d, day: 80))
+            XCTAssertFalse(prediction.shouldSuppressBackSlot)
+            XCTAssertEqual(prediction.backSlotSuppressionIntent, 0)
+        }
+        XCTAssertTrue(m.snapshot.formUsageByLength.isEmpty)
+        let before = m.snapshot
+        XCTAssertEqual(m.recordSpellingCommit(eventID: 101, length: .long, form: .abbreviated, day: 81), .applied)
+        XCTAssertEqual(m.snapshot.acceptanceByKind, before.acceptanceByKind)
+        XCTAssertNotNil(m.snapshot.formUsageByLength[.long]?[.abbreviated])
+        _ = m.undo(eventID: 101)
+        XCTAssertEqual(m.snapshot, before)
+    }
+
     // Deterministic lightweight PRNG so all synthetic simulations are 100% reproducible across platforms.
     private struct SplitMix64 {
         private var state: UInt64
@@ -193,6 +214,10 @@ final class PersonalBehaviorModelTests: XCTestCase {
                 publicCorrectProb: 0.70, outcome: .accepted, timestampDays: Double(day) * 0.5 + 0.2
             ))
             eid += 1
+            model.recordSpellingCommit(eventID: eid, length: .short, form: .fullPinyin, day: Double(day) * 0.5 + 0.2)
+            eid += 1
+            model.recordSpellingCommit(eventID: eid, length: .long, form: .abbreviated, day: Double(day) * 0.5 + 0.2)
+            eid += 1
         }
 
         let spellPred = model.predict(for: makeContext(kind: .spellingEdit, length: .short, form: .fullPinyin, q: 0.65, day: 11.0))
@@ -299,6 +324,8 @@ final class PersonalBehaviorModelTests: XCTestCase {
                     publicCorrectProb: 0.72, outcome: outcome, timestampDays: day
                 ))
                 eid += 1
+                m.recordSpellingCommit(eventID: eid, length: .long, form: longForm, day: day)
+                eid += 1
             }
             return m
         }
@@ -333,6 +360,8 @@ final class PersonalBehaviorModelTests: XCTestCase {
 
         // User initially uses abbreviated/mixed inputs on medium-length neutral phrases.
         for i in 0..<8 {
+            model.recordSpellingCommit(eventID: eid, length: .medium, form: .mixedPinyin, day: Double(i) * 0.5)
+            eid += 1
             model.recordFeedback(BehaviorFeedbackEvent(
                 eventID: eid, correctionKind: .abbreviationExpansion, lengthBucket: .medium,
                 spellingForm: .mixedPinyin, slot: .second, wasExposed: true,

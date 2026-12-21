@@ -53,7 +53,14 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         static let undoWindowSeconds: TimeInterval = 5.0
     }
 
+    // Research variants never read or overwrite the production archive.
+    enum Capacity: String, Sendable {
+        case standard, double, probation
+        var limit: Int { self == .standard ? Policy.maximumEntries : 2048 }
+    }
+
     struct Parameters: Equatable, Sendable {
+        var capacity: Capacity = .standard
         var minimumSelections: Int = Policy.minimumSelections
         var halfLife: TimeInterval = Policy.halfLife
         var priorMass: Double = Policy.priorMass
@@ -80,6 +87,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         var resetID: String?
         var entries: [Entry]
         var penalties: [Entry]?
+        var trials: Data?
     }
 
     public static let shared = ChinesePersonalRankingCache(directory: ChinesePersonalRankingCache.defaultDirectory())
@@ -89,6 +97,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private let fileURL: URL?
     private let parameters: Parameters
 
+    private var trials: SpellingTrials?
     private var loaded = false
     private var entriesByKey: [String: Entry] = [:]
     private var penaltiesByKey: [String: Entry] = [:]
@@ -98,7 +107,10 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private var pendingFlushWork: DispatchWorkItem?
 
     init(directory: URL?, parameters: Parameters = Parameters()) {
-        self.fileURL = directory?.appendingPathComponent("ChinesePersonalRanking.json")
+        let capacity = parameters.capacity
+        trials = capacity == .probation ? SpellingTrials() : nil
+        let name = capacity == .standard ? "ChinesePersonalRanking.json" : "M8-\(capacity.rawValue).plist"
+        self.fileURL = directory?.appendingPathComponent(name)
         self.parameters = parameters
     }
 
@@ -328,6 +340,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         lock.lock()
         ensureLoadedLocked()
         if lastResetID != resetID {
+            trials?.reset()
             entriesByKey.removeAll()
             penaltiesByKey.removeAll()
             totalEvidenceByContext.removeAll()
@@ -342,6 +355,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     func clear(resetID: String? = nil) {
         lock.lock()
         loaded = true
+        trials?.reset()
         entriesByKey.removeAll()
         penaltiesByKey.removeAll()
         totalEvidenceByContext.removeAll()
@@ -381,6 +395,13 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         let count = entriesByKey.count
         lock.unlock()
         return count
+    }
+
+    var trialCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return trials?.count ?? 0
     }
 
     var penaltyEntryCount: Int {
@@ -549,9 +570,15 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
             entriesByKey[key] = existing
             totalEvidenceByContext[ctxHash] = max(0, (totalEvidenceByContext[ctxHash] ?? 0) - prevEvidence) + newEvidence
         } else {
-            let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: weight, confirmations: 1, updatedAt: ts)
+            var evidence = weight
+            if trials != nil {
+                guard let first = trials?.observe(key, weight: weight, at: ts) else { return }
+                evidence += decayed(first.weight, elapsed: max(0, ts - first.at))
+            }
+            let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: evidence,
+                              confirmations: trials == nil ? 1 : 2, updatedAt: ts)
             entriesByKey[key] = entry
-            totalEvidenceByContext[ctxHash, default: 0] += weight
+            totalEvidenceByContext[ctxHash, default: 0] += evidence
         }
     }
 
@@ -572,8 +599,8 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     }
 
     private func pruneLocked(now ts: TimeInterval) {
-        guard entriesByKey.count > Policy.maximumEntries else { return }
-        entriesByKey = strongest(entriesByKey, keeping: Policy.maximumEntries, now: ts, halfLife: parameters.halfLife)
+        guard entriesByKey.count > parameters.capacity.limit else { return }
+        entriesByKey = strongest(entriesByKey, keeping: parameters.capacity.limit, now: ts, halfLife: parameters.halfLife)
         rebuildContextTotalsLocked()
     }
 
@@ -594,13 +621,17 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? Int, size <= Policy.maximumFileBytes,
               let data = try? Data(contentsOf: url),
-              let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+              let archive = parameters.capacity == .standard
+                ? try? JSONDecoder().decode(Archive.self, from: data)
+                : try? PropertyListDecoder().decode(Archive.self, from: data),
+              archive.version == (parameters.capacity == .standard ? 1 : 2) else {
             return
         }
         lastResetID = archive.resetID
         entriesByKey.removeAll(keepingCapacity: true)
         penaltiesByKey.removeAll(keepingCapacity: true)
-        for entry in archive.entries.prefix(Policy.maximumEntries) {
+        if let data = archive.trials { trials?.load(data) }
+        for entry in archive.entries.prefix(parameters.capacity.limit) {
             entriesByKey[compositeKey(ctxHash: entry.ctxHash, surface: entry.surface)] = entry
         }
         for entry in (archive.penalties ?? []).prefix(Policy.maximumPenaltyEntries) {
@@ -609,14 +640,19 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         rebuildContextTotalsLocked()
     }
 
-    private func makeArchiveSnapshotLocked() -> Archive? {
+    private struct Snapshot {
+        var archive: Archive
+        let trials: SpellingTrials?
+    }
+
+    private func makeArchiveSnapshotLocked() -> Snapshot? {
         guard dirty, fileURL != nil else { return nil }
-        return Archive(
-            version: 1,
+        return Snapshot(archive: Archive(
+            version: parameters.capacity == .standard ? 1 : 2,
             resetID: lastResetID,
             entries: Array(entriesByKey.values),
             penalties: penaltiesByKey.isEmpty ? nil : Array(penaltiesByKey.values)
-        )
+        ), trials: trials)
     }
 
     private func scheduleFlushLocked(immediate: Bool = false) {
@@ -641,10 +677,32 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         }
     }
 
-    private func writeArchiveToDisk(_ archive: Archive) {
+    private func writeArchiveToDisk(_ snapshot: Snapshot) {
+        let archive = snapshot.archive
         guard let url = fileURL else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if parameters.capacity != .standard {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            var copy = archive
+            copy.trials = snapshot.trials?.packed()
+            while let data = try? encoder.encode(copy) {
+                if data.count <= Policy.maximumFileBytes {
+                    try? data.write(to: url, options: .atomic)
+                    return
+                }
+                // Drop the least recent probation records before any confirmed entries.
+                if let records = copy.trials, !records.isEmpty {
+                    let trim = min(records.count, ((data.count - Policy.maximumFileBytes + 11) / 12) * 12)
+                    copy.trials = Data(records.dropLast(trim))
+                } else if !copy.entries.isEmpty {
+                    copy.entries.sort { $0.evidence > $1.evidence }
+                    copy.entries.removeLast(max(1, copy.entries.count / 8))
+                } else { return }
+            }
+            return
+        }
         guard let data = try? JSONEncoder().encode(archive), data.count <= Policy.maximumFileBytes else { return }
         try? data.write(to: url, options: .atomic)
     }

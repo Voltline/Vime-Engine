@@ -10,6 +10,8 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 
 | 上游位置 | Vime 保留的行为 | 验证重点 |
 |---|---|---|
+| algo/spelling.h、algo/syllabifier.cc、gear/script_translator.cc、gear/translator_commons.h | [M8 纠错来源](../M8/Aging.md) 按需重走同一次候选的音节图，区分拼写规则和运行时 corrector。来源位仅在内存生效 | 回溯时截断失败分支，核对已有菜单顺序、纠错边界和词典音节 ID。不得由追踪接口请求下一页 |
+| dict/user_dictionary.cc、dict/table_db.cc、dict/user_db.cc | Bridge.cc 的备份通道保留本地学习来源，遵守 MarkImported 对单次导入的处理 | 单独运行 RimeImportedWordTests，核对单次学习、普通词库、重复恢复和更高本地次数 |
 | translation.cc、translation.h | [译码候选单次查重](../Research/CandidatePipeline.md)，保留首次出现的顺序 | 首次推进时登记首项，之后用插入结果跳过重复项。核对脚本和表码译码器，过滤前的文字须保持稳定 |
 | gear/opencc.cc | 未整词命中时直接追加前缀转换结果，保留后续词典与整句回退 | 复测两套繁体方案、原文、候选顺序与上屏，见 RimeSmokeTests。转换后的同文合并仍由 Uniquifier 处理 |
 | gear/uniquifier.cc | [按位置索引同文候选](../Research/HomophoneExpansion.md)，保留首次匹配和原有合并逻辑 | Menu 只追加，已发布位置的文字须保持稳定。若引入重排、删除或原地改字，先失效索引。复测 T9Tests 的 8、384 项边界及深页上屏 |
