@@ -225,6 +225,16 @@ nonisolated final class VimeKVBatchLanguageModel {
     /// Bytes the own-cache buffers take.
     var bufferBytes: Int { 2 * Self.layers * rows * Self.heads * slots * Self.headDimension * 4 }
 
+    /// Lets a call the calling thread makes stop halfway once `cancelled`
+    /// says so, where the runtime can (Android's; Core ML finishes the call).
+    /// The call then throws. Background work sets this and clears it with nil
+    /// when done, so that the next key's ranking does not wait for it.
+    static func interruptCalls(when cancelled: (() -> Bool)?) {
+        #if os(Android)
+        MLPredictionInterruption.set(cancelled)
+        #endif
+    }
+
     // MARK: Whole sequences (`score`)
 
     /// Row tokens one `score` call may take: `rowTokenLimit`, or what a
@@ -761,7 +771,14 @@ nonisolated final class VimeKVBatchLanguageModel {
             let scores = try MLMultiArray(dataPointer: allowedLogits, shape: [NSNumber(value: count), NSNumber(value: allowed)],
                                           dataType: .float32, strides: [NSNumber(value: allowed), 1])
             options.outputBackings = ["logsumexp": sums, "allowed_logits": scores, "new_key": newKeys, "new_value": newValues]
-            if let output = try? model.prediction(from: features, options: options) { return output }
+            do {
+                return try model.prediction(from: features, options: options)
+            } catch {
+                #if os(Android)
+                // Stopped halfway, not refused.
+                if error is MLPredictionInterrupted { throw VimeLanguageModel.Failure.cancelled }
+                #endif
+            }
             allowedBackings = false
             for key in arrays.keys {
                 arrays[key]?.sums = nil
