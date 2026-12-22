@@ -86,6 +86,7 @@ nonisolated enum ChineseSentenceGeneration {
     }
 
     struct Decision: Equatable, Sendable {
+        /// The last candidate is there for `findsMore`.
         var supplemented = false
         let candidates: [Candidate]
         /// True when the generated sentence should take rank 1; false for rank 2+.
@@ -361,7 +362,9 @@ nonisolated enum ChineseSentenceGeneration {
             ))
         }
         guard !converted.isEmpty else { return nil }
-        return Decision(candidates: converted, leads: leads)
+        var result = Decision(candidates: converted, leads: leads)
+        result.supplemented = decision.supplemented && converted.last?.score == decision.candidates.last?.score
+        return result
     }
 
     /// Runs v2 task-mode generation on the model queue, weighs its ranked candidates
@@ -370,7 +373,7 @@ nonisolated enum ChineseSentenceGeneration {
     /// hopping back, and delivers a placement decision on the main queue.
     /// Never records keystroke fallback latency.
     static func generateAndWeigh(
-        budget: ChineseSearchBudget = .standard,
+        findsMore: Bool = false,
         keys: String,
         leftContext: String,
         personalContext: String? = nil,
@@ -475,8 +478,21 @@ nonisolated enum ChineseSentenceGeneration {
                                           cand.score - top.score >= tuning.secondaryMargin else { continue }
                                     picked.append(cand)
                                 }
+                                // A user who often types initials gets one more, by the
+                                // language model alone; every sentence is scored already.
+                                var supplemented = false
+                                if findsMore, !fullSyls, picked.count < maxShown, let best = ranked.compactMap(\.modelScore).max(),
+                                   let more = ranked.first(where: {
+                                       let text = $0.text
+                                       return text != currentLead && !picked.contains { $0.text == text }
+                                           && ($0.modelScore ?? -.infinity) - best >= secondaryMargin
+                                   }) {
+                                    picked.append(more)
+                                    supplemented = true
+                                }
                                 if !picked.isEmpty {
-                                    let raw = Decision(candidates: picked, leads: leads)
+                                    var raw = Decision(candidates: picked, leads: leads)
+                                    raw.supplemented = supplemented
                                     decision = transform == nil ? raw
                                         : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
                                                          transform: { convertedBySimplified[$0] })
@@ -498,16 +514,12 @@ nonisolated enum ChineseSentenceGeneration {
                 } else if
                    // Shuangpin keys: each piece one syllable whole (`wholePieces`).
                    let typed = ChinesePinyinKeys(keys, wholeSyllables: isFullSyllables(keys), wholePieces: wholePieces) {
-                    let active = !wholePieces && !typed.wholeSyllables && transform == nil && currentLead != nil
-                        ? budget : .standard
-                    var search = parameters
-                    if active == .rescoreTail { search.count = max(search.count, search.beam) }
                     if let parts = try? ChineseConstrainedGeneration.taskPromptParts(
                            context: context, keys: plainKeys(keys), tokenizer: generator.tokenizer),
                        let output = try? ChineseConstrainedGeneration.generateTask(
                            model: generator.model, vocabulary: generator.vocabulary, lexicon: generator.lexicon,
                            keys: typed, contextPrefix: parts.contextPrefix, keySuffix: parts.keySuffix,
-                           parameters: search, cancelled: stop) {
+                           parameters: parameters, cancelled: stop) {
                         var convertedBySimplified: [String: String] = [:]
                         let allowed: [ChineseConstrainedGeneration.Result]
                         if let transform {
@@ -551,24 +563,8 @@ nonisolated enum ChineseSentenceGeneration {
                                 let tolerated = tuning.toleranceGuard && PinyinSpellingCorrection.letterSpans(
                                     of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon) == nil
                                 poolObserver?(pool, currentLead, leadProtected || tolerated)
-                                var selected = decide(pool: pool, currentLead: currentLead,
+                                let selected = decide(pool: pool, currentLead: currentLead,
                                                       leadProtected: leadProtected || tolerated, fullSyllables: typed.wholeSyllables)
-                                if active != .standard, !stop(), (selected?.candidates.count ?? 0) < maxShown {
-                                    var reserve: [Pooled] = []
-                                    let tail = output.results.dropFirst(parameters.count).filter {
-                                        !seen.contains($0.text) && allows($0.text)
-                                    }
-                                    if !tail.isEmpty,
-                                       let scores = try? model.scores(context: context, candidates: tail.map(\.text), cancelled: stop) {
-                                        reserve = zip(tail, scores).map { item, score in
-                                            Pooled(text: item.text, task: item.score, model: score + adjustment(item.text),
-                                                   tokens: item.tokens.count, generated: true)
-                                        }
-                                    }
-                                    let originalCount = selected?.candidates.count ?? 0
-                                    selected = supplement(selected, pool: pool, reserve: reserve, lead: currentLead)
-                                    if (selected?.candidates.count ?? 0) > originalCount { selected?.supplemented = true }
-                                }
                                 if let raw = selected {
                                     decision = transform == nil ? raw
                                         : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,

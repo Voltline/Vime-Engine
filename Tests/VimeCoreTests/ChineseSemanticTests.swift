@@ -1,8 +1,8 @@
 import Foundation
 import XCTest
-@_spi(M8Survey) @testable import VimeCore
+@_spi(Personalization) @testable import VimeCore
 
-final class M8SemanticTests: XCTestCase {
+final class ChineseSemanticTests: XCTestCase {
     static let fingerprint = Data((0..<16).map(UInt8.init))
 
     private func directory() throws -> URL {
@@ -123,18 +123,18 @@ final class M8SemanticTests: XCTestCase {
         XCTAssertTrue(ChineseSemanticProfileStore.load(from: defaults, fingerprint: Data(count: 16), day: 3).isEmpty)
     }
 
-    @MainActor func testTrialLearnsOnceADayResetsWithLearningAndClearsAlone() throws {
+    @MainActor func testInterestLearnsOnceADayResetsWithLearningAndClearsAlone() throws {
         let root = try directory()
         let defaults = UserDefaults(suiteName: root.lastPathComponent)!
         let url = root.appendingPathComponent("t.bin")
         var rows = [String: [Float]]()
         for i in 0..<10 { rows["词语\(["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"][i])"] = Self.axis(i) }
         try Self.table(rows).write(to: url)
-        let saved = ChineseActiveTrial.tableProvider
-        ChineseActiveTrial.tableProvider = { ChineseSemanticTable(url: url, expected: Self.fingerprint) }
-        defer { ChineseActiveTrial.tableProvider = saved }
-        func open(_ reset: String, semantic: Bool = true) -> ChineseActiveTrial {
-            ChineseActiveTrial(options: .init(cache: false, spelling: false, corrections: false, semantic: semantic,
+        let saved = ChinesePersonalization.tableProvider
+        ChinesePersonalization.tableProvider = { ChineseSemanticTable(url: url, expected: Self.fingerprint) }
+        defer { ChinesePersonalization.tableProvider = saved }
+        func open(_ reset: String, semantic: Bool = true) -> ChinesePersonalization {
+            ChinesePersonalization(options: .init(spelling: false, corrections: false, semantic: semantic,
                                               resetID: reset,
                                               semanticClearID: defaults.string(forKey: ChineseInputSession.semanticClearKey)),
                                defaults: defaults, directory: root, field: { "field" })

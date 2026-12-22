@@ -92,8 +92,8 @@ nonisolated struct ChineseSemanticProfile: Codable, Equatable, Sendable {
     }
 }
 
-/// Where the profile lives: the keyboard's preference store, beside the other
-/// M8 trial state. Not part of settings backups; a learning reset or
+/// Where the profile lives: the keyboard's preference store, beside the
+/// other options' state. Not part of settings backups; a learning reset or
 /// `clear(in:)` removes it and nothing else.
 nonisolated enum ChineseSemanticProfileStore {
     static let key = "m8.semantic.profile.v1"

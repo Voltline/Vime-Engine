@@ -85,7 +85,7 @@ final class KeyboardSettingsBackupLearningTests: XCTestCase {
         try learn(old)
         let data = try make(old)
         _ = try restore(data, to: new)
-        XCTAssertEqual(try restore(data, to: new).learnedRecords, 1, "Chinese words are handed over again; the keyboard keeps the higher count")
+        XCTAssertEqual(try restore(data, to: new).learnedRecords, 0, "words still waiting for the keyboard are here already")
         XCTAssertEqual(CandidatePreferenceMemory(directory: new.preferenceDirectory).learnedConversions.first?.count, 2)
         XCTAssertEqual(KoreanPersonalLearningStore(directory: root.appendingPathComponent("new", isDirectory: true)).allWords().first?.count, 2)
         XCTAssertEqual(try new.learning.chinese.words().first?.commits, 3)

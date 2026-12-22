@@ -18,7 +18,6 @@ public nonisolated struct RimeCandidate: Sendable, Equatable {
     var quality = 0.0
     /// Spelled through one of Rime's correction rules, not the keys as typed.
     var correction = false
-    var correctionPath: String?
     var completion = false
     /// A nine-key word typed by its initials, shown at a fixed place.
     var initials = false
@@ -160,7 +159,6 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     private var queue: DispatchQueue { Self.queue }
     private let data: URL
     let permitsLearning: Bool
-    private let traceCorrections: Bool
     private let userDirectory: URL
     private let resetRequests: KeyboardLearningResetRequests
     /// Changes the app left for the learned words, merged before Rime opens them.
@@ -247,8 +245,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     }
 
     init(data: URL, userDirectory: URL, resetRequests: KeyboardLearningResetRequests = KeyboardLearningResetRequests(),
-         learnedWords: ChineseLearnedWords? = nil, permitsLearning: Bool = true, traceCorrections: Bool = false) {
-        self.traceCorrections = permitsLearning && traceCorrections
+         learnedWords: ChineseLearnedWords? = nil, permitsLearning: Bool = true) {
         self.permitsLearning = permitsLearning
         self.learnedWords = learnedWords
         self.data = data
@@ -439,8 +436,8 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     ///
     /// A lookup can take as long as converting the whole input from scratch
     /// (over 100 ms for long nine-key input), and a key arriving meanwhile
-    /// waits for it. `yieldsToTyping` lookups (corrections, which the next
-    /// key cancels anyway) start each spelling only once the typist pauses.
+    /// waits for it. `yieldsToTyping` lookups (nine-key corrections, which the
+    /// next key cancels anyway) start each spelling only once the typist pauses.
     func lookUp(_ spellings: [String], limit: Int, nineKey: Bool = false, yieldsToTyping: Bool = false,
                 isCancelled: @escaping @Sendable () -> Bool,
                 deliver: @escaping @Sendable ([(spelling: String, candidates: [RimeCandidate])]) -> Void) {
@@ -767,14 +764,6 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
 
     private func snapshot() -> RimeState {
         var (state, shown) = Self.snapshot(session, limit: limit)
-        if traceCorrections {
-            for i in state.candidates.indices where state.candidates[i].correction && shown.indices.contains(i) {
-                if let raw = vime_rime_correction_path(session, Int32(shown[i])) {
-                    state.candidates[i].correctionPath = String(cString: raw)
-                    vime_rime_string_free(raw)
-                }
-            }
-        }
         self.shown = shown
         split = nil
         abbreviations = nil

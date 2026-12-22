@@ -125,4 +125,81 @@ final class ChineseRankingHistoryTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: url), bytes)
         }
     }
+
+    func testOnlyANewResetReplacesADamagedArchive() throws {
+        let url = try archiveURL(), broken = Data("broken".utf8)
+        func open() -> Cache { Cache(directory: url.deletingLastPathComponent()) }
+        try broken.write(to: url)
+        // Which reset the file follows is unknown at first, so it stays.
+        for _ in 0..<2 {
+            let c = open()
+            c.applyResetIfNeeded(resetID: "first")
+            c.flushSynchronously()
+            XCTAssertEqual(try Data(contentsOf: url), broken)
+        }
+        let c = open()
+        c.applyResetIfNeeded(resetID: "second")
+        for _ in 0..<2 { c.record(prevText: "今天", committed: "读书", now: now, exclusionsActive: false) }
+        c.flushSynchronously()
+        let d = open()
+        d.applyResetIfNeeded(resetID: "second")
+        XCTAssertEqual(d.entryCount, 1)
+    }
+
+    func testTheFirstResetEverReplacesADamagedArchive() throws {
+        let url = try archiveURL()
+        let c = Cache(directory: url.deletingLastPathComponent())
+        c.applyResetIfNeeded(resetID: nil)
+        c.flushSynchronously()
+        try Data("broken".utf8).write(to: url)
+        let d = Cache(directory: url.deletingLastPathComponent())
+        d.applyResetIfNeeded(resetID: "first")
+        d.flushSynchronously()
+        XCTAssertNotEqual(try Data(contentsOf: url), Data("broken".utf8))
+    }
+
+    func testTrialMemoryJoinsOnceAndItsFileStays() throws {
+        let root = try archiveURL().deletingLastPathComponent()
+        // Records learned in a cache of its own, stored as the trial stored them.
+        let source = Cache(directory: root.appendingPathComponent("source"))
+        for _ in 0..<2 { source.record(prevText: "今天", committed: "读书", now: now, exclusionsActive: false) }
+        for _ in 0..<2 { source.record(prevText: "今天", committed: "跑步", now: now, exclusionsActive: false) }
+        source.record(prevText: "今天", committed: "喝茶", now: now, exclusionsActive: false)
+        source.recordNegative(prevText: "今天", input: "du", rejected: "毒树", now: now, exclusionsActive: false)
+        source.flushSynchronously()
+        var archive = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: root
+            .appendingPathComponent("source/ChinesePersonalRanking.json"))) as? [String: Any])
+        archive["version"] = 2
+        archive["resetID"] = "same"
+        archive["trials"] = Data(base64Encoded: try XCTUnwrap(archive.removeValue(forKey: "firstHits") as? String))
+        let file = root.appendingPathComponent("M8-probation.plist")
+        let bytes = try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0)
+        try bytes.write(to: file)
+
+        func open(_ name: String) -> Cache { Cache(directory: root.appendingPathComponent(name)) }
+        let c = open("main")
+        c.applyResetIfNeeded(resetID: "same")
+        for _ in 0..<2 { c.record(prevText: "今天", committed: "读书", now: now, exclusionsActive: false) }
+        let before = c.bonus(prevText: "今天", candidate: "读书", now: now)
+        c.adoptTrial(in: root, resetID: "same")
+        XCTAssertGreaterThan(c.bonus(prevText: "今天", candidate: "读书", now: now), before)
+        XCTAssertGreaterThan(c.bonus(prevText: "今天", candidate: "跑步", now: now), 0)
+        XCTAssertEqual(c.firstHitCount, 1)
+        XCTAssertEqual(c.penaltyEntryCount, source.penaltyEntryCount)
+        c.record(prevText: "今天", committed: "喝茶", now: now, exclusionsActive: false)
+        XCTAssertGreaterThan(c.bonus(prevText: "今天", candidate: "喝茶", now: now), 0, "a second choice confirms the first")
+        c.flushSynchronously()
+        let score = c.bonus(prevText: "今天", candidate: "读书", now: now)
+        let d = open("main")
+        d.adoptTrial(in: root, resetID: "same")
+        XCTAssertEqual(d.bonus(prevText: "今天", candidate: "读书", now: now), score, accuracy: 1e-9)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+        // Learning was reset after the trial: nothing comes back.
+        let e = open("reset")
+        e.applyResetIfNeeded(resetID: "later")
+        e.adoptTrial(in: root, resetID: "later")
+        XCTAssertEqual(e.entryCount, 0)
+        // Wait for their writes before the folder goes.
+        for cache in [c, d, e] { cache.flushSynchronously() }
+    }
 }

@@ -9,7 +9,7 @@ import Foundation
 /// show the same way, however and whenever they came in.
 nonisolated enum ChineseCandidateList {
     /// What a shown candidate is, as an index into its source.
-    enum Slot: Equatable, Sendable {
+    enum Slot: Hashable, Sendable {
         case rime(Int), correction(Int), generated(Int), phrase(Int), mixed(Int), special(Int), contact(Int), emoji(Int)
     }
 
@@ -42,6 +42,15 @@ nonisolated enum ChineseCandidateList {
             if !wasVisible(next[1]) { next.swapAt(1, 2) }
         default:
             break
+        }
+    }
+
+    /// Puts the words in `texts` back in front, in that order; the rest keep
+    /// their order after them. A word no longer listed is skipped.
+    static func hold(_ texts: [String], in slots: inout [Slot], text: (Slot) -> String) {
+        for held in texts.reversed() {
+            guard let index = slots.firstIndex(where: { text($0) == held }) else { continue }
+            slots.insert(slots.remove(at: index), at: 0)
         }
     }
 
