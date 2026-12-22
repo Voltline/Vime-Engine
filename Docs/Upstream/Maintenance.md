@@ -62,7 +62,7 @@ git -C "$repo" diff --stat "$start" "$end"
 ## 4. 验证并交付
 
 - 先对照旧版默认值和边界，再改变阈值、候选或纠错。特别核对原输入保留、误纠和简拼混拼。使用中性语料，交付前检查候选、联想、表情与报告。仅公开审核过的摘要。
-- 引擎运行 swift test --disable-automatic-resolution -j 4。按影响补充 VimeRime 子包测试、模型开关回放、词典兼容、iOS 和 Android 宿主验证。使用 iOS 模拟器必须通过 simlease。涉及性能时按 [M4](../Research/M4Performance.md) 记录同机对照和退化。资源格式变更用数据副本验证迁移、回退和损坏恢复。
+- 引擎运行 swift test --disable-automatic-resolution -j 4。按影响补充 VimeRime 子包测试、模型开关回放、词典兼容、iOS 和 Android 宿主验证。使用 iOS 模拟器必须通过 simlease。涉及性能时按[测量方法](../Research/Methods.md#比较两版引擎) 记录同机对照和退化。资源格式变更用数据副本验证迁移、回退和损坏恢复。
 - 将完整草稿另存为 Docs/Upstream/Reviews/日期-项目.md，保留起止注释及逐项表。补充上游与本地下游版本、模块结论、证据、未测项、延后清单和回滚路径。删除不必要的自动文件清单。未获得实现授权的改进留在建议中。
 
 在修改锁之前执行覆盖核验，report 指向已填写的正式文件。

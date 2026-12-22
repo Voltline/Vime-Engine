@@ -157,7 +157,7 @@ nonisolated enum ChineseCandidateRanking {
     /// than the model does with no context, in log probability, before a
     /// learned word Rime puts first gives way: (rival − learned) after the
     /// context, less the same with no context. Offline (Tools/PreferenceStudy,
-    /// Docs/Research/Studies/LearnedWordContext.md) 2 kept the learned word
+    /// Docs/Research/Personalization.md) 2 kept the learned word
     /// in 99% of natural contexts that wanted it and gave way in 66% of
     /// those that wanted its homophone.
     nonisolated(unsafe) static var learnedGuard = 2.0

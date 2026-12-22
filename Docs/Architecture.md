@@ -2,7 +2,7 @@
 
 [文档首页](README.md) · [宿主接入](Integration.md) · [会话接口](SessionABI.md)
 
-宿主发出按键后，会话可能先返回编辑，再异步发布候选。排查显示或选词问题时先确认输入代次、候选是否就绪、选中项对应的原始编号。本文以 [418e1e6](https://github.com/Voltline/Vime-Engine/tree/418e1e6) 的调用链为起点，后续迁移见[共享引擎记录](SharedEngine.md)。
+宿主发出按键后，会话可能先返回编辑，再异步发布候选。排查显示或选词问题时先确认输入代次、候选是否就绪、选中项对应的原始编号。两端如何合并到这个引擎，见[引擎的由来](History.md)。
 
 ## 从一次选词看各层职责
 
@@ -77,8 +77,8 @@ Rime 在进程内初始化，输入命令在串行队列执行。中文会话将
 1. `enqueue` 给命令分配顺序号，结果写入收件箱。`run` 可以同步等待命令，`settle` 用于需要等前序命令完成的操作。
 2. `receive` 按序消费当前代次的结果，收集每条 `commit`，最后将最新状态交给 `publish`。后台回调由 `deliver` 送出尚未同步取走的编辑。
 3. `publish` 处理用户选定的音节与 Rime 原始顺序的对应关系。显示文字、简化前的词形、整串覆盖、用户词、组句标记等信息会影响后续排序和选词。
-4. [ChineseCandidateRanking](../Sources/VimeCore/Chinese/ChineseCandidateRanking.swift) 对符合条件的完整候选做上下文重排。普通词的重排范围最多为前 8 项，用户学习词和部分转换受保护。组句采用单独的预算。另有[拼写纠错](../Sources/VimeCore/Chinese/PinyinSpellingCorrection.swift)、[整句纠错](../Sources/VimeCore/Chinese/ChineseSentenceCorrection.swift)和[受约束生成](../Sources/VimeCore/Chinese/ChineseConstrainedGeneration.swift)路径。
-5. 模型结果有时限。中文首轮默认等待窗口为 60 ms。当前输入仍有效时可以进行一次迟到重排，`lateWindow` 为 300 ms。排查首选变化时，要区分首屏顺序和稍后顺序。选词再根据会话保留的位置映射执行。
+4. [ChineseCandidateRanking](../Sources/VimeCore/Chinese/ChineseCandidateRanking.swift) 对符合条件的完整候选做上下文重排。普通词的重排范围最多为前 8 项，2–4 键短简拼为 16 项。排在首位的学习词只在语境明确偏向另一个词时让位，部分转换受保护。组句采用单独的预算。另有[拼写纠错](../Sources/VimeCore/Chinese/PinyinSpellingCorrection.swift)、[整句纠错](../Sources/VimeCore/Chinese/ChineseSentenceCorrection.swift)和[受约束生成](../Sources/VimeCore/Chinese/ChineseConstrainedGeneration.swift)路径。
+5. 模型结果有时限。中文首轮默认等待窗口为 60 ms。当前输入仍有效时可以进行一次迟到重排，`lateWindow` 为 300 ms。列表显示超过 `stableAfter`（默认 100 ms）后，迟到的评分、纠错和生成都不再改动它。排查首选变化时，要区分首屏顺序和稍后顺序。选词再根据会话保留的位置映射执行。
 
 提交后，`commitWord` 与 `commitCode` 可用于请求后续词。形码路径可按文字查找。续词和组合候选使用不同类别的选择令牌。简繁显示由方案和 OpenCC 参与处理，反查还涉及[中文再转换](../Sources/VimeCore/Chinese/ChineseReconversion.swift)与[拼音词表](../Sources/VimeCore/Chinese/ChinesePinyinLexicon.swift)。
 

@@ -4,7 +4,7 @@ import XCTest
 @testable import VimeCore
 
 /// Whole-sentence paths that the mixed dictionary list drops may reach the
-/// model (Docs/Research/Studies/JapaneseCandidateStudy.md), and learning one
+/// model (Docs/Research/Japanese.md), and learning one
 /// phrase must not cost a phrase that shares its reading.
 final class JapaneseSentencePoolTests: XCTestCase {
     typealias Engine = JapaneseCandidateEngine
