@@ -391,113 +391,211 @@ nonisolated enum ChineseSentenceGeneration {
             var decision: Decision?
             let stop = { request.isCancelled || storage.isSuspended }
             if !stop(), let model = storage.chineseModel, model.decodingMode == .task,
-               let generator = Storage.shared.generator(for: model),
-               // Input that reads as full syllables is searched as such, like
-               // Rime: no lone initials (xianzai never as xian z ai).
-               // Shuangpin keys: each piece one syllable whole (`wholePieces`).
-               let typed = ChinesePinyinKeys(keys, wholeSyllables: isFullSyllables(keys), wholePieces: wholePieces) {
+               let generator = Storage.shared.generator(for: model) {
                 let context = VimeLanguageModel.sentenceContext(leftContext)
-                let active = !wholePieces && !typed.wholeSyllables && transform == nil && currentLead != nil
-                    ? budget : .standard
-                var search = parameters
-                if active == .rescoreTail { search.count = max(search.count, search.beam) }
-                if let parts = try? ChineseConstrainedGeneration.taskPromptParts(
-                       context: context, keys: plainKeys(keys), tokenizer: generator.tokenizer),
-                   let output = try? ChineseConstrainedGeneration.generateTask(
-                       model: generator.model, vocabulary: generator.vocabulary, lexicon: generator.lexicon,
-                       keys: typed, contextPrefix: parts.contextPrefix, keySuffix: parts.keySuffix,
-                       parameters: search, cancelled: stop) {
-                    var convertedBySimplified: [String: String] = [:]
-                    let allowed: [ChineseConstrainedGeneration.Result]
-                    if let transform {
-                        allowed = output.results.filter { result in
-                            guard allows(result.text),
-                                  let converted = transform(result.text), !converted.isEmpty,
-                                  allows(converted) else { return false }
-                            convertedBySimplified[result.text] = converted
-                            return true
+                if !wholePieces,
+                   let decoder = Storage.shared.slidingDecoder(
+                       context: context,
+                       model: model,
+                       policy: ChineseConsensusSlidingDecoder.Policy.productionDefault(tokenizer: generator.tokenizer)
+                   ) {
+                    var extra: [String] = []
+                    if let currentLead, !currentLead.isEmpty {
+                        if decoder.committedText.isEmpty {
+                            extra.append(currentLead)
+                        } else if currentLead.hasPrefix(decoder.committedText) {
+                            let tail = String(currentLead.dropFirst(decoder.committedText.count))
+                            if !tail.isEmpty { extra.append(tail) }
                         }
-                    } else {
-                        allowed = output.results.prefix(parameters.count).filter { allows($0.text) }
                     }
-                    if !allowed.isEmpty, !stop(), tuning.unified, let currentLead,
-                       tuning.unifiedFullSyllables || !isFullSyllables(keys) {
-                        // Rime's candidates and the lead join the generated sentences.
-                        var seen = Set(allowed.map(\.text))
-                        let extras = ([currentLead] + rimeCandidates.prefix(tuning.rimePool)).filter { text in
-                            guard seen.insert(text).inserted else { return false }
-                            guard text != currentLead else { return true }
-                            guard allows(text) else { return false }
-                            if let transform {
-                                guard let converted = transform(text), !converted.isEmpty, allows(converted) else { return false }
-                                convertedBySimplified[text] = converted
+                    if let out = try? decoder.step(rawKeys: keys, extraRescoreTexts: extra, cancelled: stop), !stop() {
+                        var convertedBySimplified: [String: String] = [:]
+                        let allowed: [ChineseConsensusSlidingDecoder.Candidate]
+                        if let transform {
+                            allowed = out.candidates.filter { cand in
+                                guard allows(cand.fullText),
+                                      let converted = transform(cand.fullText), !converted.isEmpty,
+                                      allows(converted) else { return false }
+                                convertedBySimplified[cand.fullText] = converted
+                                return true
                             }
-                            return true
+                        } else {
+                            allowed = out.candidates.filter { allows($0.fullText) }
                         }
-                        let scored = taskScores(extras, prompt: parts.contextPrefix + parts.keySuffix,
-                                                generator: generator, cancelled: stop).compactMap { $0 }
-                        let members = allowed + scored
-                        if !stop(), let lm = try? model.scores(context: context, candidates: members.map(\.text), cancelled: stop),
-                           lm.count == members.count, !stop() {
+                        if !allowed.isEmpty, !stop() {
+                            let fullSyls = isFullSyllables(keys)
                             let prevText = personalContext ?? leftContext
                             let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
-                            let pool = zip(members, lm).map { member, score in
-                                Pooled(text: member.text, task: member.score,
-                                       model: score + adjustment(member.text),
-                                       tokens: member.tokens.count, rimeRank: rimeCandidates.firstIndex(of: member.text),
-                                       generated: allowed.contains { $0.text == member.text })
-                            }.filter { $0.model.isFinite && $0.task.isFinite }
-                            let tolerated = tuning.toleranceGuard && PinyinSpellingCorrection.letterSpans(
-                                of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon) == nil
-                            poolObserver?(pool, currentLead, leadProtected || tolerated)
-                            var selected = decide(pool: pool, currentLead: currentLead,
-                                                  leadProtected: leadProtected || tolerated, fullSyllables: typed.wholeSyllables)
-                            if active != .standard, !stop(), (selected?.candidates.count ?? 0) < maxShown {
-                                var reserve: [Pooled] = []
-                                let tail = output.results.dropFirst(parameters.count).filter {
-                                    !seen.contains($0.text) && allows($0.text)
-                                }
-                                if !tail.isEmpty,
-                                   let scores = try? model.scores(context: context, candidates: tail.map(\.text), cancelled: stop) {
-                                    reserve = zip(tail, scores).map { item, score in
-                                        Pooled(text: item.text, task: item.score, model: score + adjustment(item.text),
-                                               tokens: item.tokens.count, generated: true)
+                            let ranked: [Candidate] = allowed.map { cand in
+                                let adj = adjustment(cand.fullText)
+                                let adjustedLM = cand.modelScore.map { $0 + adj }
+                                let adjustedScore = cand.effectiveScore + (cand.modelScore != nil ? tuning.rescoreWeight * adj : 0.0)
+                                return Candidate(text: cand.fullText, generationScore: cand.taskScore,
+                                                 modelScore: adjustedLM, score: adjustedScore)
+                            }.enumerated().sorted { a, b in
+                                a.element.score != b.element.score ? a.element.score > b.element.score : a.offset < b.offset
+                            }.map(\.element)
+                            if let currentLead, tuning.unified, tuning.unifiedFullSyllables || !fullSyls {
+                                let tolerated = tuning.toleranceGuard && PinyinSpellingCorrection.letterSpans(
+                                    of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon) == nil
+                                let protectedLead = leadProtected || tolerated
+                                let leadInAllowed = ranked.first { $0.text == currentLead }
+                                let top = ranked[0]
+                                var leads = false
+                                var picked: [Candidate] = []
+                                var seen: Set<String> = [currentLead]
+                                if top.text != currentLead {
+                                    let margin: Double
+                                    if let leadInAllowed {
+                                        margin = top.score - leadInAllowed.score
+                                    } else if let leadRawLM = out.extraModelScores[currentLead]
+                                                ?? (currentLead.hasPrefix(out.committedText)
+                                                    ? out.extraModelScores[String(currentLead.dropFirst(out.committedText.count))]
+                                                    : nil),
+                                              let topLM = top.modelScore {
+                                        let leadLM = leadRawLM + adjustment(currentLead)
+                                        margin = tuning.rescoreWeight * (topLM - leadLM)
+                                    } else {
+                                        margin = fullSyls ? 0.0 : 1.0
+                                    }
+                                    if !protectedLead && margin >= (fullSyls ? tuning.fullLeadMargin : tuning.leadMargin) {
+                                        leads = true
+                                    }
+                                    if leads || margin >= showMargin {
+                                        picked.append(top)
+                                        seen.insert(top.text)
                                     }
                                 }
-                                let originalCount = selected?.candidates.count ?? 0
-                                selected = supplement(selected, pool: pool, reserve: reserve, lead: currentLead)
-                                if (selected?.candidates.count ?? 0) > originalCount { selected?.supplemented = true }
-                            }
-                            if let raw = selected {
-                                decision = transform == nil ? raw
-                                    : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
-                                                     transform: { convertedBySimplified[$0] })
+                                for cand in ranked where picked.count < maxShown {
+                                    guard seen.insert(cand.text).inserted,
+                                          cand.score - top.score >= tuning.secondaryMargin else { continue }
+                                    picked.append(cand)
+                                }
+                                if !picked.isEmpty {
+                                    let raw = Decision(candidates: picked, leads: leads)
+                                    decision = transform == nil ? raw
+                                        : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
+                                                         transform: { convertedBySimplified[$0] })
+                                }
+                            } else {
+                                let currentScore = currentLead.flatMap { lead in
+                                    ranked.first(where: { $0.text == lead })?.modelScore
+                                        ?? out.extraModelScores[lead].map { $0 + adjustment(lead) }
+                                }
+                                if let raw = decide(ranked: ranked, currentLead: currentLead,
+                                                    currentScore: currentScore, leadProtected: leadProtected) {
+                                    decision = transform == nil ? raw
+                                        : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
+                                                         transform: { convertedBySimplified[$0] })
+                                }
                             }
                         }
-                    } else if !allowed.isEmpty, !stop() {
-                        var textsToScore = allowed.map(\.text)
-                        let existingLeadIndex = currentLead.flatMap { textsToScore.firstIndex(of: $0) }
-                        let appendedLead = currentLead != nil && existingLeadIndex == nil
-                        if appendedLead, let currentLead { textsToScore.append(currentLead) }
-
-                        if let allScores = try? model.scores(context: context, candidates: textsToScore, cancelled: stop),
-                           allScores.count == textsToScore.count, !stop() {
-                            let prevText = personalContext ?? leftContext
-                            let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
-                            let adjustedScores = zip(textsToScore, allScores).map { text, score in
-                                score + adjustment(text)
+                    }
+                } else if
+                   // Shuangpin keys: each piece one syllable whole (`wholePieces`).
+                   let typed = ChinesePinyinKeys(keys, wholeSyllables: isFullSyllables(keys), wholePieces: wholePieces) {
+                    let active = !wholePieces && !typed.wholeSyllables && transform == nil && currentLead != nil
+                        ? budget : .standard
+                    var search = parameters
+                    if active == .rescoreTail { search.count = max(search.count, search.beam) }
+                    if let parts = try? ChineseConstrainedGeneration.taskPromptParts(
+                           context: context, keys: plainKeys(keys), tokenizer: generator.tokenizer),
+                       let output = try? ChineseConstrainedGeneration.generateTask(
+                           model: generator.model, vocabulary: generator.vocabulary, lexicon: generator.lexicon,
+                           keys: typed, contextPrefix: parts.contextPrefix, keySuffix: parts.keySuffix,
+                           parameters: search, cancelled: stop) {
+                        var convertedBySimplified: [String: String] = [:]
+                        let allowed: [ChineseConstrainedGeneration.Result]
+                        if let transform {
+                            allowed = output.results.filter { result in
+                                guard allows(result.text),
+                                      let converted = transform(result.text), !converted.isEmpty,
+                                      allows(converted) else { return false }
+                                convertedBySimplified[result.text] = converted
+                                return true
                             }
-                            let modelScores = Array(adjustedScores.prefix(allowed.count))
-                            let ranked = rescored(allowed, modelScores: modelScores)
-                            let currentScore: Double? = existingLeadIndex.map { adjustedScores[$0] }
-                                ?? (appendedLead ? adjustedScores.last : nil)
-                            if let raw = decide(ranked: ranked, currentLead: currentLead,
-                                                currentScore: currentScore, leadProtected: leadProtected) {
-                                if transform != nil {
-                                    decision = applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
-                                                              transform: { convertedBySimplified[$0] })
-                                } else {
-                                    decision = raw
+                        } else {
+                            allowed = output.results.prefix(parameters.count).filter { allows($0.text) }
+                        }
+                        if !allowed.isEmpty, !stop(), tuning.unified, let currentLead,
+                           tuning.unifiedFullSyllables || !isFullSyllables(keys) {
+                            // Rime's candidates and the lead join the generated sentences.
+                            var seen = Set(allowed.map(\.text))
+                            let extras = ([currentLead] + rimeCandidates.prefix(tuning.rimePool)).filter { text in
+                                guard seen.insert(text).inserted else { return false }
+                                guard text != currentLead else { return true }
+                                guard allows(text) else { return false }
+                                if let transform {
+                                    guard let converted = transform(text), !converted.isEmpty, allows(converted) else { return false }
+                                    convertedBySimplified[text] = converted
+                                }
+                                return true
+                            }
+                            let scored = taskScores(extras, prompt: parts.contextPrefix + parts.keySuffix,
+                                                    generator: generator, cancelled: stop).compactMap { $0 }
+                            let members = allowed + scored
+                            if !stop(), let lm = try? model.scores(context: context, candidates: members.map(\.text), cancelled: stop),
+                               lm.count == members.count, !stop() {
+                                let prevText = personalContext ?? leftContext
+                                let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
+                                let pool = zip(members, lm).map { member, score in
+                                    Pooled(text: member.text, task: member.score,
+                                           model: score + adjustment(member.text),
+                                           tokens: member.tokens.count, rimeRank: rimeCandidates.firstIndex(of: member.text),
+                                           generated: allowed.contains { $0.text == member.text })
+                                }.filter { $0.model.isFinite && $0.task.isFinite }
+                                let tolerated = tuning.toleranceGuard && PinyinSpellingCorrection.letterSpans(
+                                    of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon) == nil
+                                poolObserver?(pool, currentLead, leadProtected || tolerated)
+                                var selected = decide(pool: pool, currentLead: currentLead,
+                                                      leadProtected: leadProtected || tolerated, fullSyllables: typed.wholeSyllables)
+                                if active != .standard, !stop(), (selected?.candidates.count ?? 0) < maxShown {
+                                    var reserve: [Pooled] = []
+                                    let tail = output.results.dropFirst(parameters.count).filter {
+                                        !seen.contains($0.text) && allows($0.text)
+                                    }
+                                    if !tail.isEmpty,
+                                       let scores = try? model.scores(context: context, candidates: tail.map(\.text), cancelled: stop) {
+                                        reserve = zip(tail, scores).map { item, score in
+                                            Pooled(text: item.text, task: item.score, model: score + adjustment(item.text),
+                                                   tokens: item.tokens.count, generated: true)
+                                        }
+                                    }
+                                    let originalCount = selected?.candidates.count ?? 0
+                                    selected = supplement(selected, pool: pool, reserve: reserve, lead: currentLead)
+                                    if (selected?.candidates.count ?? 0) > originalCount { selected?.supplemented = true }
+                                }
+                                if let raw = selected {
+                                    decision = transform == nil ? raw
+                                        : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
+                                                         transform: { convertedBySimplified[$0] })
+                                }
+                            }
+                        } else if !allowed.isEmpty, !stop() {
+                            var textsToScore = allowed.map(\.text)
+                            let existingLeadIndex = currentLead.flatMap { textsToScore.firstIndex(of: $0) }
+                            let appendedLead = currentLead != nil && existingLeadIndex == nil
+                            if appendedLead, let currentLead { textsToScore.append(currentLead) }
+
+                            if let allScores = try? model.scores(context: context, candidates: textsToScore, cancelled: stop),
+                               allScores.count == textsToScore.count, !stop() {
+                                let prevText = personalContext ?? leftContext
+                                let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
+                                let adjustedScores = zip(textsToScore, allScores).map { text, score in
+                                    score + adjustment(text)
+                                }
+                                let modelScores = Array(adjustedScores.prefix(allowed.count))
+                                let ranked = rescored(allowed, modelScores: modelScores)
+                                let currentScore: Double? = existingLeadIndex.map { adjustedScores[$0] }
+                                    ?? (appendedLead ? adjustedScores.last : nil)
+                                if let raw = decide(ranked: ranked, currentLead: currentLead,
+                                                    currentScore: currentScore, leadProtected: leadProtected) {
+                                    if transform != nil {
+                                        decision = applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
+                                                                  transform: { convertedBySimplified[$0] })
+                                    } else {
+                                        decision = raw
+                                    }
                                 }
                             }
                         }
@@ -693,6 +791,7 @@ nonisolated enum ChineseSentenceGeneration {
         }
         private var cached: (owner: ObjectIdentifier, generator: Generator)?
         private var current: ChineseIncrementalGeneration<ChineseKVGenerator>?
+        private var sliding: (owner: ObjectIdentifier, context: String, policy: ChineseConsensusSlidingDecoder.Policy, decoder: ChineseConsensusSlidingDecoder)?
 
         func generator(for model: ChineseLanguageModel) -> Generator? {
             dispatchPrecondition(condition: .onQueue(JapaneseCandidateWorker.modelQueue))
@@ -726,15 +825,30 @@ nonisolated enum ChineseSentenceGeneration {
             return current
         }
 
+        /// The sliding-[CTX] consensus decoder for `(model, context, policy)`.
+        func slidingDecoder(context: String, model: ChineseLanguageModel,
+                            policy: ChineseConsensusSlidingDecoder.Policy) -> ChineseConsensusSlidingDecoder? {
+            guard let generator = generator(for: model) else { return nil }
+            let owner = ObjectIdentifier(model)
+            if let sliding, sliding.owner == owner, sliding.context == context, sliding.policy == policy {
+                return sliding.decoder
+            }
+            let decoder = ChineseConsensusSlidingDecoder(
+                generator: generator, scorer: model, policy: policy, baseContext: context
+            )
+            sliding = (owner, context, policy, decoder)
+            return decoder
+        }
+
         func release() {
             dispatchPrecondition(condition: .onQueue(JapaneseCandidateWorker.modelQueue))
-            cached = nil; current = nil
+            cached = nil; current = nil; sliding = nil
         }
 
         /// Keeps the tokens and dictionary; the next session starts from the prompt.
         func forgetSession() {
             dispatchPrecondition(condition: .onQueue(JapaneseCandidateWorker.modelQueue))
-            current = nil
+            current = nil; sliding = nil
         }
     }
 }

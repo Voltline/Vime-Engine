@@ -174,6 +174,21 @@ nonisolated enum ChineseConstrainedGeneration {
     enum Failure: Error, Equatable { case keys, unreachable, prompt, cancelled }
 
     static let bos: Int32 = 2, eos: Int32 = 3, contextMarker: Int32 = 4, readingMarker: Int32 = 5, outputMarker: Int32 = 6
+    /// Byte piece `<0x1D>` (`"\u{1D}"`) used by `inc-kl-r2` for unfinished-prefix end scoring.
+    static let contID: Int32 = 37
+
+    enum TaskEndMode: Equatable, Sendable {
+        case eos
+        case none
+        case contOrEos(contID: Int32, contBias: Double)
+    }
+
+    struct WarmBeamConfig: Sendable {
+        let prefixes: Set<[Int32]>
+        let tailPosition: Int
+        let warmKeep: Int
+        let freeKeep: Int
+    }
 
     /// The tokens generation may use: those made only of dictionary characters.
     final class Vocabulary: @unchecked Sendable {
@@ -400,6 +415,31 @@ nonisolated enum ChineseConstrainedGeneration {
             entries.values.sorted(by: Self.better).prefix(beam).map { $0 }
         }
 
+        /// Warm-beam selection matching `inc_search.py`: scans up to `8 * beam`
+        /// entries in score order, keeping up to `warmKeep` matching `prefixes`
+        /// plus `freeKeep` free competitors, then sorts descending by score.
+        func bestWarm(prefixes: Set<[Int32]>, warmKeep: Int, freeKeep: Int) -> [Pending<State>] {
+            let sorted = entries.values.sorted(by: Self.better)
+            let maxScan = min(sorted.count, 8 * beam)
+            var warmKept: [Pending<State>] = []
+            var freeKept: [Pending<State>] = []
+            let limit = warmKeep + freeKeep
+            let warmTarget = min(warmKeep, prefixes.count)
+            for entry in sorted.prefix(maxScan) {
+                if prefixes.contains(entry.tokens), warmKept.count < warmKeep {
+                    warmKept.append(entry)
+                } else if freeKept.count < freeKeep {
+                    freeKept.append(entry)
+                }
+                if warmKept.count + freeKept.count >= limit && warmKept.count >= warmTarget {
+                    break
+                }
+            }
+            var merged = warmKept + freeKept
+            merged.sort(by: Self.better)
+            return Array(merged.prefix(beam))
+        }
+
         private mutating func trim() {
             let best = best()
             guard best.count >= beam else { return }
@@ -496,10 +536,11 @@ nonisolated enum ChineseConstrainedGeneration {
     /// builds `[BOS, CTX] + context` once through `prefix` (reused across
     /// keystrokes), extends it with `[READ] + keys + [OUT]`, runs one batched
     /// `scored` call per reachable key bucket scoring only the tokens allowed
-    /// there, and finishes with one batched EOS (`3`) step at `keys.count`.
+    /// there, and finishes with one batched end-scoring step at `keys.count`.
     static func generateTask(
         model: ChineseKVGenerator, vocabulary: Vocabulary, lexicon: ChinesePinyinLexicon, keys: ChinesePinyinKeys,
         contextPrefix: [Int32], keySuffix: [Int32], parameters: Parameters = Parameters(),
+        endMode: TaskEndMode = .eos, warmBeam: WarmBeamConfig? = nil,
         cancelled: () -> Bool = { false }
     ) throws -> (results: [Result], stats: TaskSearchStats) {
         var stats = TaskSearchStats()
@@ -528,7 +569,9 @@ nonisolated enum ChineseConstrainedGeneration {
         stats.calls += 1
         stats.rows += 1
 
-        var buckets = [Bucket<ChineseKVGenerator.State>](repeating: Bucket(beam: parameters.beam), count: n + 1)
+        // When warmBeam is active at early positions, allow larger bucket capacity so warm prefixes are not trimmed away prematurely.
+        let bucketBeam = warmBeam != nil ? max(parameters.beam * 4, 64) : parameters.beam
+        var buckets = [Bucket<ChineseKVGenerator.State>](repeating: Bucket(beam: bucketBeam), count: n + 1)
         if 1 < room {
             let settleStarted = ProcessInfo.processInfo.systemUptime
             let index0 = tokenIndex(allowed0)
@@ -542,24 +585,67 @@ nonisolated enum ChineseConstrainedGeneration {
 
         var finished: [String: Result] = [:]
         for position in 1...n where !buckets[position].isEmpty {
-            let kept = buckets[position].best()
-            buckets[position] = Bucket(beam: parameters.beam)
+            let kept: [Pending<ChineseKVGenerator.State>]
+            if let warmBeam, !warmBeam.prefixes.isEmpty, position <= warmBeam.tailPosition {
+                kept = Array(buckets[position].bestWarm(
+                    prefixes: warmBeam.prefixes,
+                    warmKeep: warmBeam.warmKeep,
+                    freeKeep: warmBeam.freeKeep
+                ).prefix(parameters.beam))
+            } else {
+                kept = Array(buckets[position].best().prefix(parameters.beam))
+            }
+            buckets[position] = Bucket(beam: bucketBeam)
             try check()
             if position == n {
-                let started = ProcessInfo.processInfo.systemUptime
-                let eosSteps = try model.extend(kept.map { ($0.state!, $0.tokens.last!) }, allowed: [eos])
-                stats.modelSeconds += ProcessInfo.processInfo.systemUptime - started
-                stats.calls += 1
-                stats.rows += kept.count
-                let settleStarted = ProcessInfo.processInfo.systemUptime
-                for (hypothesis, step) in zip(kept, eosSteps) {
-                    let score = hypothesis.score + Double(step.logProbabilities[0])
-                    guard score.isFinite else { continue }
-                    let text = String(String.UnicodeScalarView(hypothesis.tokens.flatMap { vocabulary.characters[Int($0)] }))
-                    if let known = finished[text], known.score >= score { continue }
-                    finished[text] = Result(text: text, tokens: hypothesis.tokens, score: score)
+                switch endMode {
+                case .none:
+                    let settleStarted = ProcessInfo.processInfo.systemUptime
+                    for hypothesis in kept {
+                        let score = hypothesis.score
+                        guard score.isFinite else { continue }
+                        let text = String(String.UnicodeScalarView(hypothesis.tokens.flatMap { vocabulary.characters[Int($0)] }))
+                        if let known = finished[text], known.score >= score { continue }
+                        finished[text] = Result(text: text, tokens: hypothesis.tokens, score: score)
+                    }
+                    stats.settleSeconds += ProcessInfo.processInfo.systemUptime - settleStarted
+                case .eos:
+                    let started = ProcessInfo.processInfo.systemUptime
+                    let eosSteps = try model.extend(kept.map { ($0.state!, $0.tokens.last!) }, allowed: [eos])
+                    stats.modelSeconds += ProcessInfo.processInfo.systemUptime - started
+                    stats.calls += 1
+                    stats.rows += kept.count
+                    let settleStarted = ProcessInfo.processInfo.systemUptime
+                    for (hypothesis, step) in zip(kept, eosSteps) {
+                        let score = hypothesis.score + Double(step.logProbabilities[0])
+                        guard score.isFinite else { continue }
+                        let text = String(String.UnicodeScalarView(hypothesis.tokens.flatMap { vocabulary.characters[Int($0)] }))
+                        if let known = finished[text], known.score >= score { continue }
+                        finished[text] = Result(text: text, tokens: hypothesis.tokens, score: score)
+                    }
+                    stats.settleSeconds += ProcessInfo.processInfo.systemUptime - settleStarted
+                case .contOrEos(let cont, let contBias):
+                    let allowedEnd: [Int32] = eos < cont ? [eos, cont] : [cont, eos]
+                    let eosIdx = eos < cont ? 0 : 1
+                    let contIdx = eos < cont ? 1 : 0
+                    let started = ProcessInfo.processInfo.systemUptime
+                    let endSteps = try model.extend(kept.map { ($0.state!, $0.tokens.last!) }, allowed: allowedEnd)
+                    stats.modelSeconds += ProcessInfo.processInfo.systemUptime - started
+                    stats.calls += 1
+                    stats.rows += kept.count
+                    let settleStarted = ProcessInfo.processInfo.systemUptime
+                    for (hypothesis, step) in zip(kept, endSteps) {
+                        let lpEos = Double(step.logProbabilities[eosIdx])
+                        let lpCont = Double(step.logProbabilities[contIdx]) + contBias
+                        let endLP = logAddExp(lpEos, lpCont)
+                        let score = hypothesis.score + endLP
+                        guard score.isFinite else { continue }
+                        let text = String(String.UnicodeScalarView(hypothesis.tokens.flatMap { vocabulary.characters[Int($0)] }))
+                        if let known = finished[text], known.score >= score { continue }
+                        finished[text] = Result(text: text, tokens: hypothesis.tokens, score: score)
+                    }
+                    stats.settleSeconds += ProcessInfo.processInfo.systemUptime - settleStarted
                 }
-                stats.settleSeconds += ProcessInfo.processInfo.systemUptime - settleStarted
                 break
             }
             let steps = spelling.steps(from: position)
@@ -587,6 +673,13 @@ nonisolated enum ChineseConstrainedGeneration {
             $0.score != $1.score ? $0.score > $1.score : $0.tokens.lexicographicallyPrecedes($1.tokens)
         }.prefix(parameters.count).map { $0 }
         return (results, stats)
+    }
+
+    static func logAddExp(_ a: Double, _ b: Double) -> Double {
+        if a == -.infinity { return b }
+        if b == -.infinity { return a }
+        let m = max(a, b)
+        return m + log1p(exp(-abs(a - b)))
     }
 
     private static func uniqueSortedTokens(_ steps: [(token: Int32, end: Int)]) -> [Int32] {
