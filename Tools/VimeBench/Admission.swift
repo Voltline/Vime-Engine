@@ -6,7 +6,7 @@ extension ChinesePersonalRankingCache {
     }
 
     private func restoreTrial(_ key: String, now: TimeInterval) -> Double? {
-        guard let trial = trials.removeValue(forKey: key.hashValue),
+        guard let trial = studyTrials.removeValue(forKey: key.hashValue),
               now >= trial.at, now - trial.at <= parameters.halfLife else { return nil }
         return decayed(trial.evidence, elapsed: now - trial.at)
     }
@@ -29,13 +29,13 @@ extension ChinesePersonalRankingCache {
         }
         for item in ranked.dropFirst(keep) {
             if let e = entriesByKey.removeValue(forKey: item.key), e.confirmations == 1 {
-                trials[item.key.hashValue] = Trial(at: e.updatedAt, evidence: e.evidence)
+                studyTrials[item.key.hashValue] = Trial(at: e.updatedAt, evidence: e.evidence)
             }
         }
-        if trials.count > limit / 2 {
-            let excess = trials.count - limit / 2
-            for item in trials.sorted(by: { $0.value.at < $1.value.at }).prefix(excess) {
-                trials.removeValue(forKey: item.key)
+        if studyTrials.count > limit / 2 {
+            let excess = studyTrials.count - limit / 2
+            for item in studyTrials.sorted(by: { $0.value.at < $1.value.at }).prefix(excess) {
+                studyTrials.removeValue(forKey: item.key)
             }
         }
     }

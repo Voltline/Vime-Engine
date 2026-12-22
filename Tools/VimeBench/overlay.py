@@ -26,17 +26,19 @@ for old, new, n in [
     ('private var loaded = false', '''private var loaded = false
     var adaptiveAdmission = false
     var compactTrim = false
-    private var trials: [Int: Trial] = [:]''', 1),
-    ('entriesByKey.removeAll()', 'entriesByKey.removeAll()\n        trials.removeAll()', 2),
-    ('let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: weight, confirmations: 1, updatedAt: ts)',
-     '''let prior = adaptiveAdmission ? restoreTrial(key, now: ts) : nil
-            let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: weight + (prior ?? 0),
-                              confirmations: prior == nil ? 1 : 2, updatedAt: ts)''', 1),
-    ('totalEvidenceByContext[ctxHash, default: 0] += weight',
-     'totalEvidenceByContext[ctxHash, default: 0] += entry.evidence', 1),
-    ('entriesByKey = strongest(entriesByKey, keeping: Policy.maximumEntries, now: ts, halfLife: parameters.halfLife)',
+    private var studyTrials: [Int: Trial] = [:]''', 1),
+    ('entriesByKey.removeAll()', 'entriesByKey.removeAll()\n        studyTrials.removeAll()', 2),
+    ('static let maximumEntries = 2048', '''static let legacyStudy = ["cache", "Retention-study"].contains(ProcessInfo.processInfo.processName)
+        static let maximumEntries = legacyStudy ? 1024 : 2048''', 1),
+    ('if trials != nil {', '''if Policy.legacyStudy {
+                if adaptiveAdmission, let prior = restoreTrial(key, now: ts) {
+                    evidence += prior
+                    confirmations = 2
+                }
+            } else if trials != nil {''', 1),
+    ('entriesByKey = strongest(entriesByKey, keeping: parameters.capacity.limit, now: ts, halfLife: parameters.halfLife)',
      '''if adaptiveAdmission { retainRecent(now: ts) }
-        else { entriesByKey = strongest(entriesByKey, keeping: Policy.maximumEntries, now: ts, halfLife: parameters.halfLife) }''', 1),
+        else { entriesByKey = strongest(entriesByKey, keeping: parameters.capacity.limit, now: ts, halfLife: parameters.halfLife) }''', 1),
 ]:
     if text.count(old) != n:
         raise ValueError(old)

@@ -109,6 +109,10 @@ Rime 在进程内初始化，输入命令在串行队列执行。中文会话将
 | 日语 | azooKey 学习和 Vime 偏好分别维护。显式选词、确认转换、选择联想的反馈权重不同。文档标识、选区和光标两侧内容用于验证反馈 | [CandidateLearningFeedback](../Sources/VimeCore/Candidates/Learning/CandidateLearningFeedback.swift)、[CandidatePreferenceMemory](../Sources/VimeCore/Candidates/Learning/CandidatePreferenceMemory.swift) |
 | 韩语 | 保存词频和相邻词，词被立即删掉时撤销本次学习 | [KoreanPersonalLearningStore](../Sources/VimeCore/Korean/KoreanPersonalLearningStore.swift) |
 
+中文上下文搭配首次出现时只在[首次记录表](../Sources/VimeCore/Chinese/ChineseCollocationHistory.swift)中保存指纹和时间，最多保留 16,384 条。再次出现后才进入最多 2,048 条的排序主表。负反馈单独保存。清空排序记忆时三者一起清空。Rime 学习词的备份恢复走独立路径。
+
+`ChinesePersonalRanking.json` 沿用 v1 格式，新增可选字段 `firstHits`。旧记录直接沿用。写入超过 512 KiB 时优先舍弃最早的首次记录，再裁掉衰减后分数最低的正反馈。降级后旧客户端重写文件时会丢弃新增字段和超出旧容量的搭配。
+
 [学习排除策略](../Sources/VimeCore/Candidates/Learning/LearningExclusionPolicy.swift)和[预测屏蔽表](../Sources/VimeCore/Candidates/Learning/PredictionBlocklist.swift)分别参与学习与推荐控制。宿主还要依据输入框策略决定会话能否学习。Android 在隐私模式变化时重建会话，使队列中的旧请求沿用发起时的权限。
 
 ## 修改时从哪里开始
