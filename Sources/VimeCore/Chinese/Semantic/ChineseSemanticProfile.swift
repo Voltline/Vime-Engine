@@ -37,7 +37,7 @@ nonisolated struct ChineseSemanticProfile: Codable, Equatable, Sendable {
     var isEmpty: Bool { pastWeight == 0 && todayCount == 0 }
 
     private static func unit(_ v: [Float]) -> [Float]? {
-        let norm = sqrt(v.reduce(Float(0)) { $0 + $1 * $1 })
+        let norm = v.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
         return norm > 1e-10 ? v.map { $0 / norm } : nil
     }
 
