@@ -99,3 +99,18 @@ gate.sh 还会单进程逆序重跑短简拼组，输出 short/transfer.csv。�
 ```bash
 VIME_RIME_DATA="$VIME_RESOURCES/RimeData.bundle" M4_MODEL_BUNDLE="$VIME_RESOURCES" swift test -c release
 ```
+
+### M9.5 时间加分与 V7 组合
+
+使用同一份 iOS 资源和新的输出目录，先运行 build.sh，再执行以下两组回放。
+
+```bash
+bash Tools/VimeBench/temporal.sh "$out"
+BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"
+```
+
+temporal.csv 对 9 个完整读音逐键执行 V7 关闭与开启时间加分的配对回放，每次使用固定日期。peak 为节日相关前文，conflict 为同音词前文，empty 为空前文，outside 为节后 30 天。initials、mixed、ninekey 在节日当天复用相关前文，分别检查简拼、混拼和九键。rank 从 1 起，0 表示目标不在候选中。比较完整列表、首选和实际模型调用次数。排序等待放宽到 2 秒以排除机器负载，这组不能用于推断实机延迟。脚本另外在独立进程和临时词库里验证普通选词、空格接受与点选节日首选，依赖 build.sh 构建的内存搭配缓存。gate.sh 继续对照 V1 与 V7 的简拼、混拼、全拼和错拼表现，使用原本的等待窗口。
+
+更新模型时，先以新模型和词典按 testBundledScoresMatchRealDictionaryAndModel 的方式提取九个全拼读音的普通候选及空前文分数，保留四位小数。在独立样本复核相对提升门槛、同音词误改和搭配反馈后再一起更新表格与 manifestDigest。仅替换摘要会让旧分数和新模型混用。
+
+如错拼在 150 ms 附近出现差异，执行 `python3 -B Tools/VimeBench/typo_deadline.py "$out"`。脚本逆序回放 96 条错拼，再按 V1、V7、V7、V1 复测“练习”的两条前文，最后按原顺序延长整组观察至 450 ms。已有完整轨迹时加 `--analyze-only`。输出 temporal-typo.csv 按实际帧时间截断，和 transfer.csv 取循环结束时最后一帧的口径有细微差异。

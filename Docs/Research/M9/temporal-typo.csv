@@ -1,0 +1,13 @@
+variant,group,ms,n,top1,top5
+V1,typo-reverse,150,96,77,90
+V1,settled,450,96,85,94
+V1,repeat-0,150,20,9,9
+V1,repeat-0,450,20,20,20
+V1,repeat-1,150,20,12,12
+V1,repeat-1,450,20,20,20
+V7,typo-reverse,150,96,75,88
+V7,settled,450,96,85,94
+V7,repeat-0,150,20,8,8
+V7,repeat-0,450,20,20,20
+V7,repeat-1,150,20,13,13
+V7,repeat-1,450,20,20,20

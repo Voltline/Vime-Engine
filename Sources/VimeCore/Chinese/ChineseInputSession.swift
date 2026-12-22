@@ -107,6 +107,9 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// How long a new list waits for the model; tests shorten it.
     var rankingWindow = ChineseCandidateRanking.window
     private var chineseModelEnabled = true
+    var temporalPrior: ChineseTemporalPrior? = .bundled
+    var temporalPriorDateProvider: () -> Date = Date.init
+    private var temporalLeadIndex: Int?
     private let exclusions: LearningExclusionList
     private let exclusionsApply: () -> Bool
     private let blocklist: LearningExclusionList
@@ -515,6 +518,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         return edits + [.insert(text)]
     }
 
+    var isTemporalLead: Bool {
+        guard case .rime(let index)? = slots.first else { return false }
+        return temporalLeadIndex == index
+    }
+
     public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
         if token.kind == .suggestion { return chooseSuggestion(token) }
         if literalBuffer != nil {
@@ -526,7 +534,7 @@ public final class ChineseInputSession: KeyboardInputSession {
               candidatesAreCurrent, isComposing, slots.indices.contains(token.index) else { return [] }
         let inputSnapshot = negativeFeedbackInputKey
         let chosenFull = fullInputCandidateText(at: token.index)
-        if !english, token.index > 0,
+        if !english, token.index > 0, !isTemporalLead,
            let leadText = fullInputCandidateText(at: 0),
            let chosenText = chosenFull,
            leadText != chosenText {
@@ -548,7 +556,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         case .generated(let index): return chooseGenerated(index)
         case .special(let index): return chooseSpecial(index)
         case .emoji(let index): return chooseEmoji(index)
-        case .rime(let index): enqueue(.select(rimeIndex(index)))
+        case .rime(let index): enqueue(.select(rimeIndex(index)), skipCollocation: token.index == 0 && isTemporalLead)
         }
         return []
     }
@@ -672,7 +680,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         case .special(let index)?: return chooseSpecial(index)
         case .emoji(let index)?: return chooseEmoji(index)
         case _ where hasCapitals: return commitTyped()
-        case .rime(let index)? where rimeIndex(index) != 0: enqueue(.select(rimeIndex(index)))
+        case .rime(let index)? where rimeIndex(index) != 0:
+            enqueue(.select(rimeIndex(index)), skipCollocation: isTemporalLead)
         default: enqueue(.space)
         }
         return []
@@ -854,6 +863,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func reset(preservingContext: Bool) {
+        temporalLeadIndex = nil
         let preservedUndo = shouldPreserveCommitUndoOnReset() ? lastCommitUndo : nil
         if !preservingContext { hostEpoch += 1; suppressesEnglishCompletions = false }
         era += 1
@@ -886,7 +896,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     // MARK: Engine results
 
     /// Sends a command and returns at once; its result arrives in order.
-    private func enqueue(_ command: RimeEngine.Command, echo count: Int = 0) {
+    private func enqueue(_ command: RimeEngine.Command, echo count: Int = 0, skipCollocation: Bool = false) {
         switch command {
         case .type: scoreEdit = .append
         case .backspace: scoreEdit = .delete
@@ -895,7 +905,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         dropLate()
         cancelSentenceGeneration()
         sent += 1
-        let ticket = RimeResultInbox.Ticket(sequence: sent, era: era, echo: count)
+        let ticket = RimeResultInbox.Ticket(sequence: sent, era: era, echo: count, skipCollocation: skipCollocation)
         let inbox = inbox
         engine.submit(command) { [weak self] state in
             inbox.append(ticket, state)
@@ -1099,14 +1109,16 @@ public final class ChineseInputSession: KeyboardInputSession {
                     let inputForCommit = pendingCommitInput
                     pendingCommitInput = ""
                     let trackUndo = !result.isComposing && !inputForCommit.isEmpty
-                    learningCache?.record(
-                        prevText: prevText,
-                        committed: commit,
-                        input: inputForCommit,
-                        clearsPenalty: !trackUndo,
-                        exclusionsActive: exclusionsActive,
-                        exclusionList: exclusions
-                    )
+                    if !ticket.skipCollocation {
+                        learningCache?.record(
+                            prevText: prevText,
+                            committed: commit,
+                            input: inputForCommit,
+                            clearsPenalty: !trackUndo,
+                            exclusionsActive: exclusionsActive,
+                            exclusionList: exclusions
+                        )
+                    }
                     if trackUndo {
                         lastCommitUndo = (document: learningContextProvider?()?.document,
                                           prevText: prevText, input: inputForCommit, text: commit,
@@ -1228,6 +1240,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     private func startRound(_ next: RimeState, key: RoundKey) {
+        temporalLeadIndex = nil
         round?.cancel()
         round = nil
         dropLate()
@@ -1457,10 +1470,36 @@ public final class ChineseInputSession: KeyboardInputSession {
                 personal[index, default: 0] -= rulePenalty
             }
         }
+        temporalLeadIndex = nil
+        var temporalBonuses: [Int: Double] = [:]
+        if let rimeScores, let temporalPrior, !round.slots.abbreviated,
+           !nineKey, keyed == nil, !hasCapitals, state.caret == nil, round.run.isEmpty,
+           let target = ChineseTemporalPrior.targets[state.input],
+           let index = round.slots.others.first(where: { round.candidates[$0].genuine == target }),
+           !round.candidates[index].correction, !round.candidates[index].userPhrase,
+           let modelVer = round.model.temporalModelVersion {
+            let eval = temporalPrior.evaluate(
+                candidates: round.candidates,
+                slots: round.slots,
+                scores: rimeScores,
+                context: round.context,
+                modelVersion: modelVer,
+                date: temporalPriorDateProvider()
+            )
+            if let bonus = eval.bonuses[index] { temporalBonuses[index] = bonus }
+        }
         let order = rimeScores.map {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
-                                          kept: round.kept, personal: personal)
+                                          kept: round.kept, personal: personal, temporal: temporalBonuses)
         } ?? round.rimeOrder
+        if !temporalBonuses.isEmpty, let rimeScores, let newLead = order.first {
+            let baseOrder = ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run,
+                                                          slots: round.slots, scores: rimeScores,
+                                                          kept: round.kept, personal: personal)
+            if baseOrder.first != newLead {
+                temporalLeadIndex = newLead
+            }
+        }
         if scores != nil {
             KeyboardPerformance.record(.candidateModelUsed, since: KeyboardPerformance.start())
             if order != round.rimeOrder { KeyboardPerformance.record(.candidateModelOrderChanged, since: KeyboardPerformance.start()) }
@@ -2791,6 +2830,8 @@ nonisolated final class RimeResultInbox: @unchecked Sendable {
         let era: Int
         /// Echoed letters this command consumes.
         let echo: Int
+        // The displayed lead can change before Rime delivers the commit.
+        var skipCollocation = false
     }
 
     private let lock = NSLock()

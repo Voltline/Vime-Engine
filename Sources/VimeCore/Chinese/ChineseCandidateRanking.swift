@@ -181,7 +181,8 @@ nonisolated enum ChineseCandidateRanking {
     /// `personal` add theirs (ChinesePersonalRankingCache.adjustment, in log
     /// probability) to the model's score.
     static func order(count: Int, sentences run: Range<Int>, slots: Slots, scores: [Double],
-                      kept: [Int: Double] = [:], personal: [Int: Double] = [:]) -> [Int] {
+                      kept: [Int: Double] = [:], personal: [Int: Double] = [:],
+                      temporal: [Int: Double] = [:]) -> [Int] {
         guard slots.count == scores.count, slots.canReorder, scores.allSatisfy(\.isFinite) else {
             return order(count: count, sentences: run)
         }
@@ -210,7 +211,9 @@ nonisolated enum ChineseCandidateRanking {
             let cost = initial ? initialsCost : penalty * Double(plainPlace)
             if !initial { plainPlace += 1 }
             places.append(place)
-            entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) - cost))
+            let bonus = temporal.isEmpty || initial || slots.abbreviated || !slots.sentences.isEmpty || (personal[index] ?? 0) < 0
+                ? 0 : min(cost, max(0, temporal[index] ?? 0))
+            entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) + bonus - cost))
         }
         if let first = best.first {
             append(slots.sentences[first], at: 0, scoreIndex: first)
@@ -228,6 +231,17 @@ nonisolated enum ChineseCandidateRanking {
     final class Request: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
+        // Bind priors to the model that actually scored this round, even on late publication.
+        private var temporalVersion: String?
+        var temporalModelVersion: String? {
+            lock.lock(); defer { lock.unlock() }
+            return temporalVersion
+        }
+        func bindTemporalModel(_ model: ChineseLanguageModel) {
+            lock.lock(); defer { lock.unlock() }
+            temporalVersion = model.batch.manifestDigest == ChineseTemporalPrior.manifestDigest
+                ? model.version.rawValue : nil
+        }
         let deadline: TimeInterval
         init(deadline: TimeInterval) { self.deadline = deadline }
         var isCancelled: Bool {
@@ -259,6 +273,7 @@ nonisolated enum ChineseCandidateRanking {
                         result = try model.scores(context: context, candidates: texts, cancelled: cancelled)
                     }
                     if result.count == texts.count, !result.isEmpty, result.allSatisfy(\.isFinite) {
+                        request.bindTemporalModel(model)
                         scores = result
                     }
                 } catch {
