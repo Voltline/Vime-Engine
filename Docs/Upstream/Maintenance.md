@@ -1,6 +1,6 @@
 # 跟进上游 · Agent 交接手册
 
-[文档首页](../README.md) · [实验方法](../Research/Methods.md)
+[文档首页](../README.md) · [实验方法](../Research/Methods.md) · [English](../en/Upstream/Maintenance.md)
 
 Vime 允许深度重构。上游是行为修复、算法和兼容性信息的来源。Agent 对照上游意图和 Vime 当前实现，按需要迁移，不要求维持相同文件布局或可重放的补丁栈。
 
@@ -8,7 +8,7 @@ Vime 允许深度重构。上游是行为修复、算法和兼容性信息的来
 
 ## 1. 确认范围
 
-- 先读 AGENTS.md、当前分支和工作树状态，保护其他人的改动。按任务授权确定是只读审计、迁移单项行为还是升级依赖。沿用 shared-engine；确需开分支时使用 feat/、fix/ 或 Voltline/，不要使用 codex 前缀。提交仅署实际作者。
+- 先读 AGENTS.md、当前分支和工作树状态，保护其他人的改动。按任务授权确定是只读审计、迁移单项行为还是升级依赖。沿用 dev；确需开分支时使用 feat/、fix/ 或 Voltline/，不要使用 codex 前缀。提交仅署实际作者。
 - [Upstream.lock](../../.github/upstream/Upstream.lock) 使用 JSON。source_revision 记录实际导入的源码基点或 SwiftPM 锁定版本。reviewed_through 是已完成逐项判断的最后一个上游提交。选择性迁移一般只推进后者；完整换版才同步来源、清单及解析锁。两者允许不同。
 - 逐个项目处理。先从历次报告收集未关闭的 defer，记下复查条件。新范围不再包含已审提交，因此每轮都要把仍未解决的事项带入下一份报告，即使没有新增提交。
 - 工具和锁放在 .github/upstream 内，保持 Android 构建输入指纹稳定。Python 3.9+ 和 Git 即可。以下从引擎根目录执行。

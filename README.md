@@ -4,6 +4,8 @@
 
 # Vime Engine
 
+中文 · [English](README.en.md)
+
 [![Swift tests](https://github.com/Voltline/Vime-Engine/actions/workflows/tests.yml/badge.svg)](.github/workflows/tests.yml) ![Platform](https://img.shields.io/badge/platform-iOS%2018%2B%20%7C%20macOS%2015%2B%20%7C%20Android-blue) ![Swift](https://img.shields.io/badge/Swift-6-orange) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 
 </div>

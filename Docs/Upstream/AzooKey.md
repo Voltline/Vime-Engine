@@ -1,6 +1,6 @@
 # azooKey 下游差异
 
-[文档首页](../README.md) · [实验方法](../Research/Methods.md)
+[文档首页](../README.md) · [实验方法](../Research/Methods.md) · [English](../en/Upstream/AzooKey.md)
 
 [维护流程](Maintenance.md) · [SwiftPM 清单](../../Package.swift) · [解析锁](../../Package.resolved)
 

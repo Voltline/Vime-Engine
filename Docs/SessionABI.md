@@ -1,6 +1,6 @@
 # 会话接口 v1
 
-[文档首页](README.md) · [宿主接入](Integration.md) · [输入流程](Architecture.md)
+[文档首页](README.md) · [宿主接入](Integration.md) · [输入流程](Architecture.md) · [English](en/SessionABI.md)
 
 一次操作按 `send → read → ack` 处理。只有携带非零回执的编辑需要确认。文本长度按 UTF-8 字节计算，预编辑光标按 UTF-16 码元计算。
 

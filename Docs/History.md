@@ -1,6 +1,6 @@
 # 引擎的由来
 
-[文档首页](README.md) · [接入指南](Integration.md) · [研究报告](Research/README.md)
+[文档首页](README.md) · [接入指南](Integration.md) · [研究报告](Research/README.md) · [English](en/History.md)
 
 Vime iOS 和 Android 原先各有一份转换代码。2026 年 12 月，两端的会话、排序和学习合并为这个 Swift 包。
 

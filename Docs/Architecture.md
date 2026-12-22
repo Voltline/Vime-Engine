@@ -1,6 +1,6 @@
 # 输入流程与模块职责
 
-[文档首页](README.md) · [宿主接入](Integration.md) · [会话接口](SessionABI.md)
+[文档首页](README.md) · [宿主接入](Integration.md) · [会话接口](SessionABI.md) · [English](en/Architecture.md)
 
 宿主发出按键后，会话可能先返回编辑，再异步发布候选。排查显示或选词问题时先确认输入代次、候选是否就绪、选中项对应的原始编号。两端如何合并到这个引擎，见[引擎的由来](History.md)。
 

@@ -1,6 +1,6 @@
 # 研究报告
 
-[文档首页](../README.md) · [测量方法](Methods.md)
+[文档首页](../README.md) · [测量方法](Methods.md) · [English](../en/Research/README.md)
 
 每个主题一篇，写清结论、关键数据、没有采用的方案和复核命令。
 

@@ -1,6 +1,6 @@
 # 简拼、混拼与九键
 
-[研究目录](README.md) · [测量方法](Methods.md)
+[研究目录](README.md) · [测量方法](Methods.md) · [English](../en/Research/Abbreviations.md)
 
 简拼的读音最少，候选最多，模型能帮的忙也最大。九键把字母再折叠一层，候选歧义和查词成本同时上升。这里汇总短简拼的专用排序、九键的读音修复，以及没有采用的统一补词。查词速度见[查词与组句](Decoding.md)，纠错抢位见[纠错与候选稳定](Corrections.md)。
 

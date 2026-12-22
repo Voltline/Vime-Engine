@@ -1,6 +1,6 @@
 # 测量方法
 
-[研究目录](README.md)
+[研究目录](README.md) · [English](../en/Research/Methods.md)
 
 ## 对照设计
 
