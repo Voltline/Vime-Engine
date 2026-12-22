@@ -77,14 +77,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         if files.fileExists(atPath: database.path) {
             let copy = files.temporaryDirectory.appendingPathComponent("VimeLearned-" + UUID().uuidString, isDirectory: true)
             defer { try? files.removeItem(at: copy) }
-            try files.createDirectory(at: copy, withIntermediateDirectories: true)
-            let target = copy.appendingPathComponent(Self.dictionary + ".userdb", isDirectory: true)
-            try files.copyItem(at: database, to: target)
-            // A lock file copied from the open database would keep the copy closed.
-            try? files.removeItem(at: target.appendingPathComponent("LOCK"))
-            let text = copy.appendingPathComponent("export.txt")
-            guard vime_rime_userdb_backup(target.path, Self.dictionary, text.path) >= 0 else { throw Failure.unreadable }
-            for word in Self.parse(try String(contentsOf: text, encoding: .utf8)) { words[word.id] = word }
+            for word in Self.parse(try exported(through: copy)) { words[word.id] = word }
         }
         for text in waiting {
             for word in Self.parse(text, allowingDeletions: true) {
@@ -96,6 +89,29 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         }
         return words.values.filter { $0.commits > 0 }
             .sorted { $0.commits != $1.commits ? $0.commits > $1.commits : $0.pinyin < $1.pinyin }
+    }
+
+    /// The database as text, read from a copy in `folder`. The keyboard may
+    /// rewrite its files while they are copied, so a copy that fails or does
+    /// not open is made again after a moment.
+    private func exported(through folder: URL, attempts: Int = 4) throws -> String {
+        let files = FileManager.default
+        for attempt in 1...attempts {
+            if attempt > 1 { Thread.sleep(forTimeInterval: 0.1 * Double(attempt - 1)) }
+            let copy = folder.appendingPathComponent(String(attempt), isDirectory: true)
+            let target = copy.appendingPathComponent(Self.dictionary + ".userdb", isDirectory: true)
+            let text = copy.appendingPathComponent("export.txt")
+            do {
+                try files.createDirectory(at: copy, withIntermediateDirectories: true)
+                try files.copyItem(at: database, to: target)
+                // A lock file copied from the open database would keep the copy closed.
+                try? files.removeItem(at: target.appendingPathComponent("LOCK"))
+                if vime_rime_userdb_backup(target.path, Self.dictionary, text.path) >= 0 {
+                    return try String(contentsOf: text, encoding: .utf8)
+                }
+            } catch where attempt < attempts {}
+        }
+        throw Failure.unreadable
     }
 
     public func delete(_ words: [ChineseLearnedWord]) throws {
@@ -139,16 +155,18 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
 
     /// Leaves a backup's words for the keyboard, which merges them when it
     /// next starts Rime: each word keeps the higher of the two counts. The
-    /// number of words handed over.
+    /// number of words that were not here, waiting ones included.
     @discardableResult
     public func restoreBackup(_ data: Data) throws -> Int {
         guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidFile }
-        return try importText(text, restoring: true).added
+        let known = (try? words()).map { Set($0.map(\.id)) } ?? []
+        return try importText(text, restoring: true, known: known).added
     }
 
-    private func importText(_ text: String, restoring: Bool = false) throws -> (added: Int, skipped: Int) {
+    private func importText(_ text: String, restoring: Bool = false, known: Set<String> = []) throws -> (added: Int, skipped: Int) {
         var lines = "", added = 0, skipped = 0
         let active = LearningExclusionPolicy.isActive()
+        var seen = known
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
@@ -157,10 +175,10 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             else { skipped += 1; continue }
             lines += word.text + "\t" + word.pinyin + "\t" + String(min(word.commits, 1000))
                 + (restoring && word.wasLearned ? "\tvime-learned" : "") + "\n"
-            added += 1
+            if !restoring || seen.insert(word.id).inserted { added += 1 }
         }
         guard restoring || (added > 0 || skipped == 0) && added + skipped > 0 else { throw Failure.invalidFile }
-        if added > 0 { try leave(lines) }
+        if !lines.isEmpty { try leave(lines) }
         return (added, skipped)
     }
 

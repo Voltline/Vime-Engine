@@ -59,7 +59,8 @@ public struct KeyboardPreferences {
         "vime.prolongedKey", "vime.japaneseNumberForms", "vime.previews", "vime.previewHold", "vime.theme", "vime.candidateRanking", "vime.phraseSuggestions", "vime.clipboardSuggestions", "vime.autoPairBrackets", "vime.autoCapitalize", "vime.doubleSpacePeriod", "vime.englishContractions", "vime.undoConversionOnBackspace", "vime.fullWidthSpace", "vime.liveConversion", "vime.textReplacements", "vime.englishCompletion", "vime.glideTyping", "vime.deleteSwipeSwapped", "vime.toolbarItems", "vime.brandGearBadge", "vime.oneHanded", "vime.customSkinID", "vime.skinRevision", "vime.numberSymbols", "vime.keyLayout", "vime.customKeyboards", "vime.customKeyboard", "vime.inputLanguage",
         "vime.chineseInputEnabled", "vime.japaneseInputEnabled", "vime.koreanInputEnabled", "vime.pinyinLookupInJapanese", "vime.katakanaEnglish", "vime.koreanEnglish", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts", "vime.taiwanTraditional", "vime.chineseLanguageModel", "vime.chineseModelVersion", "vime.japaneseModelVersion",
         "vime.fuzzyRetroflex", "vime.fuzzyNasal", "vime.fuzzyInitials", "vime.chinesePunctuation", "vime.japaneseFullWidthSymbols", "vime.japanesePunctuation", "vime.correctionSpellingHints", "vime.chineseRadicalLookup",
-        "vime.chineseDateFormat", "vime.chineseTimeFormat", "vime.chineseLayout", "vime.shuangpinScheme"]
+        "vime.chineseDateFormat", "vime.chineseTimeFormat", "vime.chineseLayout", "vime.shuangpinScheme",
+        personalizationSpellingKey, personalizationCorrectionsKey, personalizationSemanticKey]
     public var store: UserDefaults { defaults }
     /// Settings a backup carries: the user's choices, not the skin in use
     /// (skins travel on their own), model versions or per-device state. Nor
@@ -471,6 +472,25 @@ public struct KeyboardPreferences {
         get { defaults.object(forKey: "vime.chinesePunctuation") as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: "vime.chinesePunctuation") }
     }
+    /// The options in 个性化, all off by default.
+    public static let personalizationSpellingKey = "vime.personalization.spelling"
+    public static let personalizationCorrectionsKey = "vime.personalization.corrections"
+    public static let personalizationSemanticKey = "vime.personalization.semantic"
+    public var personalizesSpelling: Bool { defaults.bool(forKey: Self.personalizationSpellingKey) }
+    public var personalizesCorrections: Bool { defaults.bool(forKey: Self.personalizationCorrectionsKey) }
+    public var personalizesSemantic: Bool { defaults.bool(forKey: Self.personalizationSemanticKey) }
+
+    /// Carries the three options over from the names they had before release.
+    public func migratePersonalization() {
+        for (old, new) in [("m8.active.spelling", Self.personalizationSpellingKey),
+                           ("m8.active.corrections", Self.personalizationCorrectionsKey),
+                           ("m8.active.semantic", Self.personalizationSemanticKey)] {
+            guard let value = defaults.object(forKey: old) else { continue }
+            if defaults.object(forKey: new) == nil { defaults.set(value, forKey: new) }
+            defaults.removeObject(forKey: old)
+        }
+    }
+
     /// Chinese typo corrections show the pinyin they were found by.
     public var correctionSpellingHints: Bool {
         get { defaults.object(forKey: "vime.correctionSpellingHints") as? Bool ?? false }

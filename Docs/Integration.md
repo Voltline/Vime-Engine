@@ -140,7 +140,18 @@ python3 -B -m unittest discover -s scripts
 | `syllables`、`syllable`、`correctedSyllables` | 中文音节列表、当前项和纠错项。用 `chooseSyllable(_:)` 选择，刷新时同步更新选中背景与文字 |
 | `language`、`mode`、`traditional`、`space`、`enter` | 当前会话和按键展示状态，部分字段仅在特定模式存在 |
 
-横栏使用 `select(_:)`。展开后调用 [setExpanded(true) 与 expandedCandidates(limit:)](../Sources/VimeCore/Android/EngineHost+Keyboard.swift)，再用 `selectExpanded(_:)` 选择。两处分别缓存令牌。展开查询每次从位置 0 取指定上限，客户端增加上限时应替换已显示的结果。异步刷新发生后不要把旧格子的下标套到新列表上。
+横栏使用 `select(_:exposure:)`。`exposure` 默认留空。候选栏在同一输入框内静止满 300 ms 后，可传 `{"visible":[完整可见的序号]}`，供「减少纠错干扰」判断用户是否看见了纠错。控制命令 `select` 同样接受这个参数，返回值相同。展开后调用 [setExpanded(true) 与 expandedCandidates(limit:)](../Sources/VimeCore/Android/EngineHost+Keyboard.swift)，再用 `selectExpanded(_:)` 选择。两处分别缓存令牌。展开查询每次从位置 0 取指定上限，客户端增加上限时应替换已显示的结果。异步刷新发生后不要把旧格子的下标套到新列表上。
+
+**个性化选项**
+
+三个开关通过 `setPreferences` 的 `bool` 传入，默认关闭：`vime.personalization.spelling`、`vime.personalization.corrections`、`vime.personalization.semantic`。隐私输入框内不学习也不使用。控制命令 `personalization` 可在设置页的线程调用，不需要键盘在运行：
+
+| 参数 | 返回 |
+| --- | --- |
+| `{"op":"stats"}` | `{"counts":{名称:整数}}`，名称见 [PersonalizationMetrics](../Sources/VimeCore/Personalization/PersonalizationMetrics.swift) |
+| `{"op":"clearInterest"}` | `{"ok":true}`，只清除兴趣方向 |
+
+失败时返回 `{"error":"personalization"}`。
 
 ## 验证与定位
 

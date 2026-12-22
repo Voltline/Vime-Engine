@@ -13,6 +13,8 @@ extension EngineHost {
         "vime.fuzzyInitials", "vime.correctionSpellingHints", "vime.chineseRadicalLookup",
         "vime.chinesePunctuation", "vime.traditionalChinese", "vime.traditionalChineseTraditionalLayouts", "vime.taiwanTraditional",
         "vime.japaneseNumberForms", "vime.katakanaEnglish", "vime.koreanEnglish",
+        KeyboardPreferences.personalizationSpellingKey, KeyboardPreferences.personalizationCorrectionsKey,
+        KeyboardPreferences.personalizationSemanticKey,
     ]
     static let stringPreferences: Set<String> = [
         "vime.candidateRanking", "vime.japanesePunctuation", "vime.shuangpinScheme",
@@ -67,6 +69,37 @@ extension EngineHost {
         session.setRadicalLookup(preferences.chineseRadicalLookup)
         session.setChineseLayout(chineseLayout, shuangpin: preferences.shuangpinScheme)
         session.setSpecialConversionFormats(date: preferences.chineseDateFormat, time: preferences.chineseTimeFormat)
+        if let chinese = session as? ChineseInputSession, let directory = Self.personalizationDirectory {
+            chinese.configurePersonalization(
+                spelling: preferences.personalizesSpelling, corrections: preferences.personalizesCorrections,
+                semantic: preferences.personalizesSemantic, resetID: preferences.snapshot.learningResetID,
+                semanticClearID: preferences.store.string(forKey: ChineseInputSession.semanticClearKey),
+                defaults: preferences.store, directory: directory,
+                field: { [weak self] in self.flatMap { $0.privateInput ? nil : String($0.inputField) } })
+        }
+    }
+
+    nonisolated private static var personalizationDirectory: URL? {
+        VimePlatform.containerURL?.appendingPathComponent(PersonalizationMetrics.folder, isDirectory: true)
+    }
+
+    /// The app's 个性化 page, on its own thread and without a keyboard running:
+    /// `{"op": "stats"}` gives `{"counts": {name: Int}}`, and
+    /// `{"op": "clearInterest"}` clears the interest direction alone.
+    nonisolated static func personalization(_ request: String) -> String {
+        let failed = #"{"error":"personalization"}"#
+        guard let input = (try? JSONSerialization.jsonObject(with: Data(request.utf8))) as? [String: Any],
+              let directory = personalizationDirectory else { return failed }
+        switch input["op"] as? String {
+        case "stats":
+            guard let metrics = try? PersonalizationMetrics.read(directory: directory),
+                  let counts = try? JSONEncoder().encode(metrics) else { return failed }
+            return #"{"counts":"# + String(decoding: counts, as: UTF8.self) + "}"
+        case "clearInterest":
+            ChineseInputSession.clearSemanticProfile(in: KeyboardPreferences().store)
+            return #"{"ok":true}"#
+        default: return failed
+        }
     }
 }
 #endif

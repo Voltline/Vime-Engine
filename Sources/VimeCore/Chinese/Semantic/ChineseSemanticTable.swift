@@ -1,7 +1,7 @@
 import Foundation
 
-/// A read-only table of 64-dimensional word directions for the semantic
-/// nomination trial (M8). Built offline by the app's
+/// A read-only table of 64-dimensional word directions for the interest
+/// suggestion (按兴趣推荐简拼词). Built offline by the app's
 /// `Scripts/Semantic/build_table.py` from VimeML's next-token distributions:
 /// centred on a fixed public word set, projected by PCA, unit length, and
 /// quantized per row to signed 8-bit integers with a float scale.

@@ -25,8 +25,9 @@ final class ChineseLearnedProvenanceTests: XCTestCase {
         let second = try store()
         _ = try second.importFile(Data("早点\tzao dian\t7\n".utf8))
         XCTAssertTrue(second.applyPending())
-        for _ in 0..<2 {
-            XCTAssertEqual(try second.restoreBackup(backup), 3)
+        // 早点 is there already, and the second time everything is.
+        for added in [2, 0] {
+            XCTAssertEqual(try second.restoreBackup(backup), added)
             for pending in [true, false] {
                 if !pending { XCTAssertTrue(second.applyPending()) }
                 let words = try second.words()

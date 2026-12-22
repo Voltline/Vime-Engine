@@ -44,6 +44,16 @@ nonisolated struct ChineseCollocationHistory {
         stamps[i] = stamp
     }
 
+    /// Adds another history's records, keeping the newer of two that compete.
+    mutating func merge(_ data: Data) {
+        var other = Self()
+        other.load(data)
+        for i in other.stamps.indices where other.stamps[i] != 0 {
+            let at = slot(other.tags[i])
+            if stamps[at] < other.stamps[i] { put(other.tags[i], other.stamps[i], at: at) }
+        }
+    }
+
     func packed() -> Data {
         var data = Data(capacity: count * Self.recordBytes)
         for i in stamps.indices.filter({ stamps[$0] != 0 }).sorted(by: { stamps[$0] > stamps[$1] }) {

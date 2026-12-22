@@ -1,10 +1,11 @@
 import Foundation
 
-/// Only constructed by the opt-in extension build. No keys or candidate
-/// strings are written to the preference store.
-@MainActor final class ChineseActiveTrial {
+/// The options in 个性化, made while one of them is on. No keys or candidate
+/// strings are written to the preference store. The stored names (`m8.…`)
+/// predate the options' names and stay, so nothing learned is lost.
+@MainActor final class ChinesePersonalization {
     struct Options: Equatable {
-        let cache, spelling, corrections: Bool
+        let spelling, corrections: Bool
         var semantic = false
         let resetID: String?
         /// Changed by the app's "clear" button: clears the semantic profile only.
@@ -18,15 +19,12 @@ import Foundation
     }
 
     let options: Options
-    let cache: ChinesePersonalRankingCache?
     let directory: URL
-    var ranking: (actual: [Int], baseline: [Int]?)?
     var deferred = false
     var extraIndex: Int?
     let defaults: UserDefaults
     var field: () -> String?
-    private var model: PersonalBehaviorModel
-    private var nextID: UInt64 = 0
+    private var habit: ChineseSpellingHabit
     private var skipped: [ChineseCorrectionKind: Set<Int>] = [:]
     private let key = "m8.active.forms.v1"
     var selection: (CandidateSelectionToken, Skip)?
@@ -38,7 +36,7 @@ import Foundation
     private var semanticSeen: Set<UInt64> = []
     private var semanticSeenDay = 0
     /// Counts of rounds since the last append: triggered, nominated, passed, shown.
-    var semanticPending = M8TrialMetrics()
+    var semanticPending = PersonalizationMetrics()
     /// The last shown swap: the order before and after, and the nominee.
     var semanticSwap: (before: [Int], after: [Int], nominee: Int)?
 
@@ -47,15 +45,12 @@ import Foundation
         self.options = options
         self.defaults = defaults
         self.field = field
-        cache = options.cache ? .init(directory: directory, parameters: .init(capacity: .probation)) : nil
-        cache?.applyResetIfNeeded(resetID: options.resetID)
         let epoch = "m8.active.reset"
         if defaults.string(forKey: epoch) != options.resetID {
             defaults.removeObject(forKey: key)
             defaults.set(options.resetID, forKey: epoch)
         }
-        model = defaults.data(forKey: key).flatMap { try? PersonalBehaviorModel.decodeSnapshot($0) }
-            ?? PersonalBehaviorModel()
+        habit = defaults.data(forKey: key).flatMap(ChineseSpellingHabit.init(data:)) ?? ChineseSpellingHabit()
         // A learning reset, or the app's clear button, removes the profile.
         let semanticEpoch = "m8.semantic.reset", semanticReset = "\(options.resetID ?? "")|\(options.semanticClearID ?? "")"
         if defaults.string(forKey: semanticEpoch) != semanticReset {
@@ -69,7 +64,7 @@ import Foundation
         }
     }
 
-    /// The table the trial reads; tests replace it.
+    /// The table the option reads; tests replace it.
     nonisolated(unsafe) static var tableProvider: () -> ChineseSemanticTable? = { ChineseSemanticTable.bundled() }
 
     /// The profile direction to nominate with, or nil (off, no table, short evidence).
@@ -84,7 +79,7 @@ import Foundation
         guard options.semantic, let table = semanticTable, var profile = semanticProfile,
               (2...4).contains(word.count), word.unicodeScalars.allSatisfy({ $0.properties.isIdeographic }),
               let vector = table.vector(word) else { return }
-        // Cleared in the app since this trial began: learn nothing until the
+        // Cleared in the app since this began: learn nothing until the
         // keyboard reads its options again and starts afresh.
         guard defaults.string(forKey: ChineseInputSession.semanticClearKey) == options.semanticClearID else {
             semanticProfile = nil
@@ -101,30 +96,24 @@ import Foundation
     func flushSemantic() {
         guard semanticPending[.semanticTriggered] > 0 else { return }
         semanticPending.append(to: directory)
-        semanticPending = M8TrialMetrics()
+        semanticPending = PersonalizationMetrics()
     }
 
-    func kept(_ features: ChineseBehaviorFeatures, day: Double) {
+    func kept(_ features: ChineseSpellingFeatures, day: Double) {
         guard options.spelling, field() != nil, features.syllableCount > 0 else { return }
-        nextID &+= 1
-        model.recordSpellingCommit(eventID: nextID, length: .from(syllableCount: features.syllableCount),
-            form: features.fullSyllables ? .fullPinyin : (features.initialsOnly ? .abbreviated : .mixedPinyin), day: day)
-        if let data = try? model.encodeSnapshot() { defaults.set(data, forKey: key) }
+        habit.record(features.form, syllables: features.syllableCount, day: day)
+        if let data = habit.data { defaults.set(data, forKey: key) }
     }
 
-    func budget(_ features: ChineseBehaviorFeatures, day: Double) -> ChineseSearchBudget {
-        guard options.spelling, field() != nil, !features.fullSyllables, features.syllableCount > 0 else { return .standard }
-        let prediction = model.predict(for: .init(correctionKind: .abbreviationExpansion,
-            lengthBucket: .from(syllableCount: features.syllableCount),
-            spellingForm: features.initialsOnly ? .abbreviated : .mixedPinyin, slot: .third,
-            publicCorrectProb: 0, displacedStandardMass: 0, publicWouldShow: false, timestampDays: day))
-        return prediction.searchBudgetPreference.multiplier > 1 ? .reusePool : .standard
+    func findsMore(_ features: ChineseSpellingFeatures, day: Double) -> Bool {
+        guard options.spelling, field() != nil, !features.fullSyllables, features.syllableCount > 0 else { return false }
+        return habit.favors(features.form, syllables: features.syllableCount, day: day)
     }
 
     // No calibrated public probabilities on device. Only consecutive explicit
     // preferences for literal conversions count, once per distinct composition.
     // Never persist fingerprints. Accepting that correction class cancels deferral.
-    private var minimum: Int { Int(model.config.minEffectiveExposureToSuppress.rounded(.up)) }
+    private let minimum = 6
 
     @discardableResult func keptSkip(_ skip: Skip, text: String) -> Bool {
         guard options.corrections, field() == skip.document, text == skip.expected,

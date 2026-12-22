@@ -1,10 +1,9 @@
 import Foundation
 
 /// A closed schema. Neither the on-disk snapshot nor exports accept arbitrary keys.
-@_spi(M8Survey) public nonisolated struct M8TrialMetrics: Codable, Sendable {
+@_spi(Personalization) public nonisolated struct PersonalizationMetrics: Codable, Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case kept, taps, cacheScored, cacheHit, changed, leadChanged, promotedEntries
-        case movedUp, movedDown, newlyRanked, tappedUp
+        case kept, taps
         case full, abbreviated, mixed, expanded, extraOffered, extraChosen
         case correctionSecond, confirmedSkip, deferred, choseLiteral, choseDeferred
         // Semantic nomination: rounds that met the conditions, had a nominee,
@@ -14,14 +13,20 @@ import Foundation
         case semanticChosen, semanticUndone, semanticLearned
     }
 
+    /// Counts of an option that is standard now. Files keep them.
+    private static let retired = ["cacheScored", "cacheHit", "changed", "leadChanged", "promotedEntries",
+                                  "movedUp", "movedDown", "newlyRanked", "tappedUp"]
+
     private var totals: [String: Int] = [:]
     public init() {}
     public subscript(_ key: Key) -> Int { totals[key.rawValue] ?? 0 }
+    /// The folder of the counts, inside the keyboard's shared container.
+    public static let folder = "M8Trial-v1"
 
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode([String: Int].self)
-        for key in Key.allCases {
-            if let n = raw[key.rawValue], n > 0 { totals[key.rawValue] = n }
+        for key in Key.allCases.map(\.rawValue) + Self.retired {
+            if let n = raw[key], n > 0 { totals[key] = n }
         }
     }
 
@@ -35,21 +40,7 @@ import Foundation
         totals[key.rawValue] = min(self[key], Int.max - n) + n
     }
 
-    // Same Rime pool, model scores and filters. No second inference.
-    mutating func compare(_ actual: [Int], baseline: [Int], chosen: Int?, tap: Bool) {
-        count(.cacheHit)
-        guard actual != baseline else { return }
-        count(.changed)
-        if actual.first != baseline.first { count(.leadChanged) }
-        guard let chosen, let rank = actual.firstIndex(of: chosen) else { return }
-        guard let old = baseline.firstIndex(of: chosen) else { count(.newlyRanked); return }
-        if rank < old {
-            count(.movedUp)
-            if tap { count(.tappedUp) }
-        } else if rank > old { count(.movedDown) }
-    }
-
-    private static let writer = DispatchQueue(label: "Vime.M8TrialMetrics", qos: .utility)
+    private static let writer = DispatchQueue(label: "Vime.PersonalizationMetrics", qos: .utility)
     private static let name = "totals-v1.json"
     public static func read(directory: URL) throws -> Self {
         do {

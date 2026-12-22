@@ -62,8 +62,7 @@ out="$(mktemp -d)/run"
 bash Tools/VimeBench/build.sh "$out"
 BENCH_JOBS=4 bash Tools/VimeBench/transfer.sh "$out"   # 四组参数
 BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"       # 只对短简拼启用
-bash Tools/M8/Lifetime/four.sh                         # 统一补词的四组对照
 swift test --package-path Dependencies/VimeRime --filter T9Tests
 ```
 
-输出字段见 [Vime-Bench](../../Tools/VimeBench/README.md)。原始逐题记录保留在 git 历史中，见[测量方法](Methods.md#原始记录)。
+统一补词的四组对照见 [b4f6502 的 Tools/M8](https://github.com/Voltline/Vime-Engine/tree/b4f65022d0184a7f26ca78af801d827248136173/Tools/M8/Lifetime)。输出字段见 [Vime-Bench](../../Tools/VimeBench/README.md)。原始逐题记录保留在 git 历史中，见[测量方法](Methods.md#原始记录)。
