@@ -55,6 +55,7 @@ public final class EngineHost {
     /// queued operations cannot inherit the next editor's permissions.
     public func setPrivateInput(_ enabled: Bool) {
         guard enabled != privateInput else { return }
+        finishLearningFeedback()
         let outgoing = sessions
         sessions.removeAll()
         for old in outgoing.values {
@@ -129,6 +130,7 @@ public final class EngineHost {
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
         kanaToggle = nil
+        finishLearningFeedback()
         inputField += 1
         leftContext = ""
         syncExclusionPolicy()
@@ -180,7 +182,13 @@ public final class EngineHost {
         }
     }
 
+    /// Counts and learns the last commit while its field is still current.
+    private func finishLearningFeedback() {
+        for session in sessions.values { session.finishLearningFeedback() }
+    }
+
     public func releaseInactiveResources() {
+        finishLearningFeedback()
         for session in sessions.values { session.releaseInactiveResources() }
         releaseModelTransientBuffers()
     }

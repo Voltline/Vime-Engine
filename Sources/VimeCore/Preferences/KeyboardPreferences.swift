@@ -50,8 +50,13 @@ public struct KeyboardPreferences {
         defer { sharedStoreLock.unlock() }
         if cachedSharedStoreChecked { return cachedSharedStore }
         cachedSharedStoreChecked = true
-        if FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) != nil {
+        if let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
+            #if os(Android)
+            cachedSharedStore = LearningStateDefaults(suiteName: appGroup, file: container.appendingPathComponent("LearningState.plist"))
+            #else
+            _ = container
             cachedSharedStore = UserDefaults(suiteName: appGroup)
+            #endif
         }
         return cachedSharedStore
     }

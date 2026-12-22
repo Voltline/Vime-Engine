@@ -153,6 +153,8 @@ python3 -B -m unittest discover -s scripts
 
 失败时返回 `{"error":"personalization"}`。
 
+Android 的 `UserDefaults` 不写入磁盘。拼写习惯、兴趣方向、清除请求和待删的日语词保存在数据目录的 `container/LearningState.plist`，设置仍由客户端每次启动时传入。键盘收起时要调用 `releaseInactiveResources`，最后一次上屏才会计入学习。
+
 ## 验证与定位
 
 | 层级 | 运行方式 | 可验证内容 |
