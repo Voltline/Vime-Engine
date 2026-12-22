@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import CoreML
 import Accelerate
 import os
@@ -110,6 +111,7 @@ nonisolated final class VimeKVBatchLanguageModel {
     static let defaultRowTokens = 256
     let vocabularySize = ChineseLanguageModel.vocabulary
     /// The release and package, for diagnostics.
+    let manifestDigest: String
     let modelVersion: String
     let maximumBatch: Int
     let tolerance: Tolerance
@@ -176,7 +178,9 @@ nonisolated final class VimeKVBatchLanguageModel {
     init(bundle: Bundle = .main, variant: Variant = .v2, computeUnits: MLComputeUnits = .cpuOnly) throws {
         guard let manifestURL = bundle.url(forResource: variant.manifestResource, withExtension: "json")
         else { throw VimeLanguageModel.Failure.resources }
-        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL))
+        let data = try Data(contentsOf: manifestURL)
+        let manifest = try JSONDecoder().decode(Manifest.self, from: data)
+        manifestDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let batch = manifest.kv_batch_v4
         let batchedFunctions: [Function] = [.logits, .scored, .score]
         guard manifest.format == variant.manifestFormat,

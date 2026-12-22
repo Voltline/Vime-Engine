@@ -722,6 +722,25 @@ char *vime_rime_schema_opencc_config(VimeRimeSession session, const char *name_s
     }
 }
 
+char *vime_rime_correction_path(VimeRimeSession session, int32_t index) {
+    char *result = nullptr;
+    guarded([&] {
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *ctx = owner ? owner->context() : nullptr;
+        auto menu = ctx && ctx->HasMenu() ? ctx->composition().back().menu : nullptr;
+        if (!menu || index < 0 || size_t(index) >= menu->candidate_count()) return false;
+        auto candidate = menu->GetCandidateAt(size_t(index));
+        if (!candidate) return false;
+        auto phrase = std::dynamic_pointer_cast<rime::Phrase>(
+            rime::Candidate::GetGenuineCandidate(candidate));
+        if (!phrase) return false;
+        auto trace = phrase->correction_path();
+        if (!trace.empty()) result = copy(trace.c_str());
+        return true;
+    });
+    return result;
+}
+
 void vime_rime_string_free(char *text) { std::free(text); }
 
 static int32_t exportWords(const char *database, const char *name, const char *text, bool backup) {

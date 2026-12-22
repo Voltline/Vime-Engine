@@ -164,6 +164,11 @@ char *vime_rime_opencc_convert(const char *config, const char *text);
 /// "s2t.json" or "s2twp.json"; NULL `name_space` reads "simplifier"), or NULL
 /// when unavailable. Free with vime_rime_string_free.
 char *vime_rime_schema_opencc_config(VimeRimeSession session, const char *name_space);
+/// Already materialized menu entries only. Each corrected edge is
+/// start:end:dictionarySyllableID:spellingType:source; (byte offsets, end exclusive).
+/// Source 0 = spelling graph rule, 1 = runtime corrector.
+/// Free with vime_rime_string_free. NULL if unavailable.
+char *vime_rime_correction_path(VimeRimeSession session, int32_t index);
 void vime_rime_string_free(char *text);
 
 /// Writes the entries of the user dictionary database at `database` (a

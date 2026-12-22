@@ -1,0 +1,10 @@
+scope,n,repeat_top1,repeat_top5,had_early,later_first,lead_changed,strip_changed,top1_gain,top1_loss,top5_gain,top5_loss
+all,720,5,0,719,1,10,16,11,0,2,0
+seen,360,3,0,360,0,5,9,5,0,1,0
+new,360,2,0,359,1,5,7,6,0,1,0
+full,120,0,0,120,0,0,0,0,0,0,0
+initials,120,0,0,120,0,0,0,0,0,0,0
+mixed,120,0,0,120,0,0,2,0,0,0,0
+typo,120,5,0,120,0,10,14,10,0,1,0
+ninekey,120,0,0,119,1,0,0,1,0,1,0
+flypy,120,0,0,120,0,0,0,0,0,0,0

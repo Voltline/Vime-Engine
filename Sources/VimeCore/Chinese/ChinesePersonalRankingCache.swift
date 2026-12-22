@@ -16,8 +16,8 @@ import Foundation
 ///     (`0.85x`, taking the best match), so whole-sentence candidates can match learned
 ///     "prev word -> next word" collocations.
 /// - **Score scale aligned with `ChineseCandidateRanking`**:
-///   two or three picks in a context move a word past one or two places
-///   (`placePenalty = 1.0`); the bonus stays below `keepBonus = 2.0` (`maximumBonus = 1.9`,
+///   each position costs 1.0 for ordinary input and 0.5 for short abbreviations.
+///   The bonus stays below `keepBonus = 2.0` (`maximumBonus = 1.9`,
 ///   natural-log scale) with `minimumSelections = 2`, 30-day half-life and `priorMass = 1.0`
 ///   Bayesian shrinkage, so it never overrides lead-stability protection.
 /// - **Lazy-loaded & debounced background writes**: never parses or writes JSON on the
@@ -33,7 +33,7 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         static let sentencePrefixFactor = 0.85
         static let shortContextFactor = 0.90
         static let maximumBonus = 1.9
-        static let maximumEntries = 1024
+        static let maximumEntries = 2048
         static let maximumFileBytes = 512 * 1024
         static let writeCoalesceDelay: TimeInterval = 1.5
 
@@ -53,7 +53,14 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         static let undoWindowSeconds: TimeInterval = 5.0
     }
 
+    // Research variants never read or overwrite the production archive.
+    enum Capacity: String, Sendable {
+        case standard, double, probation
+        var limit: Int { self == .standard ? Policy.maximumEntries : 2048 }
+    }
+
     struct Parameters: Equatable, Sendable {
+        var capacity: Capacity = .standard
         var minimumSelections: Int = Policy.minimumSelections
         var halfLife: TimeInterval = Policy.halfLife
         var priorMass: Double = Policy.priorMass
@@ -80,6 +87,9 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         var resetID: String?
         var entries: [Entry]
         var penalties: [Entry]?
+        var trials: Data?
+        // Optional v1 extension. Older clients can continue reading the confirmed entries.
+        var firstHits: Data?
     }
 
     public static let shared = ChinesePersonalRankingCache(directory: ChinesePersonalRankingCache.defaultDirectory())
@@ -89,7 +99,10 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private let fileURL: URL?
     private let parameters: Parameters
 
+    private var trials: SpellingTrials?
+    private var firstHits = ChineseCollocationHistory()
     private var loaded = false
+    private var preserveArchive = false
     private var entriesByKey: [String: Entry] = [:]
     private var penaltiesByKey: [String: Entry] = [:]
     private var totalEvidenceByContext: [String: Double] = [:]
@@ -98,7 +111,10 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private var pendingFlushWork: DispatchWorkItem?
 
     init(directory: URL?, parameters: Parameters = Parameters()) {
-        self.fileURL = directory?.appendingPathComponent("ChinesePersonalRanking.json")
+        let capacity = parameters.capacity
+        trials = capacity == .probation ? SpellingTrials() : nil
+        let name = capacity == .standard ? "ChinesePersonalRanking.json" : "M8-\(capacity.rawValue).plist"
+        self.fileURL = directory?.appendingPathComponent(name)
         self.parameters = parameters
     }
 
@@ -328,6 +344,8 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         lock.lock()
         ensureLoadedLocked()
         if lastResetID != resetID {
+            trials?.reset()
+            firstHits = ChineseCollocationHistory()
             entriesByKey.removeAll()
             penaltiesByKey.removeAll()
             totalEvidenceByContext.removeAll()
@@ -342,6 +360,9 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     func clear(resetID: String? = nil) {
         lock.lock()
         loaded = true
+        trials?.reset()
+        preserveArchive = false
+        firstHits = ChineseCollocationHistory()
         entriesByKey.removeAll()
         penaltiesByKey.removeAll()
         totalEvidenceByContext.removeAll()
@@ -359,6 +380,18 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         }
     }
 
+    /// A trial cache belongs to a session. Retain it through the last write
+    /// even when the keyboard switches languages during the coalescing delay.
+    func flushOnHide() {
+        lock.lock()
+        defer { lock.unlock() }
+        pendingFlushWork?.cancel()
+        pendingFlushWork = nil
+        guard let snapshot = makeArchiveSnapshotLocked() else { return }
+        dirty = false
+        ioQueue.async { self.writeArchiveToDisk(snapshot) }
+    }
+
     /// Forces any pending coalesced write to disk immediately (used in tests and lifecycle hooks).
     func flushSynchronously() {
         lock.lock()
@@ -368,10 +401,10 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         dirty = false
         lock.unlock()
 
-        if let snapshot {
-            ioQueue.sync {
-                self.writeArchiveToDisk(snapshot)
-            }
+        // A scheduled reset may already have taken the snapshot. Wait for
+        // that write as well before a caller reopens the archive.
+        ioQueue.sync {
+            if let snapshot { self.writeArchiveToDisk(snapshot) }
         }
     }
 
@@ -381,6 +414,27 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         let count = entriesByKey.count
         lock.unlock()
         return count
+    }
+
+    private var promotions = 0
+    var promotionCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return promotions
+    }
+
+    var trialCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return trials?.count ?? 0
+    }
+
+    var firstHitCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        ensureLoadedLocked()
+        return firstHits.count
     }
 
     var penaltyEntryCount: Int {
@@ -549,9 +603,23 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
             entriesByKey[key] = existing
             totalEvidenceByContext[ctxHash] = max(0, (totalEvidenceByContext[ctxHash] ?? 0) - prevEvidence) + newEvidence
         } else {
-            let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: weight, confirmations: 1, updatedAt: ts)
-            entriesByKey[key] = entry
-            totalEvidenceByContext[ctxHash, default: 0] += weight
+            // A single observation cannot affect ranking. Keep just its fingerprint
+            // until the next confirmation, then include both (decayed) weights.
+            var evidence = weight
+            var confirmations = 1
+            if trials != nil {
+                guard let first = trials?.observe(key, weight: weight, at: ts) else { return }
+                promotions += 1
+                evidence += decayed(first.weight, elapsed: max(0, ts - first.at))
+                confirmations = 2
+            } else if parameters.capacity == .standard && parameters.minimumSelections > 1 {
+                guard let first = firstHits.observe(key, weight: weight, at: ts) else { return }
+                evidence += decayed(first.weight, elapsed: ts - first.at)
+                confirmations = 2
+            }
+            entriesByKey[key] = Entry(ctxHash: ctxHash, surface: surface, evidence: evidence,
+                                      confirmations: confirmations, updatedAt: ts)
+            totalEvidenceByContext[ctxHash, default: 0] += evidence
         }
     }
 
@@ -572,8 +640,8 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     }
 
     private func pruneLocked(now ts: TimeInterval) {
-        guard entriesByKey.count > Policy.maximumEntries else { return }
-        entriesByKey = strongest(entriesByKey, keeping: Policy.maximumEntries, now: ts, halfLife: parameters.halfLife)
+        guard entriesByKey.count > parameters.capacity.limit else { return }
+        entriesByKey = strongest(entriesByKey, keeping: parameters.capacity.limit, now: ts, halfLife: parameters.halfLife)
         rebuildContextTotalsLocked()
     }
 
@@ -590,17 +658,34 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
     private func ensureLoadedLocked() {
         guard !loaded else { return }
         loaded = true
-        guard let url = fileURL,
-              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let size = attrs[.size] as? Int, size <= Policy.maximumFileBytes,
-              let data = try? Data(contentsOf: url),
-              let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+        guard let url = fileURL else { return }
+        let archive: Archive
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard let size = attrs[.size] as? Int, size <= Policy.maximumFileBytes else {
+                preserveArchive = true
+                return
+            }
+            let data = try Data(contentsOf: url)
+            archive = parameters.capacity == .standard
+                ? try JSONDecoder().decode(Archive.self, from: data)
+                : try PropertyListDecoder().decode(Archive.self, from: data)
+            guard archive.version == (parameters.capacity == .standard ? 1 : 2) else { preserveArchive = true; return }
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch {
+            // Never replace an unreadable learning file with a fresh empty cache.
+            preserveArchive = true
             return
         }
+        if let packed = archive.firstHits { firstHits.load(packed) }
+        // Keep legacy singletons in place. A second observation upgrades them
+        // through the normal update path without losing their original timestamp.
         lastResetID = archive.resetID
         entriesByKey.removeAll(keepingCapacity: true)
         penaltiesByKey.removeAll(keepingCapacity: true)
-        for entry in archive.entries.prefix(Policy.maximumEntries) {
+        if let data = archive.trials { trials?.load(data) }
+        for entry in archive.entries.prefix(parameters.capacity.limit) {
             entriesByKey[compositeKey(ctxHash: entry.ctxHash, surface: entry.surface)] = entry
         }
         for entry in (archive.penalties ?? []).prefix(Policy.maximumPenaltyEntries) {
@@ -609,14 +694,20 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         rebuildContextTotalsLocked()
     }
 
-    private func makeArchiveSnapshotLocked() -> Archive? {
-        guard dirty, fileURL != nil else { return nil }
-        return Archive(
-            version: 1,
+    private struct Snapshot {
+        var archive: Archive
+        let trials: SpellingTrials?
+        let history: ChineseCollocationHistory
+    }
+
+    private func makeArchiveSnapshotLocked() -> Snapshot? {
+        guard dirty, fileURL != nil, !preserveArchive else { return nil }
+        return Snapshot(archive: Archive(
+            version: parameters.capacity == .standard ? 1 : 2,
             resetID: lastResetID,
             entries: Array(entriesByKey.values),
             penalties: penaltiesByKey.isEmpty ? nil : Array(penaltiesByKey.values)
-        )
+        ), trials: trials, history: firstHits)
     }
 
     private func scheduleFlushLocked(immediate: Bool = false) {
@@ -641,11 +732,58 @@ public nonisolated final class ChinesePersonalRankingCache: @unchecked Sendable 
         }
     }
 
-    private func writeArchiveToDisk(_ archive: Archive) {
+    private func writeArchiveToDisk(_ snapshot: Snapshot) {
         guard let url = fileURL else { return }
         let fm = FileManager.default
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let data = try? JSONEncoder().encode(archive), data.count <= Policy.maximumFileBytes else { return }
-        try? data.write(to: url, options: .atomic)
+        if parameters.capacity != .standard {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            var copy = snapshot.archive
+            copy.trials = snapshot.trials?.packed()
+            while let data = try? encoder.encode(copy) {
+                if data.count <= Policy.maximumFileBytes {
+                    try? data.write(to: url, options: .atomic)
+                    return
+                }
+                // Drop the least recent probation records before any confirmed entries.
+                if let records = copy.trials, !records.isEmpty {
+                    let trim = min(records.count, ((data.count - Policy.maximumFileBytes + 11) / 12) * 12)
+                    copy.trials = Data(records.dropLast(trim))
+                } else if !copy.entries.isEmpty {
+                    copy.entries.sort { $0.evidence > $1.evidence }
+                    copy.entries.removeLast(max(1, copy.entries.count / 8))
+                } else { return }
+            }
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        var archive = snapshot.archive
+        // Keep the most valuable entries first for clients with the old 1,024 limit.
+        let now = archive.entries.map(\.updatedAt).max() ?? 0
+        archive.entries = archive.entries.map { entry in
+            (entry, decayed(entry.evidence, elapsed: now - entry.updatedAt))
+        }.sorted { $0.1 > $1.1 }.map { $0.0 }
+        if snapshot.history.count > 0 { archive.firstHits = snapshot.history.packed() }
+        while let data = try? encoder.encode(archive) {
+            if data.count <= Policy.maximumFileBytes {
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                         withIntermediateDirectories: true)
+                try? data.write(to: url, options: .atomic)
+                return
+            }
+            // Each 12-byte record costs exactly 16 Base64 bytes. Drop the oldest
+            // unconfirmed records before trimming the weakest positive entries.
+            if let hits = archive.firstHits {
+                let excess = data.count - Policy.maximumFileBytes
+                let trim = ((excess + 15) / 16) * ChineseCollocationHistory.recordBytes
+                archive.firstHits = trim >= hits.count ? nil : Data(hits.dropLast(trim))
+            } else if !archive.entries.isEmpty {
+                archive.entries.removeLast(max(1, archive.entries.count / 8))
+            } else {
+                return
+            }
+        }
     }
 }

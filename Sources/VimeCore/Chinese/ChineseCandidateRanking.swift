@@ -13,6 +13,15 @@ import Foundation
 nonisolated enum ChineseCandidateRanking {
     /// How many of Rime's first candidates the model may reorder.
     static let candidateLimit = 8
+    /// A short run of consonants has many plausible expansions. Keep the same
+    /// first-to-last cost span (roughly seven) across twice as many words.
+    /// A bare retroflex initial can still become a single full syllable.
+    static func isShortAbbreviation(_ input: String) -> Bool {
+        (2...4).contains(input.utf8.count)
+            && input != "zh" && input != "ch" && input != "sh"
+            && input.utf8.allSatisfy { "bpmfdtnlgkhjqxrzcsyw".utf8.contains($0) }
+    }
+
     /// The new list waits this long for the model, then shows Rime's order.
     static let window: TimeInterval = 0.060
     /// Scores that come after the window but within this much of the key
@@ -82,6 +91,8 @@ nonisolated enum ChineseCandidateRanking {
     /// What the model scores: Rime's sentences, then the other candidates it
     /// may reorder, all as indices into the candidates.
     struct Slots: Equatable {
+        // Kept with the request so a late result uses its original cost.
+        var abbreviated = false
         var sentences: [Int] = []
         var others: [Int] = []
         /// Nine-key words typed by their initials among `others`: each pays
@@ -103,13 +114,13 @@ nonisolated enum ChineseCandidateRanking {
     }
 
     /// The candidates the model may reorder: up to `sentenceLimit` of
-    /// Rime's sentences, and the others among the first `candidateLimit`
+    /// Rime's sentences, and the others among the first 8 (16 for short abbreviations)
     /// shown when only Rime's first sentence counts.
     /// Learned `userPhrase` entries keep their places unless the user has
     /// explicitly given negative feedback (`penalized`). Nine-key words typed
     /// by their `initials` join on top of the `candidateLimit` shown.
     static func slots(_ candidates: [RimeCandidate], sentenceLimit: Int = sentenceLimit,
-                      penalized: (String) -> Bool = { _ in false },
+                      abbreviated: Bool = false, penalized: (String) -> Bool = { _ in false },
                       allows: (String) -> Bool) -> Slots {
         var seen = Set<String>()
         func eligible(_ index: Int) -> Bool {
@@ -120,7 +131,8 @@ nonisolated enum ChineseCandidateRanking {
                 && seen.insert(candidate.genuine).inserted
         }
         let run = sentenceRun(candidates)
-        var slots = Slots()
+        var slots = Slots(abbreviated: abbreviated)
+        let limit = abbreviated ? 16 : candidateLimit
         // A first sentence the model may not move keeps the others out too.
         if !run.isEmpty, eligible(run.lowerBound) {
             slots.sentences = [run.lowerBound] + run.dropFirst().prefix(max(0, sentenceLimit - 1)).filter(eligible)
@@ -131,7 +143,7 @@ nonisolated enum ChineseCandidateRanking {
         for index in run.upperBound..<candidates.count {
             let initial = candidates[index].initials
             if !initial {
-                guard counted < candidateLimit else { break }
+                guard counted < limit else { break }
                 counted += 1
             }
             guard eligible(index) else { continue }
@@ -139,6 +151,55 @@ nonisolated enum ChineseCandidateRanking {
             if initial { slots.initials.insert(index) }
         }
         return slots
+    }
+
+    /// How much more the sentence before the caret must favour a rival
+    /// than the model does with no context, in log probability, before a
+    /// learned word Rime puts first gives way: (rival − learned) after the
+    /// context, less the same with no context. Offline (Tools/PreferenceStudy,
+    /// Docs/Research/Studies/LearnedWordContext.md) 2 kept the learned word
+    /// in 99% of natural contexts that wanted it and gave way in 66% of
+    /// those that wanted its homophone.
+    nonisolated(unsafe) static var learnedGuard = 2.0
+
+    /// The learned phrase Rime puts first, which the model may move only
+    /// past `learnedGuard`: nil unless the first candidate is one.
+    static func learnedLead(_ candidates: [RimeCandidate]) -> Int? {
+        guard let first = candidates.first, first.userPhrase, first.coversInput else { return nil }
+        return 0
+    }
+
+    /// Whether the learned `lead` keeps its place against the `rival` the
+    /// model put first: `scores` after the context and `blank` with none,
+    /// both for `slots.all`.
+    static func keepsLearned(_ lead: Int, against rival: Int, slots: Slots, scores: [Double],
+                             blank: [Double]) -> Bool {
+        guard let l = slots.scoreIndex(of: lead), let r = slots.scoreIndex(of: rival),
+              scores.count == slots.count, blank.count == slots.count else { return true }
+        return (scores[r] - scores[l]) - (blank[r] - blank[l]) <= learnedGuard
+    }
+
+    /// Each text's score with no context. It does not depend on what is
+    /// typed before, so scores are kept across keys for one loaded model.
+    /// Model queue only.
+    nonisolated(unsafe) private static var blankCache: (generation: UInt64?, scores: [String: Double]) = (nil, [:])
+    private static let blankCacheLimit = 1024
+
+    private static func blankScores(_ texts: [String], model: ChineseLanguageModel, generation: UInt64?,
+                                    cancelled: () -> Bool) throws -> [Double] {
+        if blankCache.generation != generation || generation == nil { blankCache = (generation, [:]) }
+        var missing: [String] = []
+        for text in texts where blankCache.scores[text] == nil && !missing.contains(text) { missing.append(text) }
+        if !missing.isEmpty {
+            let values = try model.scores(context: "", candidates: missing, cancelled: cancelled)
+            guard values.count == missing.count else { throw VimeLanguageModel.Failure.ineligible }
+            if blankCache.scores.count + missing.count > blankCacheLimit { blankCache.scores.removeAll() }
+            for (text, value) in zip(missing, values) { blankCache.scores[text] = value }
+        }
+        return try texts.map {
+            guard let value = blankCache.scores[$0] else { throw VimeLanguageModel.Failure.ineligible }
+            return value
+        }
     }
 
     /// Personal ranking adjustment (positive collocation bonus minus negative feedback penalty)
@@ -169,7 +230,8 @@ nonisolated enum ChineseCandidateRanking {
     /// `personal` add theirs (ChinesePersonalRankingCache.adjustment, in log
     /// probability) to the model's score.
     static func order(count: Int, sentences run: Range<Int>, slots: Slots, scores: [Double],
-                      kept: [Int: Double] = [:], personal: [Int: Double] = [:]) -> [Int] {
+                      kept: [Int: Double] = [:], personal: [Int: Double] = [:],
+                      temporal: [Int: Double] = [:]) -> [Int] {
         guard slots.count == scores.count, slots.canReorder, scores.allSatisfy(\.isFinite) else {
             return order(count: count, sentences: run)
         }
@@ -191,13 +253,16 @@ nonisolated enum ChineseCandidateRanking {
         // rest of an expanded menu to rediscover their display positions.
         var places: [Int] = []
         var entries: [(index: Int, score: Double)] = []
+        let penalty = slots.abbreviated ? 0.5 : placePenalty
         var plainPlace = 0
         func append(_ index: Int, at place: Int, scoreIndex: Int) {
             let initial = slots.initials.contains(index)
-            let cost = initial ? initialsCost : placePenalty * Double(plainPlace)
+            let cost = initial ? initialsCost : penalty * Double(plainPlace)
             if !initial { plainPlace += 1 }
             places.append(place)
-            entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) - cost))
+            let bonus = temporal.isEmpty || initial || slots.abbreviated || !slots.sentences.isEmpty || (personal[index] ?? 0) < 0
+                ? 0 : min(cost, max(0, temporal[index] ?? 0))
+            entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) + bonus - cost))
         }
         if let first = best.first {
             append(slots.sentences[first], at: 0, scoreIndex: first)
@@ -215,6 +280,17 @@ nonisolated enum ChineseCandidateRanking {
     final class Request: @unchecked Sendable {
         private let lock = NSLock()
         private var cancelled = false
+        // Bind priors to the model that actually scored this round, even on late publication.
+        private var temporalVersion: String?
+        var temporalModelVersion: String? {
+            lock.lock(); defer { lock.unlock() }
+            return temporalVersion
+        }
+        func bindTemporalModel(_ model: ChineseLanguageModel) {
+            lock.lock(); defer { lock.unlock() }
+            temporalVersion = model.batch.manifestDigest == ChineseTemporalPrior.manifestDigest
+                ? model.version.rawValue : nil
+        }
         let deadline: TimeInterval
         init(deadline: TimeInterval) { self.deadline = deadline }
         var isCancelled: Bool {
@@ -226,9 +302,10 @@ nonisolated enum ChineseCandidateRanking {
 
     /// Scores `texts` after `context` on the model queue and reports on the
     /// main queue: nil when the model is not ready in time. A cold model
-    /// loads for later requests but never holds this one.
+    /// loads for later requests but never holds this one. Scores of `blank`
+    /// with no context follow those of `texts` (for `keepsLearned`).
     static func score(_ texts: [String], context: String, request: Request,
-                      reuse: ChineseScoreHistory.Batch? = nil,
+                      reuse: ChineseScoreHistory.Batch? = nil, blank: [String] = [],
                       completion: @escaping @MainActor ([Double]?) -> Void) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         let warm = storage.isReady(for: .chinese)
@@ -246,7 +323,13 @@ nonisolated enum ChineseCandidateRanking {
                         result = try model.scores(context: context, candidates: texts, cancelled: cancelled)
                     }
                     if result.count == texts.count, !result.isEmpty, result.allSatisfy(\.isFinite) {
+                        request.bindTemporalModel(model)
                         scores = result
+                    }
+                    if let contextual = scores, !blank.isEmpty {
+                        let values = try blankScores(blank, model: model, generation: storage.readyChineseGeneration,
+                                                     cancelled: cancelled)
+                        scores = values.allSatisfy(\.isFinite) ? contextual + values : nil
                     }
                 } catch {
                     scores = nil

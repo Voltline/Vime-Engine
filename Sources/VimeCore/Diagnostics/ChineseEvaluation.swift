@@ -228,8 +228,12 @@ public enum ChineseEvaluation {
                                "genMs": readyMs.max() ?? 0, "syncMs": syncMs, "readyMs": readyMs, "reinjected": reinjected])
                     continue
                 }
+                session.lateUpdates = [:]
                 for letter in keys { _ = session.type(String(letter)); settle(0.0) }
+                let typing = session.lateUpdates
+                session.lateUpdates = [:]
                 settle(1.0)
+                let late = session.lateUpdates
                 let shown = Array(session.candidatePresentations.map(\.text).prefix(topCount))
                 let origin = session.leadOrigin
                 let t0 = ProcessInfo.processInfo.systemUptime
@@ -241,6 +245,8 @@ public enum ChineseEvaluation {
                 var line: [String: Any] = ["id": id, "kind": unslipped ? "\(caseKind)-none" : caseKind, "text": text,
                     "variant": variant.name, "prod": shown, "gen": Array(generated), "genMs": genMs, "reinjected": reinjected]
                 if !origin.isEmpty { line["origin"] = origin }
+                if !late.isEmpty { line["late"] = late }
+                if !typing.isEmpty { line["lateTyping"] = typing }
                 if recordsPool { line["pool"] = { poolLock.lock(); defer { poolLock.unlock() }; return lastPool }() }
                 try write(line)
             }

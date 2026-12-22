@@ -1,0 +1,9 @@
+layout,method,cases,starts,at_end,correct_lead,reachable,not_visible
+full,calibrated,894,1855,41,13,16,12
+full,raw,894,898,13,4,5,4
+initials,calibrated,894,1152,753,184,81,488
+initials,raw,894,428,126,10,18,98
+mixed,calibrated,894,1838,377,100,85,192
+mixed,raw,894,731,69,12,14,43
+ninekey,calibrated,894,2935,109,16,36,57
+ninekey,raw,894,1606,29,5,9,15
