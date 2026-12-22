@@ -194,6 +194,8 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     // A test session can isolate filtering from the interactive tap deadline.
     var stabilityWindowOverride: TimeInterval?
+    // Ranking probes count model calls before any asynchronous correction or generation.
+    var schedulesPauseWork = true
 
     /// Whether a late change from `source` may still alter the shown list.
     private func allowsLateUpdate(_ source: String) -> Bool {
@@ -2034,7 +2036,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             }
         }
         markLateCorrection()
-        guard !isRadicalLookup, whole else { return }
+        guard schedulesPauseWork, !isRadicalLookup, whole else { return }
         scheduleCorrections()
         scheduleSentenceCorrection()
         scheduleSentenceGeneration()

@@ -308,6 +308,9 @@ extension ChineseTemporalPriorTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let session = ChineseInputSession(engine: RimeEngine(data: URL(fileURLWithPath: data),
                                                              userDirectory: root, permitsLearning: false))
+        // Zero-delay follow-ups race the next key and share the model counter.
+        // Hold these constant when comparing calls made by ranking itself.
+        session.schedulesPauseWork = false
         session.rankingWindow = 2
         session.sentMessageProvider = { nil }
         func settle() async throws {

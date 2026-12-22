@@ -21,6 +21,9 @@ import Foundation
         let session = ChineseInputSession(engine: engine, exclusions: LearningExclusionList(bundle: bundle),
             exclusionsApply: { true }, blocklist: LearningExclusionList(bundle: bundle, resource: "PredictionBlocklist"),
             userDictionary: ChineseUserDictionaryStore(directory: root, defaults: defaults))
+        // Zero-delay follow-ups race the next key and share the model counter.
+        // Hold these constant when comparing calls made by ranking itself.
+        session.schedulesPauseWork = false
         session.rankingWindow = 2
         session.sentMessageProvider = { nil }
         session.updateIntelligence(ranking: .engine, suggestionsEnabled: false)
