@@ -25,6 +25,7 @@ text = cache.read_text()
 for old, new, n in [
     ('private var loaded = false', '''private var loaded = false
     var adaptiveAdmission = false
+    var compactTrim = false
     private var trials: [Int: Trial] = [:]''', 1),
     ('entriesByKey.removeAll()', 'entriesByKey.removeAll()\n        trials.removeAll()', 2),
     ('let entry = Entry(ctxHash: ctxHash, surface: surface, evidence: weight, confirmations: 1, updatedAt: ts)',
@@ -42,29 +43,10 @@ for old, new, n in [
     text = text.replace(old, new)
 cache.write_text(text + '\n' + Path(__file__).with_name('Admission.swift').read_text())
 
-# V7 decides once per ranking request, before model execution. Never read gold or final length.
-ranking = out/'ChineseCandidateRanking.swift'
-text = ranking.read_text()
-for old, new in [
-    ('var initials: Set<Int> = []', 'var initials: Set<Int> = []\n        var abbreviated = false'),
-    ('penalized: (String) -> Bool =', 'abbreviated: Bool = false, penalized: (String) -> Bool ='),
-    ('var slots = Slots()', 'var slots = Slots()\n        slots.abbreviated = abbreviated'),
-    ('guard counted < candidateLimit', 'guard counted < (abbreviated ? 16 : candidateLimit)'),
-    ('initialsCost : placePenalty *', 'initialsCost : (slots.abbreviated ? 0.5 : placePenalty) *'),
-]:
-    if text.count(old) != 1:
-        raise ValueError(old)
-    text = text.replace(old, new)
-ranking.write_text(text)
+# V7 runs the shipping policy; isolate the historic controls from it.
 session = (src/'ChineseInputSession.swift').read_text()
-hook = 'next.candidates,\n            sentenceLimit: sentenceLimit,\n            penalized:'
+hook = 'abbreviated: !nineKey'
 if session.count(hook) != 1:
     raise ValueError(hook)
-session = session.replace(hook, '''next.candidates,
-            sentenceLimit: sentenceLimit,
-            abbreviated: CommandLine.arguments[1] == "V7" && !nineKey && keyed == nil
-                && (2...4).contains(next.input.utf8.count)
-                && next.input.allSatisfy { "bpmfdtnlgkhjqxrzcsyw".contains($0) }
-                && !["zh","ch","sh"].contains(next.input),
-            penalized:''')
-(out/'ChineseInputSession.swift').write_text(session)
+(out/'ChineseInputSession.swift').write_text(session.replace(
+    hook, 'abbreviated: CommandLine.arguments[1] == "V7" && !nineKey'))

@@ -16,8 +16,8 @@ import Foundation
 ///     (`0.85x`, taking the best match), so whole-sentence candidates can match learned
 ///     "prev word -> next word" collocations.
 /// - **Score scale aligned with `ChineseCandidateRanking`**:
-///   two or three picks in a context move a word past one or two places
-///   (`placePenalty = 1.0`); the bonus stays below `keepBonus = 2.0` (`maximumBonus = 1.9`,
+///   each position costs 1.0 for ordinary input and 0.5 for short abbreviations.
+///   The bonus stays below `keepBonus = 2.0` (`maximumBonus = 1.9`,
 ///   natural-log scale) with `minimumSelections = 2`, 30-day half-life and `priorMass = 1.0`
 ///   Bayesian shrinkage, so it never overrides lead-stability protection.
 /// - **Lazy-loaded & debounced background writes**: never parses or writes JSON on the

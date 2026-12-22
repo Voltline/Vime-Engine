@@ -74,3 +74,28 @@ python3 -B Tools/VimeBench/gate_coverage.py "$HOME/Documents/Vime-M9/Claude/resu
 ```
 
 V7 从当前请求的输入判断是否包含 2 至 4 个拼音声母首字母，跳过 zh、ch、sh 和其他键位布局。每轮请求单独保留决定，延迟排序使用原请求的代价。独立覆盖率脚本只审计原始键串，未重放会话内部状态。输出 gate/transfer.csv、coverage.csv。
+
+### 引擎接入后的复核
+
+V7 使用分支内的排序实现，历史变体由 overlay.py 在编译副本中关闭短简拼分支。回放前按仓库锁定版本检出词典子模块。build.sh 与 followup.sh 使用相同的 SwiftPM 链接对象，排除其他可执行文件与测试目标。
+
+```bash
+# 接续上面的 build.sh
+BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"
+bash Tools/VimeBench/followup.sh "$out"
+"$out/Cache-study" Tools/VimeBench/cases.txt --adaptive --compact > "$out/compact.csv"
+# 需要外部的 Claude 逐键数据及 Gemini 温度参数
+python3 -B Tools/VimeBench/pause.py "$HOME/Documents/Vime-M9" "$out/pause.csv"
+```
+
+retention.csv 在 900 个旧搭配后切换 15 天，再回到原话题 3 天。day 0 为换题前，2 和 15 为新话题，16 和 18 为回到旧话题。含耗时的两行分别统计第 1–2、3–15 天写入调用，不含同步落盘时间。restart 以临时目录每天写入后新建缓存实例，模拟内存状态丢失。noise 每天给出互不重复的搭配。compact 只改实验副本的淘汰批量。
+
+pause.csv 读取 Claude/results/raw.ndjson.gz、Claude/syllables.txt 和 Gemini-M94/m94_summary.json。warm 为连续生成末键，cold 为独立冷调用，overlap 和 additional 分别是同组及未参与生成预算对照的实际停顿后列表。后两者没有单独的生成 token 数。置信区间按句簇配对重采样，差值是保留策略减去全量生成。门槛和报告口径见[接入复核](../../Docs/Research/M9Integration.md)。
+
+gate.sh 还会单进程逆序重跑短简拼组，输出 short/transfer.csv。可在不同机器负载下使用新的输出目录重复测量。启动诊断单独运行 `bash Tools/VimeBench/startup.sh "$out"`。每轮交替启动 V1 和 V7，取逆序首个目标的两条提示后再重复一次。startup/startup.csv 中 repeat=0 为第一遍，repeat=1 为同进程复测，rank=0 表示前二十无目标，empty 单列未显示候选。
+
+运行包含词典和模型的完整测试可使用以下命令。
+
+```bash
+VIME_RIME_DATA="$VIME_RESOURCES/RimeData.bundle" M4_MODEL_BUNDLE="$VIME_RESOURCES" swift test -c release
+```

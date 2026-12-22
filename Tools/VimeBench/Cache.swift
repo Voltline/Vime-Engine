@@ -56,6 +56,7 @@ import Foundation
                 for step in [0,37] {
                     let cache = Cache(directory:nil)
                     cache.adaptiveAdmission = adaptive
+                    cache.compactTrim = CommandLine.arguments.contains("--compact")
                     for day in 0..<30 {
                         let warm = day < 15
                         let start = warm ? 0 : 1200

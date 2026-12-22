@@ -10,7 +10,7 @@ from checks import count
 def main(out, serial=False, gate=False):
     layouts = ('initials', 'mixed', 'full', 'typo')
     if serial:
-        layouts = layouts[:2]
+        layouts = layouts[:1] if gate else layouts[:2]
     n = count('transfer.txt')
     draws = random.Random(901)
     samples = [draws.choices(range(n), k=n) for _ in range(3000)]

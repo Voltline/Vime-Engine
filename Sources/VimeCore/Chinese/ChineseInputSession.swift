@@ -1253,6 +1253,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         let slots = ranks ? ChineseCandidateRanking.slots(
             next.candidates,
             sentenceLimit: sentenceLimit,
+            abbreviated: !nineKey && keyed == nil && next.caret == nil
+                && ChineseCandidateRanking.isShortAbbreviation(next.input) && !hasCapitals,
             penalized: {
                 ChinesePersonalRankingCache.shared.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
             }

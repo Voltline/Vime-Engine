@@ -12,9 +12,9 @@ extension ChinesePersonalRankingCache {
     }
 
     private func retainRecent(now: TimeInterval) {
-        // Same budget and trim interval. Only repeated entries can claim a recent slot.
+        // Compare two trim intervals at the same capacity. Only repeated entries can claim a recent slot.
         let limit = Policy.maximumEntries
-        let keep = limit - limit / 8
+        let keep = limit - (compactTrim ? 16 : limit / 8)
         let recent = entriesByKey.filter { $0.value.confirmations >= parameters.minimumSelections }
             .sorted { a, b in
                 a.value.updatedAt != b.value.updatedAt ? a.value.updatedAt > b.value.updatedAt : a.key < b.key

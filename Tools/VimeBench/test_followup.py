@@ -5,6 +5,7 @@ import csv
 from interaction import calendar, confidence
 from compare_pool import hit
 from gate_coverage import eligible
+from pause import regime
 
 
 class Followup(unittest.TestCase):
@@ -32,6 +33,14 @@ class Followup(unittest.TestCase):
         self.assertFalse(hit(wide,2,1,1))
         self.assertTrue(hit(wide,2,.5,1))
         self.assertFalse(hit(wide,1,.5,1))
+
+    def test_prefix_regime_uses_only_current_keys(self):
+        syllables = {'ni', 'hao', 'xue'}
+        prefixes = {s[:i] for s in syllables for i in range(1, len(s))}
+        for keys, expected in [('nihao','full'),('nih','full_partial'),
+                               ('nixh','mixed'),('xh','initials')]:
+            self.assertEqual(regime(keys,False,syllables,prefixes), expected)
+            self.assertEqual(regime(keys,True,syllables,prefixes),'ninekey')
 
     def test_online_gate(self):
         for key in ("", "d", "ch", "sh", "zh", "shi", "xian", "dfghj", "zxcv", "3", "12", "n'h"):

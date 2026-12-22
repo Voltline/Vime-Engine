@@ -13,6 +13,15 @@ import Foundation
 nonisolated enum ChineseCandidateRanking {
     /// How many of Rime's first candidates the model may reorder.
     static let candidateLimit = 8
+    /// A short run of consonants has many plausible expansions. Keep the same
+    /// first-to-last cost span (roughly seven) across twice as many words.
+    /// A bare retroflex initial can still become a single full syllable.
+    static func isShortAbbreviation(_ input: String) -> Bool {
+        (2...4).contains(input.utf8.count)
+            && input != "zh" && input != "ch" && input != "sh"
+            && input.utf8.allSatisfy { "bpmfdtnlgkhjqxrzcsyw".utf8.contains($0) }
+    }
+
     /// The new list waits this long for the model, then shows Rime's order.
     static let window: TimeInterval = 0.060
     /// Scores that come after the window but within this much of the key
@@ -82,6 +91,8 @@ nonisolated enum ChineseCandidateRanking {
     /// What the model scores: Rime's sentences, then the other candidates it
     /// may reorder, all as indices into the candidates.
     struct Slots: Equatable {
+        // Kept with the request so a late result uses its original cost.
+        var abbreviated = false
         var sentences: [Int] = []
         var others: [Int] = []
         /// Nine-key words typed by their initials among `others`: each pays
@@ -103,13 +114,13 @@ nonisolated enum ChineseCandidateRanking {
     }
 
     /// The candidates the model may reorder: up to `sentenceLimit` of
-    /// Rime's sentences, and the others among the first `candidateLimit`
+    /// Rime's sentences, and the others among the first 8 (16 for short abbreviations)
     /// shown when only Rime's first sentence counts.
     /// Learned `userPhrase` entries keep their places unless the user has
     /// explicitly given negative feedback (`penalized`). Nine-key words typed
     /// by their `initials` join on top of the `candidateLimit` shown.
     static func slots(_ candidates: [RimeCandidate], sentenceLimit: Int = sentenceLimit,
-                      penalized: (String) -> Bool = { _ in false },
+                      abbreviated: Bool = false, penalized: (String) -> Bool = { _ in false },
                       allows: (String) -> Bool) -> Slots {
         var seen = Set<String>()
         func eligible(_ index: Int) -> Bool {
@@ -120,7 +131,8 @@ nonisolated enum ChineseCandidateRanking {
                 && seen.insert(candidate.genuine).inserted
         }
         let run = sentenceRun(candidates)
-        var slots = Slots()
+        var slots = Slots(abbreviated: abbreviated)
+        let limit = abbreviated ? 16 : candidateLimit
         // A first sentence the model may not move keeps the others out too.
         if !run.isEmpty, eligible(run.lowerBound) {
             slots.sentences = [run.lowerBound] + run.dropFirst().prefix(max(0, sentenceLimit - 1)).filter(eligible)
@@ -131,7 +143,7 @@ nonisolated enum ChineseCandidateRanking {
         for index in run.upperBound..<candidates.count {
             let initial = candidates[index].initials
             if !initial {
-                guard counted < candidateLimit else { break }
+                guard counted < limit else { break }
                 counted += 1
             }
             guard eligible(index) else { continue }
@@ -191,10 +203,11 @@ nonisolated enum ChineseCandidateRanking {
         // rest of an expanded menu to rediscover their display positions.
         var places: [Int] = []
         var entries: [(index: Int, score: Double)] = []
+        let penalty = slots.abbreviated ? 0.5 : placePenalty
         var plainPlace = 0
         func append(_ index: Int, at place: Int, scoreIndex: Int) {
             let initial = slots.initials.contains(index)
-            let cost = initial ? initialsCost : placePenalty * Double(plainPlace)
+            let cost = initial ? initialsCost : penalty * Double(plainPlace)
             if !initial { plainPlace += 1 }
             places.append(place)
             entries.append((index, scores[scoreIndex] + (personal[index] ?? 0) - cost))

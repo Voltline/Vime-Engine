@@ -4,6 +4,44 @@ import XCTest
 final class ChineseFlowTests: XCTestCase {
     typealias Ranking = ChineseCandidateRanking
 
+    func testShortInitialsAreDistinctFromRetroflexAndMixedSpellings() {
+        for keys in ["xh", "bwg", "nhsj", "yy", "ww"] {
+            XCTAssertTrue(Ranking.isShortAbbreviation(keys), keys)
+        }
+        for keys in ["", "x", "zh", "ch", "sh", "ni", "nihao", "xueh", "x'h", "xxhhd", "XH", "94", "nv"] {
+            XCTAssertFalse(Ranking.isShortAbbreviation(keys), keys)
+        }
+    }
+
+    func testAbbreviationScoringIsBoundToTheOriginalRound() {
+        let rows = (0..<18).map { RimeCandidate(text: "茶\($0)", comment: nil) }
+        let short = Ranking.slots(rows, abbreviated: true) { _ in true }
+        let full = Ranking.slots(rows) { _ in true }
+        XCTAssertEqual(short.all, Array(0..<16))
+        XCTAssertEqual(full.all, Array(0..<8))
+        func order(_ slots: Ranking.Slots, boost: Double) -> [Int] {
+            var scores = Array(repeating: 0.0, count: slots.count)
+            scores[1] = boost
+            return Ranking.order(count: rows.count, sentences: 0..<0, slots: slots, scores: scores)
+        }
+        XCTAssertEqual(order(full, boost: 0.75).first, 0)
+        XCTAssertEqual(order(short, boost: 0.75).first, 1)
+        XCTAssertEqual(order(short, boost: 0.5), Array(rows.indices))
+        XCTAssertEqual(order(full, boost: 0.75).first, 0)
+    }
+
+    func testExpandedSlotsKeepPersonalAndPartialEntriesFixed() {
+        var rows = (0..<18).map { RimeCandidate(text: "茶\($0)", comment: nil) }
+        rows[0].userPhrase = true
+        rows[2].coversInput = false
+        let slots = Ranking.slots(rows, abbreviated: true) { $0 != "茶3" }
+        XCTAssertEqual(slots.all, [1] + Array(4..<16))
+        let scores = slots.all.map { Double($0) }
+        let order = Ranking.order(count: rows.count, sentences: 0..<0, slots: slots, scores: scores)
+        for i in [0,2,3,16,17] { XCTAssertEqual(order[i], i) }
+        XCTAssertEqual(order[1], 15)
+    }
+
     func testSparseSlotsAndInitials() {
         var rows = (0..<60).map { RimeCandidate(text: "茶\($0)", comment: nil, sentence: $0 < 5) }
         rows[1].coversInput = false
