@@ -13,10 +13,10 @@
 
 ## 研究与决策
 
-[研究报告总览](Research/README.md)按问题汇总结果与反例。先看[测量方法](Research/Methods.md)辨别计时范围，再进入单项报告。最近的独立实验是[候选生成与快照复用](Research/CandidateReuse.md)。
+[研究报告](Research/README.md)按主题各一篇，包含结论、反例和复核命令。阅读数字之前先看[测量方法](Research/Methods.md)。
 
 ## 维护与历史
 
-- 升级依赖从[上游维护流程](Upstream/Maintenance.md)开始。按组件查阅 [Rime](Upstream/Rime.md) 和 [azooKey](Upstream/AzooKey.md) 的差异地图及[首次审计](Upstream/Reviews/2026-12-17-baseline.md)。
+- 升级依赖从[上游维护流程](Upstream/Maintenance.md)开始。按组件查阅 [Rime](Upstream/Rime.md) 和 [azooKey](Upstream/AzooKey.md) 的差异地图及[历次审计](Upstream/Reviews)。
 - 来源、许可和构建适配见 [VimeRime](../Dependencies/VimeRime/UPSTREAM.md)、[VimeSentencePiece](../Dependencies/VimeSentencePiece/UPSTREAM.md) 和 [AndroidShims](../AndroidSupport/Sources/AndroidShims/README.md)。
-- [共享引擎迁移记录](SharedEngine.md)保留 M0 至 M7 的基线与验收。[全自研方案](History/Rewrite.md)已暂停，文中的阶段编号独立于共享引擎。
+- [引擎的由来](History.md)说明两端怎样合并，以及为什么没有自研转换器。

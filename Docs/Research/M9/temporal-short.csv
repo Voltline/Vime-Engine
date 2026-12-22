@@ -1,3 +1,0 @@
-variant,layout,n,first_p95_ms,top1,top1_wins,top1_losses,top1_pp,top1_low,top1_high,top5,top5_wins,top5_losses,top5_pp,top5_low,top5_high,top20,lead_changes,late_changes,pending,missing_keys
-V1,initials,96,12.240892,27,0,0,0.0,0.0,0.0,36,0,0,0.0,0.0,0.0,60,0,0,0,1
-V7,initials,96,20.307858,31,4,0,4.166667,0.0,9.375,47,11,0,11.458333,4.166667,19.791667,60,0,0,0,1

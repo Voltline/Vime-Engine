@@ -50,7 +50,7 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | `Tests/VimeCoreTests/` | 引擎的 XCTest |
 | `Dependencies/` | 内置的 librime（`VimeRime`）和 SentencePiece 分词器（`VimeSentencePiece`） |
 | `AndroidSupport/` | 在 Android 上编译 `VimeCore` 所需的系统框架替代模块和模型运行时 |
-| `Docs/` | 开发指南、研究报告、上游维护和迁移记录 |
+| `Docs/` | 开发指南、研究报告和上游维护 |
 
 ## 文档
 
@@ -59,9 +59,9 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 | 主题 | 入口 |
 |---|---|
 | 开发 | [输入流程](Docs/Architecture.md) · [客户端接入](Docs/Integration.md) · [C 接口](Docs/SessionABI.md) |
-| 性能 | [候选就绪](Docs/Research/M4Performance.md) · [九键与词典](Docs/Research/M7NineKey.md) · [候选复用](Docs/Research/CandidateReuse.md) |
-| 输入体验 | [模型价值](Docs/Research/Studies/M4ModelValue.md) · [模型介入](Docs/Research/M7Summary.md) · [候选稳定性](Docs/Research/M7Pilot.md) |
-| 维护 | [上游审计](Docs/Upstream/Maintenance.md) · [迁移记录](Docs/SharedEngine.md) · [已暂停的自研方案](Docs/History/Rewrite.md) |
+| 性能 | [查词与组句](Docs/Research/Decoding.md) · [模型评分](Docs/Research/ModelScoring.md) |
+| 输入体验 | [纠错与候选稳定](Docs/Research/Corrections.md) · [简拼与九键](Docs/Research/Abbreviations.md) · [个性化](Docs/Research/Personalization.md) · [日语](Docs/Research/Japanese.md) |
+| 维护 | [上游审计](Docs/Upstream/Maintenance.md) · [评测基准](Docs/Research/Benchmarks.md) · [引擎的由来](Docs/History.md) |
 
 ## 许可与致谢
 

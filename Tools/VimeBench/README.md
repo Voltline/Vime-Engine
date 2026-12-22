@@ -1,6 +1,6 @@
-# Vime-Bench · M9
+# Vime-Bench
 
-用 Apple Silicon Mac 上的 Release VimeCore 回放中文输入，记录逐键候选，再用相同的观测比较交互策略。[实验约定](Protocol.md) · [首轮报告](../../Docs/Research/M9Benchmark.md)
+用 Apple Silicon Mac 上的 Release VimeCore 回放中文输入，记录逐键候选，再用相同的观测比较交互策略。[实验约定](Protocol.md) · [结果与解读](../../Docs/Research/Benchmarks.md)
 
 ## 运行
 
@@ -49,7 +49,7 @@ policy.py 将按键、浏览、选择、翻页、删除及一次全拼重试按�
 
 top5、top15 人为破坏最终正确首选的 5% 或 15%，drop10 以 10% 概率移除目标，jitter 用位置噪声扰动末帧。均为期望概率。保留原首选长度估计退格成本。只检查同类劣化的方向，不预设跨类别排序。
 
-## M9.1 至 M9.5
+## 排序参数、搭配留存与其他对照
 
 在仓库根目录执行。使用全新输出目录。四组主实验默认串行，本报告用 BENCH_JOBS=4，第二次复测始终串行。回放用 V6 同时设置 16 个普通候选和 0.5 位次代价，仅限评测可执行文件。缓存原型仅由 Cache-study --adaptive 启用。
 
@@ -60,17 +60,17 @@ python3 -B -m unittest discover -s Tools/VimeBench
 bash Tools/VimeBench/build.sh "$out"
 BENCH_JOBS=4 bash Tools/VimeBench/transfer.sh "$out"
 bash Tools/VimeBench/followup.sh "$out"
-# 仅当本地已有 M9.0 两份外部结果时运行
-python3 -B Tools/VimeBench/interaction.py "$HOME/Documents/Vime-M9" "$out"
+# 仅当本地已有外部逐键结果时运行，EXTERNAL 指向其目录
+python3 -B Tools/VimeBench/interaction.py "$EXTERNAL" "$out"
 ```
 
-[研究结论](../../Docs/Research/M9Followup.md)。transfer/transfer.csv 和 serial/transfer.csv 记录四组与复测。first_p95_ms 按所有有可见帧的键计，missing_keys 给出无帧键数。admission.csv 和 control.csv 按历史量、日新增、顺序和换题天数给出仍生效的旧、新搭配数。motion.csv 按虚拟设备用户成对记录，expression.csv 每列是口语减正式表达的模型分差。interaction.py 读取 Claude/results/{raw.ndjson.gz,calibrators.json} 与 Gemini/rows_m9.csv，仅输出汇总。不要将外部原始语料、模型或用户数据提交到仓库。
+结论见[简拼与九键](../../Docs/Research/Abbreviations.md)和[评测基准](../../Docs/Research/Benchmarks.md)。transfer/transfer.csv 和 serial/transfer.csv 记录四组与复测。first_p95_ms 按所有有可见帧的键计，missing_keys 给出无帧键数。admission.csv 和 control.csv 按历史量、日新增、顺序和换题天数给出仍生效的旧、新搭配数。motion.csv 按虚拟设备用户成对记录，expression.csv 每列是口语减正式表达的模型分差。interaction.py 读取 Claude/results/{raw.ndjson.gz,calibrators.json} 与 Gemini/rows_m9.csv，仅输出汇总。不要将外部原始语料、模型或用户数据提交到仓库。
 
 ### 在线简拼门控复核
 
 ```bash
 BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"
-python3 -B Tools/VimeBench/gate_coverage.py "$HOME/Documents/Vime-M9/Claude/results" "$out/coverage.csv"
+python3 -B Tools/VimeBench/gate_coverage.py "$EXTERNAL/Claude/results" "$out/coverage.csv"
 ```
 
 V7 从当前请求的输入判断是否包含 2 至 4 个拼音声母首字母，跳过 zh、ch、sh 和其他键位布局。每轮请求单独保留决定，延迟排序使用原请求的代价。独立覆盖率脚本只审计原始键串，未重放会话内部状态。输出 gate/transfer.csv、coverage.csv。
@@ -84,13 +84,13 @@ V7 使用分支内的排序实现，历史变体由 overlay.py 在编译副本�
 BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"
 bash Tools/VimeBench/followup.sh "$out"
 "$out/Cache-study" Tools/VimeBench/cases.txt --adaptive --compact > "$out/compact.csv"
-# 需要外部的 Claude 逐键数据及 Gemini 温度参数
-python3 -B Tools/VimeBench/pause.py "$HOME/Documents/Vime-M9" "$out/pause.csv"
+# 需要外部的逐键数据和温度参数
+python3 -B Tools/VimeBench/pause.py "$EXTERNAL" "$out/pause.csv"
 ```
 
 retention.csv 在 900 个旧搭配后切换 15 天，再回到原话题 3 天。day 0 为换题前，2 和 15 为新话题，16 和 18 为回到旧话题。含耗时的两行分别统计第 1–2、3–15 天写入调用，不含同步落盘时间。restart 以临时目录每天写入后新建缓存实例，模拟内存状态丢失。noise 每天给出互不重复的搭配。compact 只改实验副本的淘汰批量。
 
-pause.csv 读取 Claude/results/raw.ndjson.gz、Claude/syllables.txt 和 Gemini-M94/m94_summary.json。warm 为连续生成末键，cold 为独立冷调用，overlap 和 additional 分别是同组及未参与生成预算对照的实际停顿后列表。后两者没有单独的生成 token 数。置信区间按句簇配对重采样，差值是保留策略减去全量生成。门槛和报告口径见[接入复核](../../Docs/Research/M9Integration.md)。
+pause.csv 读取 Claude/results/raw.ndjson.gz、Claude/syllables.txt 和 Gemini-M94/m94_summary.json。warm 为连续生成末键，cold 为独立冷调用，overlap 和 additional 分别是同组及未参与生成预算对照的实际停顿后列表。后两者没有单独的生成 token 数。置信区间按句簇配对重采样，差值是保留策略减去全量生成。门槛和报告口径见[评测基准](../../Docs/Research/Benchmarks.md#借此否定的方向)。
 
 gate.sh 还会单进程逆序重跑短简拼组，输出 short/transfer.csv。可在不同机器负载下使用新的输出目录重复测量。启动诊断单独运行 `bash Tools/VimeBench/startup.sh "$out"`。每轮交替启动 V1 和 V7，取逆序首个目标的两条提示后再重复一次。startup/startup.csv 中 repeat=0 为第一遍，repeat=1 为同进程复测，rank=0 表示前二十无目标，empty 单列未显示候选。
 
@@ -100,7 +100,7 @@ gate.sh 还会单进程逆序重跑短简拼组，输出 short/transfer.csv。�
 VIME_RIME_DATA="$VIME_RESOURCES/RimeData.bundle" M4_MODEL_BUNDLE="$VIME_RESOURCES" swift test -c release
 ```
 
-### M9.5 时间加分与 V7 组合
+### 节日排序与短简拼组合
 
 使用同一份 iOS 资源和新的输出目录，先运行 build.sh，再执行以下两组回放。
 
@@ -115,9 +115,9 @@ temporal.csv 对 9 个完整读音逐键执行 V7 关闭与开启时间加分的
 
 如错拼在 150 ms 附近出现差异，执行 `python3 -B Tools/VimeBench/typo_deadline.py "$out"`。脚本逆序回放 96 条错拼，再按 V1、V7、V7、V1 复测“练习”的两条前文，最后按原顺序延长整组观察至 450 ms。已有完整轨迹时加 `--analyze-only`。输出 temporal-typo.csv 按实际帧时间截断，和 transfer.csv 取循环结束时最后一帧的口径有细微差异。
 
-### M9.3 按键老化
+### 触键纠错老化
 
-在 macOS 仓库根目录先执行上文的 Release 测试以生成可测试模块。令 MOTOR_DATA 指向 M9.3 简拼原型的 prototype/data 目录，提供 spellings.tsv、latin_abbreviations.tsv 与按字典序排列的 english.txt。语料单独提供。用新的目录运行以下命令。
+在 macOS 仓库根目录先执行上文的 Release 测试以生成可测试模块。令 MOTOR_DATA 指向语料目录，提供 spellings.tsv、latin_abbreviations.tsv 与按字典序排列的 english.txt。语料单独提供。用新的目录运行以下命令。
 
 ```bash
 bash Tools/VimeBench/TypingIntent/run.sh "$MOTOR_DATA" "$out/typing-intent"
