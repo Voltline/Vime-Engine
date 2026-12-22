@@ -1,0 +1,64 @@
+coexist 0 0 1 1 3
+coexist 0 0 2 0 2
+coexist 0 1 1 0 2
+coexist 0 1 2 0 2
+coexist 1 0 1 1 3
+coexist 1 0 2 0 2
+coexist 1 1 1 0 2
+coexist 1 1 2 0 2
+mistakeCorrect 0 0 0
+mistakeCorrect 1 0 0
+mistakeCorrect 2 0 0
+mistakeCorrect 3 0 0
+mistakeCorrect 4 0 0
+mistakeCorrect 5 0 1
+mistakeCorrect 6 1 1
+unstable 3 0 4
+mistakeSpell 3 1 4
+unstable 4 0 3
+mistakeSpell 4 1 5
+unstable 5 0 2
+mistakeSpell 5 1 6
+unstable 6 0 1
+mistakeSpell 6 1 7
+unstable 12 1 2
+mistakeSpell 12 1 13
+unstable 30 4 5
+mistakeSpell 30 1 31
+unstable 90 13 4
+unstable 90 14 8
+unstable 90 15 11
+unstable 90 16 14
+unstable 90 29 6
+unstable 90 30 11
+unstable 90 31 15
+unstable 90 32 19
+unstable 90 33 22
+unstable 90 34 25
+unstable 90 35 28
+unstable 90 36 31
+unstable 90 37 34
+unstable 90 38 36
+unstable 90 39 9
+unstable 90 40 5
+unstable 90 41 3
+unstable 90 42 1
+unstable 90 48 1
+unstable 90 49 1
+unstable 90 50 2
+unstable 90 51 3
+unstable 90 52 3
+unstable 90 53 4
+unstable 90 54 4
+unstable 90 55 5
+unstable 90 56 6
+unstable 90 57 6
+mistakeSpell 90 28 91
+pressure standard 6000 189506 971 971 0 0 460 460
+pressure standard 12000 180974 908 908 0 0 465 465
+pressure standard 24000 183872 911 911 0 0 475 475
+pressure standard 42000 195512 980 980 0 0 490 490
+pressure probation 6000 175711 1949 1949 20 20 460 460
+pressure probation 12000 186547 1949 1949 853 853 465 465
+pressure probation 24000 318083 1949 1949 11411 11411 475 475
+pressure probation 42000 374675 1949 1949 16057 16057 490 490
