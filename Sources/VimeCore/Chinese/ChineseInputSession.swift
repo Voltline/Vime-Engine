@@ -18,9 +18,81 @@ public final class ChineseInputSession: KeyboardInputSession {
     static let expandedCandidateLimit = 300
     static let suggestionLimit = 12
 
+    // The public experiment and private preferences have independent switches.
+    var publicSearchBudget: ChineseSearchBudget = .standard
+    var behaviorPolicy: (any ChineseBehaviorPolicy)?
+
+    private(set) var scheduledSearchBudget: ChineseSearchBudget = .standard
+    private var behaviorFeatures: ChineseBehaviorFeatures? {
+        let (chosen, keys) = open
+        guard keyed == nil, !nineKey, !hasCapitals, state.caret == nil, chosen.isEmpty else { return nil }
+        return ChineseBehaviorFeatures(letters: keys, preedit: state.preedit)
+    }
+
     private let engine: RimeEngine
+    private var trial: ChineseActiveTrial?
+    private var pendingTrialField: String?
+    private var pendingSkip: ChineseActiveTrial.Skip?
+
+    @_spi(M8Survey) public func configureTrial(cache: Bool, spelling: Bool, corrections: Bool, semantic: Bool = false,
+        resetID: String?, semanticClearID: String? = nil, defaults: UserDefaults, directory: URL,
+        field: @escaping () -> String?) {
+        let options = ChineseActiveTrial.Options(cache: cache, spelling: spelling, corrections: corrections,
+                                                 semantic: semantic, resetID: resetID, semanticClearID: semanticClearID)
+        if trial?.options == options { trial?.field = field; return }
+        if let trial {
+            trial.flushSemantic()
+            trial.cache?.flushSynchronously()
+            lastCommitUndo = nil
+            pendingSpelling = nil
+        }
+        pendingTrialField = nil
+        pendingSkip = nil
+        trial = engine.permitsLearning && (cache || spelling || corrections || semantic)
+            ? ChineseActiveTrial(options: options, defaults: defaults, directory: directory, field: field) : nil
+    }
+
+    @_spi(M8Survey) public var observesTrialCorrections: Bool { trial?.options.corrections == true }
+    /// Whether the semantic nomination trial is on, and which clear request it follows.
+    @_spi(M8Survey) public var observesTrialSemantic: (on: Bool, clearID: String?) {
+        (trial?.options.semantic == true, trial?.options.semanticClearID)
+    }
+
+    /// The preference holding the semantic profile's clear request.
+    @_spi(M8Survey) public static let semanticClearKey = "m8.semantic.clearID"
+
+    /// Removes the semantic nomination profile from `defaults` (the keyboard
+    /// preference store), leaving every other kind of learning, and asks a
+    /// keyboard still holding it to drop it when it next reads its options.
+    @_spi(M8Survey) public static func clearSemanticProfile(in defaults: UserDefaults) {
+        ChineseSemanticProfileStore.clear(in: defaults)
+        defaults.set(UUID().uuidString, forKey: semanticClearKey)
+    }
+
+    /// Called immediately before the corresponding choice, after the host
+    /// has verified stable visibility, scroll position and document identity.
+    @_spi(M8Survey) public func trialTap(_ token: CandidateSelectionToken, visible: [Int]) {
+        guard let trial, trial.options.corrections, let document = trial.field(),
+              case .list(_, let items) = shadowMenu(for: token), visible.contains(token.index),
+              items.filter(\.isSuggestion).count == 1,
+              let i = items.firstIndex(where: \.isSuggestion), (1...2).contains(i), visible.contains(i),
+              items[i].source == .wordCorrection || items[i].source == .sentenceCorrection else { return }
+        let kind: ChineseCorrectionKind = items[i].source == .wordCorrection ? .spelling : .sentence
+        guard token.index > i, items.firstIndex(where: { $0.source == .rime && $0.coversInput }) == token.index else { return }
+        trial.selection = (token, .init(kind: kind, fingerprint: open.input.hashValue, document: document,
+                                       expected: items[token.index].text))
+    }
+
+    private var rankingCache: ChinesePersonalRankingCache {
+        if let trial, let cache = trial.cache, trial.field() != nil { return cache }
+        return injectedCache ?? .shared
+    }
+
+    private let injectedCache: ChinesePersonalRankingCache?
     private var learningCache: ChinesePersonalRankingCache? {
-        engine.permitsLearning ? .shared : nil
+        guard engine.permitsLearning else { return nil }
+        if let trial, let cache = trial.cache { return trial.field() == nil ? nil : cache }
+        return injectedCache ?? .shared
     }
     private let inbox = RimeResultInbox()
     private let sessionID = UUID()
@@ -62,7 +134,10 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var corrections: [(spelling: String, candidate: RimeCandidate)] = []
     private var correctionInput = ""
     private var correctionRequest: ChineseCandidateRanking.Request?
-    static let correctionDelay = 0.08
+    /// The wait before corrections and generation start. They start at once:
+    /// a later key cancels them, and results that come within `stableAfter`
+    /// of the list read as part of it (13 Pro A/B 12-21: top-1 unchanged).
+    static var pauseDelay: TimeInterval { EvalKnobs.value("zh.pauseDelayMs", default: 0) / 1000 }
     /// The model's sentence correction (ChineseSentenceCorrection), first
     /// among `corrections` while it stands; it leads the list when it won clearly.
     private var sentenceRequest: ChineseCandidateRanking.Request?
@@ -104,6 +179,30 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// A round shown without the model when it missed the window, and the
     /// commands sent then: its scores may still reorder that list once.
     private var late: (round: Round, sent: Int)?
+    /// When the list for the current input first showed (uptime).
+    private var listShownAt: TimeInterval?
+    /// Changes that came after the list had been on screen for
+    /// `stableAfter`, by source (eval counts).
+    var lateUpdates: [String: Int] = [:]
+    /// How long after a list shows it may still change (nil: always). Later
+    /// corrections, generation and model scores are dropped, so a tap lands
+    /// on the word the user aimed at.
+    static var stableAfter: TimeInterval? {
+        let ms = EvalKnobs.value("zh.freezeAfterMs", default: 100)
+        return ms > 0 ? ms / 1000 : nil
+    }
+
+    /// Whether a late change from `source` may still alter the shown list.
+    private func allowsLateUpdate(_ source: String) -> Bool {
+        guard let shown = listShownAt,
+              ProcessInfo.processInfo.systemUptime - shown > (Self.stableAfter ?? 0.15) else {
+            lateUpdates["changed", default: 0] += 1
+            return true
+        }
+        lateUpdates[source, default: 0] += 1
+        if Self.stableAfter == nil { lateUpdates["changed", default: 0] += 1 }
+        return Self.stableAfter == nil
+    }
     /// How long a new list waits for the model; tests shorten it.
     var rankingWindow = ChineseCandidateRanking.window
     private var chineseModelEnabled = true
@@ -159,9 +258,67 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// deleting it also takes back what Rime learned from it.
     private var commitIsForgettable = false
     /// Open pinyin input snapshot captured right before a candidate commit.
-    private var pendingCommitInput = ""
+    var spellingShadow: ChineseBehaviorShadow?
+    private var pendingSpelling: ChineseBehaviorFeatures?
+    private var pendingMetrics: M8TrialMetrics?
+
+    // Snapshot one menu at acceptance. Only persist it after the existing undo
+    // and document checks. Refreshes and abandoned prefixes do not count.
+    private func trialSample(at index: Int, tap: Bool) -> M8TrialMetrics? {
+        guard let trial, pendingTrialField != nil, engine.permitsLearning, !english, !traditional,
+              !pendingCommitInput.isEmpty, slots.indices.contains(index), state.caret == nil else { return nil }
+        var sample = M8TrialMetrics()
+        sample.count(.kept)
+        if tap { sample.count(.taps) }
+        // A shown semantic swap is compared as the list it replaced.
+        let swap = trial.semanticSwap.flatMap { $0.after == order ? $0 : nil }
+        if let swap, case .rime(let i) = slots[index], i == swap.nominee { sample.count(.semanticChosen) }
+        if let ranking = trial.ranking, ranking.actual == (swap?.before ?? order) {
+            sample.count(.cacheScored)
+            if let baseline = ranking.baseline {
+                var chosen: Int?
+                if case .rime(let i) = slots[index] { chosen = i }
+                sample.compare(swap?.before ?? order, baseline: baseline, chosen: chosen, tap: tap)
+            }
+        }
+        if trial.options.spelling, scheduledSearchBudget == .reusePool {
+            sample.count(.expanded)
+            if let extra = trial.extraIndex, slots.contains(.generated(extra)) {
+                sample.count(.extraOffered)
+                if slots[index] == .generated(extra) { sample.count(.extraChosen) }
+            }
+        }
+        if trial.options.corrections, slots.count > 1 {
+            if trial.deferred {
+                sample.count(.correctionSecond)
+                sample.count(.deferred)
+                if index == 1 { sample.count(.choseLiteral) }
+                if index == 2 { sample.count(.choseDeferred) }
+            } else if case .correction = slots[1] { sample.count(.correctionSecond) }
+        }
+        return sample
+    }
+
+    private func captureSpelling(at index: Int, tap: Bool = false) {
+        pendingTrialField = trial?.field()
+        if trial != nil { pendingMetrics = trialSample(at: index, tap: tap) }
+        guard spellingShadow != nil || (trial?.options.spelling == true && pendingTrialField != nil),
+              engine.permitsLearning, !english, !traditional,
+              !pendingCommitInput.isEmpty, slots.indices.contains(index) else { return }
+        switch slots[index] {
+        case .rime(let source):
+            guard shownCandidates.indices.contains(source), !shownCandidates[source].correction,
+                  !shownCandidates[source].completion else { return }
+        case .generated: break
+        default: return
+        }
+        pendingSpelling = behaviorFeatures
+    }
+    private var pendingCommitInput = "" {
+        didSet { pendingSpelling = nil; pendingTrialField = nil; pendingSkip = nil; pendingMetrics = nil }
+    }
     /// Tracks immediate backspaces after a commit to record negative feedback.
-    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int)?
+    private var lastCommitUndo: (document: String?, prevText: String, input: String, text: String, at: TimeInterval, deletes: Int, spelling: ChineseBehaviorFeatures?, field: String?, skip: ChineseActiveTrial.Skip?, metrics: M8TrialMetrics?)?
     /// Opt-in profiling only (nil otherwise): when the latest key was typed,
     /// until its candidates show, and when the waiting for the model began.
     private var inputStartedAt: TimeInterval?
@@ -184,7 +341,9 @@ public final class ChineseInputSession: KeyboardInputSession {
     init(engine: RimeEngine, exclusions: LearningExclusionList = .shared,
          exclusionsApply: @escaping () -> Bool = { LearningExclusionPolicy.isActive() },
          blocklist: LearningExclusionList = PredictionBlocklist.shared,
-         userDictionary: ChineseUserDictionaryStore = ChineseUserDictionaryStore()) {
+         userDictionary: ChineseUserDictionaryStore = ChineseUserDictionaryStore(),
+         learningCache: ChinesePersonalRankingCache? = nil) {
+        injectedCache = learningCache
         self.engine = engine
         self.userDictionary = userDictionary
         self.exclusions = exclusions
@@ -285,6 +444,11 @@ public final class ChineseInputSession: KeyboardInputSession {
     public var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
     public var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
     public var showsStrip: Bool { !stripPresentations.isEmpty }
+    /// Rime's words as shown, in order, without emoji, corrections or other
+    /// slots (tests and offline checks).
+    var shownWords: [String] {
+        slots.compactMap { if case .rime(let i) = $0 { shownCandidates[i].text } else { nil } }
+    }
     var suggestionTexts: [String] { isComposing ? [] : suggestionPresentations.map(\.text) }
     /// Old candidates stay visible while commands run but cannot be chosen.
     public var candidatesAreCurrent: Bool { literalBuffer != nil || !vBuffer.isEmpty || (received == sent && round == nil) }
@@ -548,6 +712,15 @@ public final class ChineseInputSession: KeyboardInputSession {
             )
         }
         pendingCommitInput = chosenFull != nil ? inputSnapshot : ""
+        captureSpelling(at: token.index, tap: true)
+        if let selection = trial?.selection, selection.0 == token { pendingSkip = selection.1 }
+        trial?.selection = nil
+        // A quick acceptance also cancels the preference. Only skipping
+        // a suggestion requires proof that it was stably visible.
+        if let trial, trial.options.corrections, trial.field() != nil,
+           case .correction(let source) = slots[token.index] {
+            trial.accepted(sentenceCorrection?.candidate.text == corrections[source].candidate.text ? .sentence : .spelling)
+        }
         switch slots[token.index] {
         case .phrase(let index): return choosePhrase(index)
         case .contact(let index): return chooseContact(index)
@@ -574,6 +747,40 @@ public final class ChineseInputSession: KeyboardInputSession {
     public func chooseCharacter(_ token: CandidateSelectionToken, at offset: Int) -> [KeyboardEdit] {
         guard let characters = candidateCharacters(token), characters.indices.contains(offset) else { return [] }
         return commitInstead(characters[offset])
+    }
+
+    /// Opt-in replay adapter. A publication alone never constitutes exposure.
+    /// The caller must report the visible range separately for this exact token.
+    @_spi(M8Survey) public func shadowMenu(for token: CandidateSelectionToken) -> FeedbackEvent.Kind? {
+        guard engine.permitsLearning, !english, isComposing, candidatesAreCurrent,
+              token.sessionID == sessionID, token.kind == .composition, token.generation == generation,
+              slots.indices.contains(token.index), presentations.count == slots.count,
+              behaviorFeatures != nil, !traditional,
+              LearningExclusionPolicy.allowsLearning(personalContext, active: exclusionsActive, list: exclusions)
+        else { return nil }
+        var items: [FeedbackListItem] = []
+        for (index, slot) in slots.enumerated() {
+            let text = presentations[index].text
+            guard LearningExclusionPolicy.allowsLearning(text, active: exclusionsActive, list: exclusions)
+            else { return nil }
+            guard fullInputCandidateText(at: index) == text else {
+                items.append(.init(text: "", source: .other, coversInput: false))
+                continue
+            }
+            switch slot {
+            case .rime(let source):
+                let corrected = shownCandidates[source].correction
+                items.append(.init(text: text, source: corrected ? .rimeRule : .rime,
+                                   rule: corrected ? .unknown : .none, correctionPath: shownCandidates[source].correctionPath))
+            case .correction:
+                let sentence = sentenceCorrection?.candidate.text == text
+                items.append(.init(text: text, source: sentence ? .sentenceCorrection : .wordCorrection,
+                                   rule: sentence ? .sentence : .edit))
+            default:
+                items.append(.init(text: "", source: .other, coversInput: false))
+            }
+        }
+        return .list(generation: generation, items: items)
     }
 
     /// Returns the candidate text at `slotIndex` only when it covers the full open input
@@ -613,6 +820,12 @@ public final class ChineseInputSession: KeyboardInputSession {
         }
     }
 
+    private func recorded(_ metrics: M8TrialMetrics?, since promotions: Int) -> M8TrialMetrics? {
+        guard var sample = metrics else { return nil }
+        sample.count(.promotedEntries, (trial?.cache?.promotionCount ?? 0) - promotions)
+        return sample
+    }
+
     /// Resolves a pending commit tracker when the user moves on:
     /// - If the user deleted the exact length of the committed word within the undo window,
     ///   records a conservative negative feedback event (`undoWeight`).
@@ -622,6 +835,36 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard let undo = lastCommitUndo else { return }
         lastCommitUndo = nil
         if undo.deletes == 0 {
+            if let features = undo.spelling, engine.permitsLearning,
+               undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                let day = Date().timeIntervalSince1970 / 86400
+                spellingShadow?.keptSpelling(features, day: day)
+                if let field = undo.field, trial?.field() == field {
+                    trial?.kept(features, day: day)
+                }
+            }
+            if let trial, trial.options.semantic, let field = undo.field, trial.field() == field,
+               engine.permitsLearning, undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                let before = trial.semanticProfile
+                trial.learnSemantic(undo.text)
+                if trial.semanticProfile != before { trial.semanticPending.count(.semanticLearned) }
+                trial.flushSemantic()
+            }
+            var confirmed = false
+            if let skip = undo.skip, engine.permitsLearning, undo.document == learningContextProvider?()?.document {
+                confirmed = trial?.keptSkip(skip, text: undo.text) == true
+            }
+            if var sample = undo.metrics, let trial, let field = undo.field, trial.field() == field,
+               engine.permitsLearning, undo.document == learningContextProvider?()?.document,
+               LearningExclusionPolicy.allowsLearning(undo.text, active: exclusionsActive, list: exclusions) {
+                if confirmed { sample.count(.confirmedSkip) }
+                if let f = undo.spelling, trial.options.spelling, f.syllableCount > 0 {
+                    sample.count(f.fullSyllables ? .full : (f.initialsOnly ? .abbreviated : .mixed))
+                }
+                sample.append(to: trial.directory)
+            }
             learningCache?.clearPenalty(
                 prevText: undo.prevText,
                 input: undo.input,
@@ -632,6 +875,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard allowNegative,
               ProcessInfo.processInfo.systemUptime - undo.at <= ChinesePersonalRankingCache.Policy.undoWindowSeconds,
               undo.deletes == undo.text.count else { return }
+        if let trial, (undo.metrics?[.semanticChosen] ?? 0) > 0, let field = undo.field, trial.field() == field {
+            var sample = M8TrialMetrics()
+            sample.count(.semanticUndone)
+            sample.append(to: trial.directory)
+        }
         learningCache?.recordNegative(
             prevText: undo.prevText,
             input: undo.input,
@@ -671,6 +919,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // iOS system Cangjie: do not commit the raw ASCII letters.
         if isShapeCode && slots.isEmpty { return [] }
         pendingCommitInput = fullInputCandidateText(at: 0) != nil ? negativeFeedbackInputKey : ""
+        captureSpelling(at: 0)
         switch slots.first {
         case .phrase(let index)?: return choosePhrase(index)
         case .contact(let index)?: return chooseContact(index)
@@ -796,6 +1045,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// The reranking model, the sentence scoring package and the score cache.
     public func releaseLanguageModels() {
+        trial?.cache?.flushOnHide()
         clearScoreHistory()
         settleRound()
         ChineseCandidateRanking.release()
@@ -804,6 +1054,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// The model stays loaded while hidden, as Japanese's does, but its cached
     /// prefix KV is dropped so it does not linger in memory.
     public func releaseInactiveResources() {
+        trial?.cache?.flushOnHide()
         clearScoreHistory()
         settleRound()
         ChineseCandidateRanking.forgetPrefix()
@@ -864,6 +1115,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     public func reset(preservingContext: Bool) {
         temporalLeadIndex = nil
+        trial?.flushSemantic()
         let preservedUndo = shouldPreserveCommitUndoOnReset() ? lastCommitUndo : nil
         if !preservingContext { hostEpoch += 1; suppressesEnglishCompletions = false }
         era += 1
@@ -980,6 +1232,14 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard LearningExclusionPolicy.allowsLearning(word, active: active, list: exclusions),
               !blocklist.matches(word) else { return }
         let request = suggestionGeneration, list = exclusions, blocklist = blocklist
+        // The strip stays empty while suggestions may come, so they never
+        // replace toolbar buttons under the finger; it gives up after a while.
+        awaitingSuggestions = request
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.suggestionWait) { [weak self] in
+            guard let self, self.awaitingSuggestions == request else { return }
+            self.awaitingSuggestions = nil
+            self.onCandidatesChange?()
+        }
         let allows: @Sendable (RimeContinuation) -> Bool = {
             LearningExclusionPolicy.allowsLearning(word + $0.genuine, active: active, list: list)
                 && !blocklist.matches(word + $0.genuine)
@@ -1057,7 +1317,15 @@ public final class ChineseInputSession: KeyboardInputSession {
         return true
     }
 
+    /// The longest the strip stays empty for suggestions after a commit.
+    static let suggestionWait: TimeInterval = 0.3
+    private var awaitingSuggestions: Int?
+    /// Suggestions for the latest commit may still come; the strip keeps
+    /// its toolbar buttons away until they do or the wait ends.
+    public var awaitsSuggestions: Bool { awaitingSuggestions != nil && !isComposing }
+
     private func showSuggestions(_ found: [RimeContinuation]) {
+        awaitingSuggestions = nil
         generation += 1
         suggestions = found
         suggestionPresentations = found.enumerated().map { index, item in
@@ -1107,6 +1375,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                 if !english {
                     let prevText = leftContextProvider?() ?? ""
                     let inputForCommit = pendingCommitInput
+                    let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip, metrics = pendingMetrics
+                    let promotions = trial?.cache?.promotionCount ?? 0
                     pendingCommitInput = ""
                     let trackUndo = !result.isComposing && !inputForCommit.isEmpty
                     if !ticket.skipCollocation {
@@ -1122,7 +1392,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                     if trackUndo {
                         lastCommitUndo = (document: learningContextProvider?()?.document,
                                           prevText: prevText, input: inputForCommit, text: commit,
-                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0)
+                                          at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip, metrics: recorded(metrics, since: promotions))
                     } else {
                         lastCommitUndo = nil
                     }
@@ -1189,6 +1459,11 @@ public final class ChineseInputSession: KeyboardInputSession {
         /// What the last key's first sentence settled, and the letters after
         /// it, when no sentence keeps all of it.
         let stitch: (settled: String, spelling: String)?
+        /// The learned phrase Rime put first, when the model may move it
+        /// (`ChineseCandidateRanking.learnedGuard`), and the slots that
+        /// keep it in place, for when it stays.
+        var learnedLead: Int?
+        var lockedSlots = ChineseCandidateRanking.Slots()
         /// The settled text with the rest converted, once looked up.
         var stitched: ChineseMixedInput.Option?
         /// The model's part may run past the window, to refine the list
@@ -1199,6 +1474,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         /// Nil until looked up.
         var options: [ChineseMixedInput.Option]?
         var missedWindow = false
+        /// The model's scores, held while the semantic pair check runs.
+        var semanticHeld: (scores: [Double], reused: Bool)?
         let startedAt = ProcessInfo.processInfo.systemUptime
         init(candidates: [RimeCandidate], run: Range<Int>, rimeOrder: [Int], slots: ChineseCandidateRanking.Slots,
              splits: [[ChineseMixedInput.Segment]], context: String, scores: Bool, kept: [Int: Double],
@@ -1244,12 +1521,14 @@ public final class ChineseInputSession: KeyboardInputSession {
         round?.cancel()
         round = nil
         dropLate()
+        trial?.ranking = nil
         roundKey = key
         let active = exclusionsActive, list = exclusions
         let run = ChineseCandidateRanking.sentenceRun(next.candidates)
         var rimeOrder = ChineseCandidateRanking.order(count: next.candidates.count, sentences: run)
         let personalPrev = personalContext
         let personalInput = negativeFeedbackInputKey
+        let cache = rankingCache
         let radical = isRadicalLookup(next.input)
         if radical && !radicalLookupEnabled {
             rimeOrder = []
@@ -1263,17 +1542,33 @@ public final class ChineseInputSession: KeyboardInputSession {
             rimeOrder = rimeOrder.filter(reads) + rimeOrder.filter { !reads($0) }
         }
         let ranks = usesModel && !radical
-        let slots = ranks ? ChineseCandidateRanking.slots(
-            next.candidates,
-            sentenceLimit: sentenceLimit,
-            abbreviated: !nineKey && keyed == nil && next.caret == nil
-                && ChineseCandidateRanking.isShortAbbreviation(next.input) && !hasCapitals,
-            penalized: {
-                ChinesePersonalRankingCache.shared.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
-            }
-        ) {
-            LearningExclusionPolicy.allowsLearning($0, active: active, list: list)
-        } : ChineseCandidateRanking.Slots()
+        func slots(opening lead: String?) -> ChineseCandidateRanking.Slots {
+            ranks ? ChineseCandidateRanking.slots(
+                next.candidates,
+                sentenceLimit: sentenceLimit,
+                abbreviated: !nineKey && keyed == nil && next.caret == nil
+                    && ChineseCandidateRanking.isShortAbbreviation(next.input) && !hasCapitals,
+                penalized: {
+                    $0 == lead
+                        || cache.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
+                }
+            ) {
+                LearningExclusionPolicy.allowsLearning($0, active: active, list: list)
+            } : ChineseCandidateRanking.Slots()
+        }
+        let lockedSlots = slots(opening: nil)
+        // A learned phrase Rime puts first competes too, but only after text
+        // in the same sentence, and keeps its place unless that text clearly
+        // asks for another word (`learnedGuard`).
+        var learnedLead = ranks && !nineKey && keyed == nil && !modelContext.isEmpty
+            ? ChineseCandidateRanking.learnedLead(next.candidates) : nil
+        if let lead = learnedLead, lockedSlots.scoreIndex(of: lead) != nil { learnedLead = nil }
+        let opened = learnedLead.map { slots(opening: next.candidates[$0].text) }
+        if let opened, let lead = learnedLead,
+           opened.scoreIndex(of: lead) == nil || !lockedSlots.all.allSatisfy({ opened.scoreIndex(of: $0) != nil }) {
+            learnedLead = nil
+        }
+        let slots = learnedLead == nil ? lockedSlots : opened!
         let splits = next.isComposing && !nineKey && keyed == nil && !radical ? casedUnchosen.map { ChineseMixedInput.splits(for: $0.rest) } ?? [] : []
         // Reads the message just sent too, as generation does (offline, the
         // first sentence after it: live top 1 +1.5 points full pinyin, +2 nine-key).
@@ -1308,14 +1603,16 @@ public final class ChineseInputSession: KeyboardInputSession {
             return show(next.candidates, order: rimeOrder)
         }
         let kept = kept(next, run: run)
-        let stitch = warm && !slots.sentences.isEmpty && ChineseCandidateRanking.stitchCost.isFinite
+        let stitch = warm && !lockedSlots.sentences.isEmpty && ChineseCandidateRanking.stitchCost.isFinite
             ? stitch(next, run: run, kept: kept) : nil
         let round = Round(candidates: next.candidates, run: run, rimeOrder: rimeOrder, slots: slots,
                           splits: splits, context: context, scores: warm, kept: kept,
                           personal: warm ? ChineseCandidateRanking.personal(next.candidates, slots: slots,
                                                                            before: personalPrev,
-                                                                           input: personalInput) : [:],
+                                                                           input: personalInput, cache: cache) : [:],
                           stitch: stitch)
+        round.learnedLead = learnedLead
+        round.lockedSlots = lockedSlots
         self.round = round
         rankingStartedAt = KeyboardPerformance.start()
         KeyboardPerformance.record(.chineseRoundPreparation, since: roundPreparationStartedAt)
@@ -1324,6 +1621,10 @@ public final class ChineseInputSession: KeyboardInputSession {
             DispatchQueue.main.asyncAfter(deadline: .now() + rankingWindow) { [weak self] in
                 guard let self, self.round === round else { return }
                 round.missedWindow = true
+                // A semantic pair check still running: show the model's order without it.
+                if let held = round.semanticHeld {
+                    return self.finishRound(round, scores: held.scores, reused: held.reused, semantic: .skipped)
+                }
                 // Still looking up: the list shows once the readings are in.
                 if round.options != nil { self.finishRound(round, scores: nil) }
             }
@@ -1371,13 +1672,15 @@ public final class ChineseInputSession: KeyboardInputSession {
         let edit = eligible ? scoreEdit : nil
         let reuse = edit == .delete ? scoreHistory.take(input: state.input, context: round.context,
                                                         texts: texts, generation: generation) : nil
-        ChineseCandidateRanking.score(texts, context: round.context, request: round.model, reuse: reuse) { [weak self] scores in
+        let blank = round.learnedLead == nil ? [] : round.slots.all.map { round.candidates[$0].genuine }
+        ChineseCandidateRanking.score(texts, context: round.context, request: round.model, reuse: reuse,
+                                      blank: blank) { [weak self] scores in
             guard let self else { return }
             if self.round === round, !round.missedWindow {
                 if edit == .append, self.scoreEdit == .append, self.sent == sequence,
                    let scores, !round.model.isCancelled, let generation, storage.readyChineseGeneration == generation {
                     self.scoreHistory.save(input: self.state.input, context: round.context, texts: texts,
-                                           batch: .init(generation: generation, scores: scores))
+                                           batch: .init(generation: generation, scores: Array(scores.prefix(texts.count))))
                 }
                 return self.finishRound(round, scores: scores, reused: reuse != nil)
             }
@@ -1421,12 +1724,15 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Shows a round's list: `scores` (for Rime's slots, then the readings)
     /// when the model came in time, else the order without it.
-    private func finishRound(_ round: Round, scores: [Double]?, reused: Bool = false) {
+    private func finishRound(_ round: Round, scores: [Double]?, reused: Bool = false,
+                             semantic: SemanticOutcome? = nil) {
         guard self.round === round else { return }
+        if semantic == nil, let scores, startSemanticCheck(round, scores: scores, reused: reused) { return }
         self.round = nil
         // Shown without the model in time: its scores may still come late.
         let goesLate = scores == nil && round.missedWindow && round.scores && !round.model.isCancelled
             && round.slots.count + (round.options?.count ?? 0) > 1
+        if round.missedWindow { lateUpdates["missedWindow", default: 0] += 1 }
         if goesLate {
             round.lookup.cancel()
             late = (round, sent)
@@ -1443,11 +1749,60 @@ public final class ChineseInputSession: KeyboardInputSession {
             // Only actual inference time can justify a larger sentence budget.
             weighedSentences = min(ChineseCandidateRanking.sentenceLimit, weighedSentences * 2)
         }
-        let order: [Int]
+        var order: [Int]
         (order, mixedPlacement, mixed, stitchedLead) = arrange(round, scores: scores)
+        trial?.semanticSwap = nil
+        if case .accepted(let nominee)? = semantic, let trial {
+            let placed = ChineseSemanticNomination.placing(nominee, in: order)
+            precondition(placed.prefix(ChineseSemanticNomination.place) == order.prefix(ChineseSemanticNomination.place))
+            trial.semanticSwap = (order, placed, nominee.candidate)
+            trial.semanticPending.count(.semanticShown)
+            order = placed
+        }
         show(round.candidates, order: order)
         if received == sent { announceCandidates() }
         finishPendingSpace()
+    }
+
+    enum SemanticOutcome {
+        case accepted(ChineseSemanticNomination.Nominee)
+        case skipped
+    }
+
+    /// The semantic nomination trial for a round whose model scores came in
+    /// time: Chinese abbreviated input after text in the current sentence,
+    /// the default 60-candidate list, a profile, and a nominee. Holds the
+    /// round and asks the model to compare the nominee with fifth place,
+    /// within what is left of the window; the list then shows once, with
+    /// or without it. False when the trial does not apply.
+    private func startSemanticCheck(_ round: Round, scores: [Double], reused: Bool) -> Bool {
+        guard let trial, trial.options.semantic, let table = trial.semanticTable, !round.missedWindow,
+              !expanded, !english, !traditional, !hasCapitals, keyed == nil, !nineKey, state.caret == nil,
+              open.chosen.isEmpty, behaviorFeatures?.initialsOnly == true,
+              !modelContext.isEmpty, round.context == modelContext,
+              (round.options ?? []).isEmpty, round.stitched == nil,
+              let profile = trial.semanticDirection() else { return false }
+        trial.semanticPending.count(.semanticTriggered)
+        let (order, placement, _, stitched) = arrange(round, scores: scores)
+        let list = exclusions, blocked = blocklist
+        guard placement == .none, !stitched,
+              let nominee = ChineseSemanticNomination.nominee(
+                  candidates: round.candidates, rimeOrder: round.rimeOrder, order: order, profile: profile,
+                  vector: table.vector,
+                  allows: { LearningExclusionPolicy.allowsLearning($0, active: true, list: list) && !blocked.matches($0) })
+        else { return false }
+        trial.semanticPending.count(.semanticNominated)
+        round.semanticHeld = (scores, reused)
+        let pair = [round.candidates[nominee.fifth].genuine, round.candidates[nominee.candidate].genuine]
+        let request = ChineseCandidateRanking.Request(deadline: round.startedAt + rankingWindow * 0.9)
+        ChineseCandidateRanking.score(pair, context: round.context, request: request) { [weak self] result in
+            guard let self, self.round === round, round.semanticHeld != nil else { return }
+            round.semanticHeld = nil
+            let accepted = result.map(ChineseSemanticNomination.accepts) ?? false
+            if accepted { self.trial?.semanticPending.count(.semanticPassed) }
+            self.finishRound(round, scores: scores, reused: reused, semantic: accepted ? .accepted(nominee) : .skipped)
+        }
+        return true
     }
 
     /// A round's display order and readings, with the model's `scores`
@@ -1457,7 +1812,12 @@ public final class ChineseInputSession: KeyboardInputSession {
         let options = round.options ?? []
         let count = round.slots.count
         let extra = round.stitched == nil ? 0 : 1
-        let scores = scores.flatMap { $0.count == count + options.count + extra && $0.allSatisfy(\.isFinite) ? $0 : nil }
+        let blankCount = round.learnedLead == nil ? 0 : count
+        let blank = scores.map { Array($0.suffix(blankCount)) }
+        let scores = scores.flatMap {
+            $0.count == count + options.count + extra + blankCount && $0.allSatisfy(\.isFinite)
+                ? Array($0.dropLast(blankCount)) : nil
+        }
         let rimeScores = scores.map { Array($0.prefix(count)) }
         let mixedScores = scores.map { Array($0.dropFirst(count).prefix(options.count)) }
         // A correction rule's spelling that Rime did not put first needs to
@@ -1472,7 +1832,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         }
         temporalLeadIndex = nil
         var temporalBonuses: [Int: Double] = [:]
-        if let rimeScores, let temporalPrior, !round.slots.abbreviated,
+        if round.learnedLead == nil, let rimeScores, let temporalPrior, !round.slots.abbreviated,
            !nineKey, keyed == nil, !hasCapitals, state.caret == nil, round.run.isEmpty,
            let target = ChineseTemporalPrior.targets[state.input],
            let index = round.slots.others.first(where: { round.candidates[$0].genuine == target }),
@@ -1488,7 +1848,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             )
             if let bonus = eval.bonuses[index] { temporalBonuses[index] = bonus }
         }
-        let order = rimeScores.map {
+        var order = rimeScores.map {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
                                           kept: round.kept, personal: personal, temporal: temporalBonuses)
         } ?? round.rimeOrder
@@ -1500,6 +1860,22 @@ public final class ChineseInputSession: KeyboardInputSession {
                 temporalLeadIndex = newLead
             }
         }
+        var usedSlots = round.slots, usedScores = rimeScores
+        if let lead = round.learnedLead, let rimeScores, let blank, let rival = order.first, rival != lead,
+           ChineseCandidateRanking.keepsLearned(lead, against: rival, slots: round.slots, scores: rimeScores, blank: blank) {
+            // The learned phrase stays: order the rest as if it had never competed.
+            let locked = round.lockedSlots.all.compactMap { round.slots.scoreIndex(of: $0).map { rimeScores[$0] } }
+            order = ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run,
+                                                  slots: round.lockedSlots, scores: locked,
+                                                  kept: round.kept, personal: personal)
+            (usedSlots, usedScores) = (round.lockedSlots, locked)
+        }
+        if let trial, trial.options.cache, let usedScores, count > 0, rulePenalty == 0, trial.field() != nil {
+            let baseline = round.personal.isEmpty ? nil : ChineseCandidateRanking.order(
+                count: round.candidates.count, sentences: round.run, slots: usedSlots,
+                scores: usedScores, kept: round.kept, temporal: temporalBonuses)
+            trial.ranking = (order, baseline)
+        } else { trial?.ranking = nil }
         if scores != nil {
             KeyboardPerformance.record(.candidateModelUsed, since: KeyboardPerformance.start())
             if order != round.rimeOrder { KeyboardPerformance.record(.candidateModelOrderChanged, since: KeyboardPerformance.start()) }
@@ -1529,6 +1905,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let (order, placement, mixed, stitched) = arrange(round, scores: scores)
         guard order != self.order || placement != mixedPlacement || mixed.map(\.genuine) != self.mixed.map(\.genuine)
         else { return }
+        guard allowsLateUpdate("refine") else { return }
         if order.first != self.order.first || stitched != stitchedLead {
             sentenceRequest?.cancel()
             sentenceRequest = nil
@@ -1539,7 +1916,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             collectCorrections()
         }
         (mixedPlacement, self.mixed, stitchedLead) = (placement, mixed, stitched)
-        show(round.candidates, order: order)
+        show(round.candidates, order: order, late: true)
         onCandidatesChange?()
     }
 
@@ -1554,7 +1931,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         onCandidatesChange?()
     }
 
-    private func show(_ candidates: [RimeCandidate], order: [Int], pauseUpdate: Bool = false) {
+    private func show(_ candidates: [RimeCandidate], order: [Int], pauseUpdate: Bool = false, late: Bool = false) {
+        if !pauseUpdate && !late { listShownAt = ProcessInfo.processInfo.systemUptime }
         generation += 1
         self.order = order
         shownCandidates = candidates
@@ -1581,6 +1959,20 @@ public final class ChineseInputSession: KeyboardInputSession {
                 }
                 return presentations.prefix(5).contains { $0.text == text }
             }
+        }
+        if engine.permitsLearning, let behaviorPolicy, !corrections.isEmpty, let features = behaviorFeatures {
+            ChineseCandidateList.deferBackSuggestion(&slots) { i, position in
+                let sentence = sentenceCorrection?.candidate.text == corrections[i].candidate.text
+                return behaviorPolicy.deferSuggestion(sentence ? .sentence : .spelling, position: position, features: features)
+            }
+        }
+        trial?.deferred = false
+        if let trial, trial.options.corrections, !english, !traditional, behaviorFeatures != nil {
+            let second = slots.dropFirst().first
+            trial.placeCorrection(&slots, candidates: shownCandidates) { source in
+                sentenceCorrection?.candidate.text == corrections[source].candidate.text ? .sentence : .spelling
+            }
+            trial.deferred = second != slots.dropFirst().first
         }
         self.slots = slots
         // Keep the continuity/stitch anchor aligned with the actual displayed lead
@@ -2416,7 +2808,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let request = ChineseCandidateRanking.Request(deadline: .infinity)
         correctionRequest = request
         correctionInput = key
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.correctionRequest === request, !request.isCancelled else { return }
             let spellings = PinyinSpellingCorrection.spellings(for: input)
             guard !spellings.isEmpty else { self.correctionRequest = nil; return }
@@ -2439,6 +2831,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                   !blocklist.matches(phrase.genuine) else { return nil }
             return (item.spelling, phrase)
         }
+        guard !phrases.isEmpty, allowsLateUpdate("word") else { return }
         // Commoner words first; equal ones keep the order of their edits.
         wordCorrections = phrases.enumerated().sorted {
             $0.element.candidate.quality == $1.element.candidate.quality
@@ -2500,7 +2893,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         sentenceInput = key
         let context = generationContext
         let text = covers ? literal?.genuine ?? "" : ""
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.sentenceRequest === request, !request.isCancelled else { return }
             JapaneseCandidateWorker.modelQueue.async {
                 let ranAt = KeyboardPerformance.start()
@@ -2609,6 +3002,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                                                                           scores: scores, protected: protected, typed: typed,
                                                                           lexicon: typed == nil ? nil : ChinesePinyinLexicon.bundled)
                     else { return }
+                    guard self.allowsLateUpdate("sentence") else { return }
                     self.sentenceCorrection = (decision.option.spelling, decision.option.candidate)
                     // It was weighed against Rime's sentence: a generated
                     // sentence that took the lead meanwhile keeps it, rather
@@ -2633,6 +3027,8 @@ public final class ChineseInputSession: KeyboardInputSession {
     private func clearGeneration() {
         cancelSentenceGeneration()
         generationInput = ""
+        trial?.extraIndex = nil
+        scheduledSearchBudget = .standard
         generatedCandidates = []
         generatedLeads = false
         generatedLeadScore = nil
@@ -2646,6 +3042,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         let prevText = leftContextProvider?() ?? ""
         let inputForCommit = negativeFeedbackInputKey
         let committed = open.chosen + text
+        let spelling = pendingSpelling, field = pendingTrialField, skip = pendingSkip, metrics = pendingMetrics
+        let promotions = trial?.cache?.promotionCount ?? 0
         let edits = commitInstead(text)
         if !english, !committed.isEmpty {
             let trackUndo = !inputForCommit.isEmpty
@@ -2660,7 +3058,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             if trackUndo {
                 lastCommitUndo = (document: learningContextProvider?()?.document,
                                   prevText: prevText, input: inputForCommit, text: committed,
-                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0)
+                                  at: ProcessInfo.processInfo.systemUptime, deletes: 0, spelling: spelling, field: field, skip: skip, metrics: recorded(metrics, since: promotions))
             }
         }
         return edits
@@ -2775,7 +3173,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             return shownCandidates[index].genuine
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.correctionDelay) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.generationRequest === request, !request.isCancelled,
                   self.openKey == key, self.sent == scheduledSent, self.round == nil,
                   self.traditional == scheduledTraditional else { return }
@@ -2788,13 +3186,27 @@ public final class ChineseInputSession: KeyboardInputSession {
             }
             if usesDigits, let text = lead.simplified {
                 ChineseSentenceGeneration.generateAndWeighNineKey(
-                    digits: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput,
+                    digits: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput, cache: self.rankingCache,
                     currentLead: text, currentLeadDisplay: lead.display, leadProtected: lead.protected,
                     rimeCandidates: rimePool, request: timedRequest, allows: allows, transform: transform,
                     completion: finish)
             } else {
+                var budget = ChineseSearchBudget.standard
+                if (self.publicSearchBudget != .standard || self.behaviorPolicy != nil || self.trial?.options.spelling == true),
+                   let features = self.behaviorFeatures, !features.fullSyllables {
+                    budget = self.publicSearchBudget
+                    if let trial = self.trial {
+                        budget = trial.budget(features, day: Date().timeIntervalSince1970 / 86400)
+                    }
+                    if self.engine.permitsLearning, let policy = self.behaviorPolicy {
+                        let personal = policy.searchBudget(for: features)
+                        if personal != .standard { budget = personal }
+                    }
+                }
+                self.scheduledSearchBudget = budget
                 ChineseSentenceGeneration.generateAndWeigh(
-                    keys: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput,
+                    budget: budget,
+                    keys: keys, leftContext: context, personalContext: personalPrev, personalInput: personalInput, cache: self.rankingCache,
                     currentLead: lead.simplified, currentLeadDisplay: lead.display, leadProtected: lead.protected,
                     rimeCandidates: rimePool, wholePieces: self.keyed is ShuangpinScheme, request: timedRequest,
                     allows: allows, transform: transform, completion: finish)
@@ -2811,6 +3223,8 @@ public final class ChineseInputSession: KeyboardInputSession {
               generatedCandidates.isEmpty else { return }
         generationRequest = nil
         guard let decision else { return }
+        if !decision.candidates.isEmpty, !allowsLateUpdate("generation") { return }
+        trial?.extraIndex = decision.supplemented ? decision.candidates.indices.last : nil
         generatedCandidates = decision.candidates.map(\.text)
         generatedLeads = decision.leads && !sentenceLeads
         // Scored under generationContext, as the sentence correction is.

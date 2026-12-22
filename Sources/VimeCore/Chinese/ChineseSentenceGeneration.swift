@@ -86,6 +86,7 @@ nonisolated enum ChineseSentenceGeneration {
     }
 
     struct Decision: Equatable, Sendable {
+        var supplemented = false
         let candidates: [Candidate]
         /// True when the generated sentence should take rank 1; false for rank 2+.
         let leads: Bool
@@ -367,10 +368,12 @@ nonisolated enum ChineseSentenceGeneration {
     /// hopping back, and delivers a placement decision on the main queue.
     /// Never records keystroke fallback latency.
     static func generateAndWeigh(
+        budget: ChineseSearchBudget = .standard,
         keys: String,
         leftContext: String,
         personalContext: String? = nil,
         personalInput: String? = nil,
+        cache: ChinesePersonalRankingCache = .shared,
         currentLead: String?,
         currentLeadDisplay: String? = nil,
         leadProtected: Bool,
@@ -394,12 +397,16 @@ nonisolated enum ChineseSentenceGeneration {
                // Shuangpin keys: each piece one syllable whole (`wholePieces`).
                let typed = ChinesePinyinKeys(keys, wholeSyllables: isFullSyllables(keys), wholePieces: wholePieces) {
                 let context = VimeLanguageModel.sentenceContext(leftContext)
+                let active = !wholePieces && !typed.wholeSyllables && transform == nil && currentLead != nil
+                    ? budget : .standard
+                var search = parameters
+                if active == .rescoreTail { search.count = max(search.count, search.beam) }
                 if let parts = try? ChineseConstrainedGeneration.taskPromptParts(
                        context: context, keys: plainKeys(keys), tokenizer: generator.tokenizer),
                    let output = try? ChineseConstrainedGeneration.generateTask(
                        model: generator.model, vocabulary: generator.vocabulary, lexicon: generator.lexicon,
                        keys: typed, contextPrefix: parts.contextPrefix, keySuffix: parts.keySuffix,
-                       parameters: parameters, cancelled: stop) {
+                       parameters: search, cancelled: stop) {
                     var convertedBySimplified: [String: String] = [:]
                     let allowed: [ChineseConstrainedGeneration.Result]
                     if let transform {
@@ -411,7 +418,7 @@ nonisolated enum ChineseSentenceGeneration {
                             return true
                         }
                     } else {
-                        allowed = output.results.filter { allows($0.text) }
+                        allowed = output.results.prefix(parameters.count).filter { allows($0.text) }
                     }
                     if !allowed.isEmpty, !stop(), tuning.unified, let currentLead,
                        tuning.unifiedFullSyllables || !isFullSyllables(keys) {
@@ -432,7 +439,6 @@ nonisolated enum ChineseSentenceGeneration {
                         let members = allowed + scored
                         if !stop(), let lm = try? model.scores(context: context, candidates: members.map(\.text), cancelled: stop),
                            lm.count == members.count, !stop() {
-                            let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
                             let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let pool = zip(members, lm).map { member, score in
@@ -444,8 +450,25 @@ nonisolated enum ChineseSentenceGeneration {
                             let tolerated = tuning.toleranceGuard && PinyinSpellingCorrection.letterSpans(
                                 of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon) == nil
                             poolObserver?(pool, currentLead, leadProtected || tolerated)
-                            if let raw = decide(pool: pool, currentLead: currentLead,
-                                                leadProtected: leadProtected || tolerated, fullSyllables: isFullSyllables(keys)) {
+                            var selected = decide(pool: pool, currentLead: currentLead,
+                                                  leadProtected: leadProtected || tolerated, fullSyllables: typed.wholeSyllables)
+                            if active != .standard, !stop(), (selected?.candidates.count ?? 0) < maxShown {
+                                var reserve: [Pooled] = []
+                                let tail = output.results.dropFirst(parameters.count).filter {
+                                    !seen.contains($0.text) && allows($0.text)
+                                }
+                                if !tail.isEmpty,
+                                   let scores = try? model.scores(context: context, candidates: tail.map(\.text), cancelled: stop) {
+                                    reserve = zip(tail, scores).map { item, score in
+                                        Pooled(text: item.text, task: item.score, model: score + adjustment(item.text),
+                                               tokens: item.tokens.count, generated: true)
+                                    }
+                                }
+                                let originalCount = selected?.candidates.count ?? 0
+                                selected = supplement(selected, pool: pool, reserve: reserve, lead: currentLead)
+                                if (selected?.candidates.count ?? 0) > originalCount { selected?.supplemented = true }
+                            }
+                            if let raw = selected {
                                 decision = transform == nil ? raw
                                     : applyTransform(raw, currentLeadDisplay: currentLeadDisplay,
                                                      transform: { convertedBySimplified[$0] })
@@ -459,7 +482,6 @@ nonisolated enum ChineseSentenceGeneration {
 
                         if let allScores = try? model.scores(context: context, candidates: textsToScore, cancelled: stop),
                            allScores.count == textsToScore.count, !stop() {
-                            let cache = ChinesePersonalRankingCache.shared
                             let prevText = personalContext ?? leftContext
                             let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? keys)
                             let adjustedScores = zip(textsToScore, allScores).map { text, score in
@@ -593,6 +615,7 @@ nonisolated enum ChineseSentenceGeneration {
         leftContext: String,
         personalContext: String? = nil,
         personalInput: String? = nil,
+        cache: ChinesePersonalRankingCache = .shared,
         currentLead: String,
         currentLeadDisplay: String? = nil,
         leadProtected: Bool,
@@ -634,7 +657,6 @@ nonisolated enum ChineseSentenceGeneration {
                 if !searched.isEmpty,
                    let lm = try? model.scores(context: context, candidates: texts, cancelled: stop),
                    lm.count == texts.count, !stop() {
-                    let cache = ChinesePersonalRankingCache.shared
                     let prevText = personalContext ?? leftContext
                     let adjustment = cache.scorer(prevText: prevText, input: personalInput ?? digits)
                     var scores: [String: Double] = [:]

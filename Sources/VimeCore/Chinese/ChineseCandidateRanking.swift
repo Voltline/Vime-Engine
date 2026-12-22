@@ -153,6 +153,55 @@ nonisolated enum ChineseCandidateRanking {
         return slots
     }
 
+    /// How much more the sentence before the caret must favour a rival
+    /// than the model does with no context, in log probability, before a
+    /// learned word Rime puts first gives way: (rival − learned) after the
+    /// context, less the same with no context. Offline (Tools/PreferenceStudy,
+    /// Docs/Research/Studies/LearnedWordContext.md) 2 kept the learned word
+    /// in 99% of natural contexts that wanted it and gave way in 66% of
+    /// those that wanted its homophone.
+    nonisolated(unsafe) static var learnedGuard = 2.0
+
+    /// The learned phrase Rime puts first, which the model may move only
+    /// past `learnedGuard`: nil unless the first candidate is one.
+    static func learnedLead(_ candidates: [RimeCandidate]) -> Int? {
+        guard let first = candidates.first, first.userPhrase, first.coversInput else { return nil }
+        return 0
+    }
+
+    /// Whether the learned `lead` keeps its place against the `rival` the
+    /// model put first: `scores` after the context and `blank` with none,
+    /// both for `slots.all`.
+    static func keepsLearned(_ lead: Int, against rival: Int, slots: Slots, scores: [Double],
+                             blank: [Double]) -> Bool {
+        guard let l = slots.scoreIndex(of: lead), let r = slots.scoreIndex(of: rival),
+              scores.count == slots.count, blank.count == slots.count else { return true }
+        return (scores[r] - scores[l]) - (blank[r] - blank[l]) <= learnedGuard
+    }
+
+    /// Each text's score with no context. It does not depend on what is
+    /// typed before, so scores are kept across keys for one loaded model.
+    /// Model queue only.
+    nonisolated(unsafe) private static var blankCache: (generation: UInt64?, scores: [String: Double]) = (nil, [:])
+    private static let blankCacheLimit = 1024
+
+    private static func blankScores(_ texts: [String], model: ChineseLanguageModel, generation: UInt64?,
+                                    cancelled: () -> Bool) throws -> [Double] {
+        if blankCache.generation != generation || generation == nil { blankCache = (generation, [:]) }
+        var missing: [String] = []
+        for text in texts where blankCache.scores[text] == nil && !missing.contains(text) { missing.append(text) }
+        if !missing.isEmpty {
+            let values = try model.scores(context: "", candidates: missing, cancelled: cancelled)
+            guard values.count == missing.count else { throw VimeLanguageModel.Failure.ineligible }
+            if blankCache.scores.count + missing.count > blankCacheLimit { blankCache.scores.removeAll() }
+            for (text, value) in zip(missing, values) { blankCache.scores[text] = value }
+        }
+        return try texts.map {
+            guard let value = blankCache.scores[$0] else { throw VimeLanguageModel.Failure.ineligible }
+            return value
+        }
+    }
+
     /// Personal ranking adjustment (positive collocation bonus minus negative feedback penalty)
     /// from `ChinesePersonalRankingCache`, omitting neutral zero slots.
     static func personal(_ candidates: [RimeCandidate], slots: Slots, before prevText: String,
@@ -253,9 +302,10 @@ nonisolated enum ChineseCandidateRanking {
 
     /// Scores `texts` after `context` on the model queue and reports on the
     /// main queue: nil when the model is not ready in time. A cold model
-    /// loads for later requests but never holds this one.
+    /// loads for later requests but never holds this one. Scores of `blank`
+    /// with no context follow those of `texts` (for `keepsLearned`).
     static func score(_ texts: [String], context: String, request: Request,
-                      reuse: ChineseScoreHistory.Batch? = nil,
+                      reuse: ChineseScoreHistory.Batch? = nil, blank: [String] = [],
                       completion: @escaping @MainActor ([Double]?) -> Void) {
         let storage = JapaneseCandidateWorker.LanguageModelStorage.shared
         let warm = storage.isReady(for: .chinese)
@@ -275,6 +325,11 @@ nonisolated enum ChineseCandidateRanking {
                     if result.count == texts.count, !result.isEmpty, result.allSatisfy(\.isFinite) {
                         request.bindTemporalModel(model)
                         scores = result
+                    }
+                    if let contextual = scores, !blank.isEmpty {
+                        let values = try blankScores(blank, model: model, generation: storage.readyChineseGeneration,
+                                                     cancelled: cancelled)
+                        scores = values.allSatisfy(\.isFinite) ? contextual + values : nil
                     }
                 } catch {
                     scores = nil
