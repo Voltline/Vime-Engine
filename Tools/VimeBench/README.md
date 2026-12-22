@@ -114,3 +114,13 @@ temporal.csv 对 9 个完整读音逐键执行 V7 关闭与开启时间加分的
 更新模型时，先以新模型和词典按 testBundledScoresMatchRealDictionaryAndModel 的方式提取九个全拼读音的普通候选及空前文分数，保留四位小数。在独立样本复核相对提升门槛、同音词误改和搭配反馈后再一起更新表格与 manifestDigest。仅替换摘要会让旧分数和新模型混用。
 
 如错拼在 150 ms 附近出现差异，执行 `python3 -B Tools/VimeBench/typo_deadline.py "$out"`。脚本逆序回放 96 条错拼，再按 V1、V7、V7、V1 复测“练习”的两条前文，最后按原顺序延长整组观察至 450 ms。已有完整轨迹时加 `--analyze-only`。输出 temporal-typo.csv 按实际帧时间截断，和 transfer.csv 取循环结束时最后一帧的口径有细微差异。
+
+### M9.3 按键老化
+
+在 macOS 仓库根目录先执行上文的 Release 测试以生成可测试模块。令 MOTOR_DATA 指向 M9.3 简拼原型的 prototype/data 目录，提供 spellings.tsv、latin_abbreviations.tsv 与按字典序排列的 english.txt。语料单独提供。用新的目录运行以下命令。
+
+```bash
+bash Tools/VimeBench/TypingIntent/run.sh "$MOTOR_DATA" "$out/typing-intent"
+```
+
+输出 summary.csv。existing 为原有语言纠错，off 关闭语言纠错，weight 放行缩写，inside 保护键体内部，after 保护只能按简拼解释的前文。两组使用相同模拟轨迹，noenglish 关闭英文前缀判断。每千键净变化为固定参数方案减对照。仅保存模拟用户的分类计数。
