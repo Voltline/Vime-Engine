@@ -48,6 +48,8 @@ public final class EngineHost {
     /// composition, nil otherwise.
     var deleteStepsKeys: String?
     private(set) var privateInput = false
+    /// Changes with every field the keyboard opens in.
+    private(set) var inputField = 0
 
     /// Learning policy is immutable for the lifetime of each session, so
     /// queued operations cannot inherit the next editor's permissions.
@@ -127,6 +129,7 @@ public final class EngineHost {
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
         kanaToggle = nil
+        inputField += 1
         leftContext = ""
         syncExclusionPolicy()
         _ = JapaneseCandidateWorker.LanguageModelStorage.shared.resumeAfterPressure()
@@ -201,9 +204,16 @@ public final class EngineHost {
     public func confirm() -> String { kanaToggle = nil; return run(session.perform(.confirmAll)) }
     public func insertLiteral(_ text: String) -> String { kanaToggle = nil; return run(session.perform(.literal(text))) }
 
-    public func select(_ index: Int) -> String {
+    /// `exposure` is `{"visible": [Int]}`, the candidates fully in view, once the
+    /// strip has stood still for 300 ms in the same field; empty otherwise.
+    public func select(_ index: Int, exposure: String = "") -> String {
         kanaToggle = nil
         guard tokens.indices.contains(index) else { return state([]) }
+        if !exposure.isEmpty, let chinese = session as? ChineseInputSession,
+           let object = (try? JSONSerialization.jsonObject(with: Data(exposure.utf8))) as? [String: Any],
+           let visible = object["visible"] as? [NSNumber] {
+            chinese.willChoose(tokens[index], visible: visible.map(\.intValue))
+        }
         return run(session.perform(.choose(tokens[index])))
     }
 

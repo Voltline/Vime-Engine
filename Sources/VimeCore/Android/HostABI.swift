@@ -51,7 +51,7 @@ public func abiHostSend(_ command: Int32, _ value: Int32, _ extra: Int32, _ name
             case VIME1_SPACE: return host.space()
             case VIME1_ENTER: return host.enter()
             case VIME1_CONFIRM: return host.confirm()
-            case VIME1_SELECT: return host.select(number)
+            case VIME1_SELECT: return host.select(number, exposure: argument)
             case VIME1_SYLLABLE: return host.chooseSyllable(argument)
             case VIME1_CARET: return host.moveCaret(number)
             case VIME1_RESET: return host.clearComposition()
@@ -73,6 +73,7 @@ private func control(_ command: String, _ number: Int, _ argument: String) -> St
     if command == "hanReading" { return AndroidHanReading.resolve(argument) }
     if command == "kanaReading" { return AndroidKanaReading.resolve(argument) }
     if command == "learned" { return AndroidLearnedWords.call(argument) }
+    if command == "personalization" { return EngineHost.personalization(argument) }
     if command == "dictionary" { return MainActor.assumeIsolated { EngineHost.dictionary(argument) } }
     return MainActor.assumeIsolated {
         guard let host = EngineHost.shared else { return "{}" }

@@ -111,7 +111,12 @@ extension EngineHost {
                 neighbours: neighbours.map { .init(letter: $0.letter, body: adjusted($0)) },
                 interKeyInterval: iki > 0 ? iki / 1000 : nil
             ) { self.letterPrior(held: input["held"] as? String ?? "") }
-            if let choice, let next = neighbours.first(where: { $0.letter == choice }) {
+            // As the iOS keyboard's keepsPinyinKey: initials never continue
+            // full pinyin, so the prior alone would read them as slips.
+            if let choice, let next = neighbours.first(where: { $0.letter == choice }),
+               !(language == .chinese && chineseLayout == .fullPinyin && Self.pinyinIntent.keeps(
+                   .init(letter: chosen.letter, body: adjusted(chosen)), over: .init(letter: next.letter, body: adjusted(next)),
+                   at: point, after: session.raw + (input["held"] as? String ?? ""), english: Self.beginsEnglishWord)) {
                 chosen = next
                 corrected = true
             }
@@ -135,6 +140,8 @@ extension EngineHost {
         }
         return words.sorted()
     }()
+
+    private static let pinyinIntent = PinyinTypingIntent()
 
     nonisolated static func beginsEnglishWord(_ text: String) -> Bool {
         guard !text.isEmpty else { return false }
