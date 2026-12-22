@@ -7,9 +7,7 @@ public nonisolated struct KeyboardLearningResetRequests: @unchecked Sendable {
     private let defaults: UserDefaults
     private let prefix: String
     init(defaults: UserDefaults? = nil) {
-        self.init(defaults: defaults ?? (FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup) != nil
-            ? UserDefaults(suiteName: KeyboardPreferences.appGroup) : nil) ?? .standard, prefix: "vime.learningReset")
+        self.init(defaults: defaults ?? KeyboardPreferences.sharedStore() ?? .standard, prefix: "vime.learningReset")
     }
     private init(defaults: UserDefaults, prefix: String) {
         self.defaults = defaults
