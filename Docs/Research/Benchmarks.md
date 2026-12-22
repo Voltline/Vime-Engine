@@ -1,6 +1,6 @@
 # 评测基准与交互模拟
 
-[研究目录](README.md) · [测量方法](Methods.md) · [Vime-Bench 运行手册](../../Tools/VimeBench/README.md)
+[研究目录](README.md) · [测量方法](Methods.md) · [Vime-Bench 运行手册](../../Tools/VimeBench/README.md) · [English](../en/Research/Benchmarks.md)
 
 Vime-Bench 用真实的 Rime、VimeCore 和 VimeML，按固定节奏逐键输入，记录每一帧候选。这里说明基准覆盖什么、读数有多可靠，以及借助它否定的几个方向。
 

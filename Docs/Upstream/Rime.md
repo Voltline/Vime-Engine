@@ -1,6 +1,6 @@
 # librime 下游差异
 
-[文档首页](../README.md) · [实验方法](../Research/Methods.md)
+[文档首页](../README.md) · [实验方法](../Research/Methods.md) · [English](../en/Upstream/Rime.md)
 
 [维护流程](Maintenance.md) · [来源和许可证](../../Dependencies/VimeRime/UPSTREAM.md) · [源码](../../Dependencies/VimeRime/Sources/CRime/vendor/librime/src/rime)
 

@@ -1,6 +1,6 @@
 # 宿主接入、资源与验证
 
-[文档首页](README.md) · [输入流程](Architecture.md) · [C 接口](SessionABI.md)
+[文档首页](README.md) · [输入流程](Architecture.md) · [C 接口](SessionABI.md) · [English](en/Integration.md)
 
 开发 iOS 或 Android 客户端先看[版本接入](#客户端使用已发布版本)和[资源放置](#资源放置)。新宿主从[首个会话](#运行第一个会话)开始。遇到候选差异，按[验证与定位](#验证与定位)核查版本、输入状态和模型。
 

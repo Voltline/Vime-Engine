@@ -1,6 +1,6 @@
 # 模型评分：收益、成本与时限
 
-[研究目录](README.md) · [测量方法](Methods.md)
+[研究目录](README.md) · [测量方法](Methods.md) · [English](../en/Research/ModelScoring.md)
 
 小型语言模型对 Rime 和 azooKey 给出的候选重新评分。这里回答三个问题：评分值不值得、等多久、能不能少算。**保留逐键评分、60 ms 首批窗口和每次 8 个普通候选。** 没有数据支持延长等待或扩大送评范围。
 

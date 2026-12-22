@@ -1,6 +1,6 @@
 # 日语转换
 
-[研究目录](README.md) · [测量方法](Methods.md)
+[研究目录](README.md) · [测量方法](Methods.md) · [English](../en/Research/Japanese.md)
 
 日语由 azooKey 转换，再由模型评分。这里回答：目标词在哪里丢失，怎样补回来，学习会不会伤到别的句子。
 
