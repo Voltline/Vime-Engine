@@ -1,0 +1,50 @@
+# Vime-Bench · M9.0
+
+用 Apple Silicon Mac 上的 Release VimeCore 回放中文输入，记录逐键候选，再用相同的观测比较交互策略。[实验约定](Protocol.md) · [首轮报告](../../Docs/Research/M9Benchmark.md)
+
+## 运行
+
+从仓库根目录执行。需要 Swift 6.4 的 Xcode SwiftPM 构建布局、Python 3.10 以上，以及带 RimeData.bundle、中文 VimeML 与过滤表的本地 iOS 资源。资源不随引擎分发。
+
+```bash
+export VIME_RESOURCES="$HOME/Documents/Sources/Vime/Shared/Resources"
+out="$(mktemp -d)/run"
+bash Tools/VimeBench/run.sh "$out"
+```
+
+默认串行。BENCH_JOBS 可指定六组主实验的并发进程数。性能评估保持串行，记录设备、系统版本、资源和调度。输出目录须不存在。仅回放仓库中的合成输入，使用全新临时 Rime 目录、独立偏好和内存搭配缓存。每个进程一份状态。候选只记单次输入内的编号，0 是目标，其余编号没有跨用例含义。仅对可信本地数据运行，勿将原始输入或私有资源加入仓库。
+
+构建脚本生成临时源码副本，修改测试用候选数量、位置代价和缓存路径。源码定位点不符会中止。所有实验保留线上排序、生成和纠错窗口。V0 关闭中文模型，仍使用引擎原有查词、纠错和显示路径。V2 在测试前固定写入历史。主实验用 60 个目标，两个前文和六种打法，每组应有 720 条。长句补测 18 个目标，每组 216 条。格式见 cases.txt，拼音逐字分隔，最后两列为前文。不要将模型训练材料当成未见样本。
+
+## 分项复查
+
+- build.sh 创建新输出目录并编译。measure.sh 执行六组主实验。cache.sh 复核换题、撤销和反馈。checks.sh 复跑基线、长窗口和连打短句。confirm.sh 独立复测简拼。参数均为同一绝对输出路径。
+- traces 内是各变体逐键记录和 macOS time -l 进程指标。checks 存放重复及加长观察结果，initials 是简拼复核。revision 记录源码基底、工具链和资源指纹。输出包含候选定位所需的数字，不存储生成文本。
+- 分析只需标准库。可在不重新调用引擎的情况下用以下命令重建表格。
+
+```bash
+python3 -B Tools/VimeBench/test_bench.py
+python3 -B Tools/VimeBench/analyze.py "$out/traces"
+python3 -B Tools/VimeBench/checks.py "$out"
+python3 -B Tools/VimeBench/confirm.py "$out"
+```
+
+## 读数
+
+| 输出 | 口径 |
+|---|---|
+| analysis/engine.csv | 每条输入的前一、前五、前二十命中，首帧命中、同键首选和前五变化次数、末键首个可用列表毫秒数。wins、losses 是首选相对 V1 的逐题得失，long 对同轮 cut150。缺帧不算命中，时延分位数只对有帧样本计算。 |
+| analysis/paired.csv | 按目标词整组重采样 5000 次，两个前文、六种打法与三次策略重复共用一个权重。命中差单位为比例，成本差为模拟秒/字。未作多重检验校正。 |
+| analysis/policies.csv | 七种行为参数下的操作数、误上屏、漏察觉、重试、仍未解决、完成率、每字操作和模拟成本。KSPC 为逐条操作/字的均值，KySS 为总目标字数除以总选词动作。 |
+| analysis/stability.csv | 同题重复的命中状态差异，以及同一 450 ms 轨迹中从 150 ms 至末帧的候选身份变化。两次独立回放不比较匿名编号。 |
+| analysis/initials.csv | 四轮互换执行顺序的简拼复核，第 3、4 轮倒序。样本为原词集，检验可重复性，不估计陌生词泛化。 |
+| analysis/phrases.csv | 连续短句输入，包含相关与通用前文，不拆词。 |
+| cache.csv、feedback.csv | 冻结时间的缓存容量与学习反馈诊断。active 指有非零加分。personal_leads 指首选有加分，rescued、displaced 才度量同一菜单中由加分引起的首选得失。 |
+
+每键计时从 type 调用前起。订阅 onCandidatesChange，另在返回及观察期末采样，限 candidatesAreCurrent 的前 20 个文本。pending 同时包含仍在生成的情况。首次可用是会话层观测，不能推断 UI 绘制、点击时刻或最终上屏。长窗口的 cut150 使用同轮轨迹切片，不推断当时的内部 pending 状态。
+
+## 模拟范围
+
+policy.py 将按键、浏览、选择、翻页、删除及一次全拼重试按原研究的假设计价。用户参数都与六种打法交叉，phrase 禁止中途选词。各条件共享伪随机抽样。瞥视代价取 0.25 秒，另测 0.045 和 0.45 秒。逐项检视 0.1 秒，键或空格 0.2 秒，点击 0.35 秒，翻页 0.45 秒，退格 0.17 秒，察觉错误延迟 0.6 秒，早看时的列表变化 0.25 秒。重试使用同题全拼观测，未命中单独记录。成本不含引擎实测时间，避免把并发计算和打字时间相加。只在完成率和漏察觉相近时比较耗时。模型尚未用真人标定。
+
+top5、top15 人为破坏最终正确首选的 5% 或 15%，drop10 以 10% 概率移除目标，jitter 用位置噪声扰动末帧。均为期望概率。保留原首选长度估计退格成本。只检查同类劣化的方向，不预设跨类别排序。
