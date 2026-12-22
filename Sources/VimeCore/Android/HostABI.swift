@@ -89,6 +89,7 @@ private func control(_ command: String, _ number: Int, _ argument: String) -> St
         case "setPreferences": host.setPreferences(argument)
         case "setExpanded": host.setExpanded(number != 0)
         case "expandedCandidates": host.expandedCandidates(limit: number)
+        case "select": host.select(number, exposure: argument)
         case "selectExpanded": host.selectExpanded(number)
         case "adjustRange": host.adjustRange(number)
         case "keyInfo": host.keyInfo(argument)
