@@ -161,7 +161,7 @@ nonisolated struct ChineseTemporalPrior: Sendable, Equatable {
     }
 
     static let bundled = ChineseTemporalPrior()
-    static let manifestDigest = "3c8041404f3e49e305dd9ac558ed4cccf8829a8fb9914efb33b33f6316252dbf"
+    static let manifestDigest = "424bd916e726849fbf915cdb0637cdc987fac3fd03f610327bbdb600b5478576"
     let table: Table
     let isEnabled: Bool
     /// Precomputed once at initialization so hot-path `evaluate` is O(k) without rescanning `table`.
