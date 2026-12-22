@@ -64,12 +64,13 @@ import Foundation
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let url = directory.appendingPathComponent(Self.name)
-                #if canImport(Darwin)
+                #if os(Android)
+                // No NSFileCoordinator in Android's Foundation; the serial writer is the only one there.
+                try self.merge(into: url)
+                #else
                 NSFileCoordinator().coordinate(writingItemAt: url, options: [], error: nil) { target in
                     try? self.merge(into: target)
                 }
-                #else
-                try self.merge(into: url)
                 #endif
             } catch { /* A missed observation must never interrupt typing. */ }
         }
