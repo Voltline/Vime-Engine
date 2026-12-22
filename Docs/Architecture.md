@@ -78,7 +78,7 @@ Rime 在进程内初始化，输入命令在串行队列执行。中文会话将
 2. `receive` 按序消费当前代次的结果，收集每条 `commit`，最后将最新状态交给 `publish`。后台回调由 `deliver` 送出尚未同步取走的编辑。
 3. `publish` 处理用户选定的音节与 Rime 原始顺序的对应关系。显示文字、简化前的词形、整串覆盖、用户词、组句标记等信息会影响后续排序和选词。
 4. [ChineseCandidateRanking](../Sources/VimeCore/Chinese/ChineseCandidateRanking.swift) 对符合条件的完整候选做上下文重排。普通词的重排范围最多为前 8 项，2–4 键短简拼为 16 项。排在首位的学习词只在语境明确偏向另一个词时让位，部分转换受保护。组句采用单独的预算。另有[拼写纠错](../Sources/VimeCore/Chinese/PinyinSpellingCorrection.swift)、[整句纠错](../Sources/VimeCore/Chinese/ChineseSentenceCorrection.swift)和[受约束生成](../Sources/VimeCore/Chinese/ChineseConstrainedGeneration.swift)路径。
-5. 模型结果有时限。中文首轮默认等待窗口为 60 ms。当前输入仍有效时可以进行一次迟到重排，`lateWindow` 为 300 ms。列表显示超过 `stableAfter`（默认 100 ms）后，迟到的评分、纠错和生成都不再改动它。排查首选变化时，要区分首屏顺序和稍后顺序。选词再根据会话保留的位置映射执行。
+5. 模型结果有时限。中文首轮默认等待窗口为 60 ms。当前输入仍有效时可以进行一次迟到重排，`lateWindow` 为 300 ms。列表显示超过 `stableAfter`（默认 100 ms）后，迟到的评分和生成不再改动它。拼写纠错要等列表出来后才查词，可以在 `correctionsJoinWithin`（500 ms）内加入，但只能排到第三位以后，前两位不动。排查首选变化时，要区分首屏顺序和稍后顺序。选词再根据会话保留的位置映射执行。
 
 提交后，`commitWord` 与 `commitCode` 可用于请求后续词。形码路径可按文字查找。续词和组合候选使用不同类别的选择令牌。简繁显示由方案和 OpenCC 参与处理，反查还涉及[中文再转换](../Sources/VimeCore/Chinese/ChineseReconversion.swift)与[拼音词表](../Sources/VimeCore/Chinese/ChinesePinyinLexicon.swift)。
 
