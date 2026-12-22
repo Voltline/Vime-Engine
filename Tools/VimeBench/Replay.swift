@@ -45,7 +45,7 @@ struct Sample {
     static func main() throws {
         let argv = CommandLine.arguments
         let variant = argv[1]
-        precondition(["V0","V1","V2","V3","V4","V5"].contains(variant))
+        precondition(["V0","V1","V2","V3","V4","V5","V6","V7"].contains(variant))
         let env = ProcessInfo.processInfo.environment
         let res = URL(fileURLWithPath: env["VIME_RESOURCES"]!)
         let samples = try String(contentsOfFile: argv[2], encoding: .utf8)
@@ -87,7 +87,7 @@ struct Sample {
             let item = samples[group]
             for (context, prefix) in item.contexts.enumerated() {
                 for (layout, input) in item.inputs {
-                    if let only = env["BENCH_LAYOUT"], only != layout { continue }
+                    if let only = env["BENCH_LAYOUT"], !only.split(separator: ",").contains(Substring(layout)) { continue }
                     session.reset(preservingContext: false)
                     session.leftContextProvider = { prefix }
                     session.setChineseLayout(layout == "ninekey" ? .nineKey : layout == "flypy" ? .shuangpin : .fullPinyin)

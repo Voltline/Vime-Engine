@@ -1,4 +1,4 @@
-# Vime-Bench · M9.0
+# Vime-Bench · M9
 
 用 Apple Silicon Mac 上的 Release VimeCore 回放中文输入，记录逐键候选，再用相同的观测比较交互策略。[实验约定](Protocol.md) · [首轮报告](../../Docs/Research/M9Benchmark.md)
 
@@ -48,3 +48,29 @@ python3 -B Tools/VimeBench/confirm.py "$out"
 policy.py 将按键、浏览、选择、翻页、删除及一次全拼重试按原研究的假设计价。用户参数都与六种打法交叉，phrase 禁止中途选词。各条件共享伪随机抽样。瞥视代价取 0.25 秒，另测 0.045 和 0.45 秒。逐项检视 0.1 秒，键或空格 0.2 秒，点击 0.35 秒，翻页 0.45 秒，退格 0.17 秒，察觉错误延迟 0.6 秒，早看时的列表变化 0.25 秒。重试使用同题全拼观测，未命中单独记录。成本不含引擎实测时间，避免把并发计算和打字时间相加。只在完成率和漏察觉相近时比较耗时。模型尚未用真人标定。
 
 top5、top15 人为破坏最终正确首选的 5% 或 15%，drop10 以 10% 概率移除目标，jitter 用位置噪声扰动末帧。均为期望概率。保留原首选长度估计退格成本。只检查同类劣化的方向，不预设跨类别排序。
+
+## M9.1 至 M9.5
+
+在仓库根目录执行。使用全新输出目录。四组主实验默认串行，本报告用 BENCH_JOBS=4，第二次复测始终串行。回放用 V6 同时设置 16 个普通候选和 0.5 位次代价，仅限评测可执行文件。缓存原型仅由 Cache-study --adaptive 启用。
+
+```bash
+export VIME_RESOURCES="$HOME/Documents/Sources/Vime/Shared/Resources"
+out="$(mktemp -d)/run"
+python3 -B -m unittest discover -s Tools/VimeBench
+bash Tools/VimeBench/build.sh "$out"
+BENCH_JOBS=4 bash Tools/VimeBench/transfer.sh "$out"
+bash Tools/VimeBench/followup.sh "$out"
+# 仅当本地已有 M9.0 两份外部结果时运行
+python3 -B Tools/VimeBench/interaction.py "$HOME/Documents/Vime-M9" "$out"
+```
+
+[研究结论](../../Docs/Research/M9Followup.md)。transfer/transfer.csv 和 serial/transfer.csv 记录四组与复测。first_p95_ms 按所有有可见帧的键计，missing_keys 给出无帧键数。admission.csv 和 control.csv 按历史量、日新增、顺序和换题天数给出仍生效的旧、新搭配数。motion.csv 按虚拟设备用户成对记录，expression.csv 每列是口语减正式表达的模型分差。interaction.py 读取 Claude/results/{raw.ndjson.gz,calibrators.json} 与 Gemini/rows_m9.csv，仅输出汇总。不要将外部原始语料、模型或用户数据提交到仓库。
+
+### 在线简拼门控复核
+
+```bash
+BENCH_JOBS=2 bash Tools/VimeBench/gate.sh "$out"
+python3 -B Tools/VimeBench/gate_coverage.py "$HOME/Documents/Vime-M9/Claude/results" "$out/coverage.csv"
+```
+
+V7 从当前请求的输入判断是否包含 2 至 4 个拼音声母首字母，跳过 zh、ch、sh 和其他键位布局。每轮请求单独保留决定，延迟排序使用原请求的代价。独立覆盖率脚本只审计原始键串，未重放会话内部状态。输出 gate/transfer.csv、coverage.csv。
