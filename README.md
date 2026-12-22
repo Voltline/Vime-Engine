@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="Docs/logo.svg" width="128" height="128" alt="Vime-Engine">
+<img src="Docs/logo.svg" width="128" height="128" alt="Vime Engine">
 
-# Vime-Engine
+# Vime Engine
 
 [![Swift tests](https://github.com/Voltline/Vime-Engine/actions/workflows/tests.yml/badge.svg)](.github/workflows/tests.yml) ![Platform](https://img.shields.io/badge/platform-iOS%2018%2B%20%7C%20macOS%2015%2B%20%7C%20Android-blue) ![Swift](https://img.shields.io/badge/Swift-6-orange) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)
 
 </div>
 
-Vime-Engine 是 [Vime iOS](https://github.com/Voltline/Vime) 和 [Vime Android](https://github.com/Voltline/Vime-Android) 共用的输入引擎。它接收按键和输入框上下文，生成预编辑文本、候选词和上屏指令；键盘的绘制、与系统输入框的交互，以及模型和预编译词库的交付，由两端客户端负责。转换、纠错、排序和学习都在设备上完成。
+Vime Engine 是 [Vime iOS](https://github.com/Voltline/Vime) 和 [Vime Android](https://github.com/Voltline/Vime-Android) 共用的输入引擎。它接收按键和输入框上下文，生成预编辑文本、候选词和上屏指令；键盘的绘制、与系统输入框的交互，以及模型和预编译词库的交付，由两端客户端负责。转换、纠错、排序和学习都在设备上完成。
 
 ## 输入能力
 
@@ -65,4 +65,4 @@ VIME_RIME_DATA=/path/to/RimeData.bundle swift test --package-path Dependencies/V
 
 ## 许可与致谢
 
-Vime-Engine 以 [GPL-3.0-or-later](LICENSE) 许可发布，并附有一项[额外许可](LICENSE-EXCEPTION)。假名汉字转换使用 [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)，中文输入使用 [librime](https://github.com/rime/librime) 和 [OpenCC](https://github.com/BYVoid/OpenCC)，分词使用 [SentencePiece](https://github.com/google/sentencepiece)。第三方组件保留各自的许可声明，来源见 [VimeRime](Dependencies/VimeRime/UPSTREAM.md)、[AzooKey](Dependencies/AzooKey/UPSTREAM.md) 和 [VimeSentencePiece](Dependencies/VimeSentencePiece/UPSTREAM.md)。
+Vime Engine 以 [GPL-3.0-or-later](LICENSE) 许可发布，并附有一项[额外许可](LICENSE-EXCEPTION)。假名汉字转换使用 [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter)，中文输入使用 [librime](https://github.com/rime/librime) 和 [OpenCC](https://github.com/BYVoid/OpenCC)，分词使用 [SentencePiece](https://github.com/google/sentencepiece)。第三方组件保留各自的许可声明，来源见 [VimeRime](Dependencies/VimeRime/UPSTREAM.md)、[AzooKey](Dependencies/AzooKey/UPSTREAM.md) 和 [VimeSentencePiece](Dependencies/VimeSentencePiece/UPSTREAM.md)。
