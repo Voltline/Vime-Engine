@@ -22,6 +22,16 @@ int32_t vimeml_num_layers(const VimeMLModel* model);
 int32_t vimeml_num_heads(const VimeMLModel* model);
 int32_t vimeml_head_dim(const VimeMLModel* model);
 
+/// Returned by the functions below when the calling thread's check stopped them;
+/// their outputs are then undefined.
+#define VIMEML_CANCELLED 1
+
+/// Sets what the functions below ask while they run on the calling thread, and
+/// stop as soon as it returns non-zero; NULL (the default) never stops them.
+/// `cancelled` may be asked from the model's worker threads during a call.
+/// Returns the context set before.
+void* vimeml_set_cancel(int (*cancelled)(void* context), void* context);
+
 /// `prefix` function: B=1, T new tokens after prefix_length.
 /// prefix_key / prefix_value: [9, 1, 6, P, 64] with given 5D strides (in floats).
 /// out_new_key / out_new_value: contiguous [9, 1, 6, T, 64].

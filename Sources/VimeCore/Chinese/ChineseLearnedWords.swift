@@ -63,7 +63,15 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     // MARK: App
 
     /// Learned words, most used first, with the changes still waiting applied.
-    public func words() throws -> [ChineseLearnedWord] {
+    public func words() throws -> [ChineseLearnedWord] { try words(betweenReads: {}) }
+
+    /// The keyboard may merge a waiting file and delete it at any moment, so
+    /// the files are read before the database is copied: a change merged in
+    /// between is in both, and applying it twice gives the same words.
+    /// Tests merge in `betweenReads`, after the first read and before the second.
+    func words(betweenReads: () throws -> Void) throws -> [ChineseLearnedWord] {
+        let waiting = pendingFiles().compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        try betweenReads()
         var words: [String: ChineseLearnedWord] = [:]
         let files = FileManager.default
         if files.fileExists(atPath: database.path) {
@@ -78,8 +86,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
             guard vime_rime_userdb_backup(target.path, Self.dictionary, text.path) >= 0 else { throw Failure.unreadable }
             for word in Self.parse(try String(contentsOf: text, encoding: .utf8)) { words[word.id] = word }
         }
-        for file in pendingFiles() {
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+        for text in waiting {
             for word in Self.parse(text, allowingDeletions: true) {
                 if word.commits < 0 { words[word.id] = nil }
                 else { words[word.id] = ChineseLearnedWord(text: word.text, pinyin: word.pinyin,

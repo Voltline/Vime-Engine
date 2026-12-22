@@ -11,6 +11,32 @@ public struct MLModelError: Error, CustomStringConvertible {
     public var description: String { message }
 }
 
+/// A prediction the check set by `MLPredictionInterruption.set` stopped.
+public struct MLPredictionInterrupted: Error {}
+
+/// Stops predictions halfway (Core ML itself cannot).
+public enum MLPredictionInterruption {
+    private final class Check {
+        let cancelled: () -> Bool
+        init(_ cancelled: @escaping () -> Bool) { self.cancelled = cancelled }
+    }
+
+    /// Predictions on the calling thread throw `MLPredictionInterrupted` as
+    /// soon as `cancelled` says so, until it is set again; nil: never.
+    /// `cancelled` is also asked from the runtime's worker threads.
+    public static func set(_ cancelled: (() -> Bool)?) {
+        let previous: UnsafeMutableRawPointer?
+        if let cancelled {
+            previous = vimeml_set_cancel({ context in
+                Unmanaged<Check>.fromOpaque(context!).takeUnretainedValue().cancelled() ? 1 : 0
+            }, Unmanaged.passRetained(Check(cancelled)).toOpaque())
+        } else {
+            previous = vimeml_set_cancel(nil, nil)
+        }
+        if let previous { Unmanaged<Check>.fromOpaque(previous).release() }
+    }
+}
+
 public enum MLComputeUnits: Int, Sendable { case cpuOnly, cpuAndGPU, all, cpuAndNeuralEngine }
 public enum MLMultiArrayDataType: Int, Sendable { case double, float64, float32, float16, float, int32, int8 }
 
@@ -217,6 +243,7 @@ public final class MLModel: @unchecked Sendable {
                 )
             }
         }
+        guard rc != VIMEML_CANCELLED else { throw MLPredictionInterrupted() }
         guard rc == 0 else {
             throw MLModelError("vimeml_prefix failed with code \(rc)")
         }
@@ -276,6 +303,7 @@ public final class MLModel: @unchecked Sendable {
                 }
             }
         }
+        guard rc != VIMEML_CANCELLED else { throw MLPredictionInterrupted() }
         guard rc == 0 else {
             throw MLModelError("vimeml_score failed with code \(rc)")
         }
@@ -356,6 +384,7 @@ public final class MLModel: @unchecked Sendable {
                 }
             }
         }
+        guard rc != VIMEML_CANCELLED else { throw MLPredictionInterrupted() }
         guard rc == 0 else {
             throw MLModelError("vimeml_scored failed with code \(rc)")
         }
@@ -434,6 +463,7 @@ public final class MLModel: @unchecked Sendable {
                 }
             }
         }
+        guard rc != VIMEML_CANCELLED else { throw MLPredictionInterrupted() }
         guard rc == 0 else {
             throw MLModelError("vimeml_logits failed with code \(rc)")
         }

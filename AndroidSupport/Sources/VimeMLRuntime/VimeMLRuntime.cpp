@@ -325,6 +325,14 @@ bool read_qmat(FILE* f, QMat& m, int rows, int cols) {
            read_exact(f, m.s.data(), m.s.size() * sizeof(float));
 }
 
+// What the calling thread's work asks to know whether to stop.
+struct Cancel {
+    int (*check)(void*) = nullptr;
+    void* context = nullptr;
+    bool operator()() const { return check && check(context) != 0; }
+};
+thread_local Cancel thread_cancel;
+
 } // namespace
 
 struct VimeMLModel {
@@ -446,6 +454,7 @@ struct VimeMLModel {
 
         // 2. 9 Transformer Layers
         for (int l = 0; l < L; ++l) {
+            if (thread_cancel()) return VIMEML_CANCELLED;
             const LayerWeights& lw = layers[l];
 
             // RMSNorm
@@ -563,6 +572,8 @@ struct VimeMLModel {
             matmul_q8(M, attn_out.data(), lw.proj, proj_out.data());
             for (size_t i = 0; i < static_cast<size_t>(M) * D; ++i) hidden[i] += proj_out[i];
 
+            if (thread_cancel()) return VIMEML_CANCELLED;
+
             // FFN: RMSNorm -> SwiGLU(gate, up) -> down + residual
             for (int m = 0; m < M; ++m) {
                 float* n_row = norm_buf.data() + static_cast<size_t>(m) * D;
@@ -582,11 +593,17 @@ struct VimeMLModel {
             matmul_q8(M, swiglu_buf.data(), lw.down, proj_out.data());
             for (size_t i = 0; i < static_cast<size_t>(M) * D; ++i) hidden[i] += proj_out[i];
         }
-        return 0;
+        return thread_cancel() ? VIMEML_CANCELLED : 0;
     }
 };
 
 extern "C" {
+
+void* vimeml_set_cancel(int (*cancelled)(void* context), void* context) {
+    void* previous = thread_cancel.context;
+    thread_cancel = Cancel{cancelled, context};
+    return previous;
+}
 
 VimeMLModel* vimeml_load(const char* path) {
     if (!path) return nullptr;
@@ -749,9 +766,16 @@ int vimeml_score(
             if (prev < 0) jobs.push_back(m);
             else next[prev] = m;
         }
+        const Cancel cancel = thread_cancel; // The workers have none of their own.
+        std::atomic<bool> stopped{false};
         model->pool.parallel_for(static_cast<int>(jobs.size()), [&](int m0, int m1) {
             std::vector<float> row_logits(V);
             for (int job = m0; job < m1; ++job) {
+                if (stopped.load(std::memory_order_relaxed)) return;
+                if (cancel()) {
+                    stopped.store(true, std::memory_order_relaxed);
+                    return;
+                }
                 const int m = jobs[job];
                 const float* x_row = model->norm_buf.data() + static_cast<size_t>(m) * D;
                 float mx = -1e30f;
@@ -771,6 +795,7 @@ int vimeml_score(
                 }
             }
         });
+        if (stopped.load(std::memory_order_relaxed)) return VIMEML_CANCELLED;
     }
     return 0;
 }

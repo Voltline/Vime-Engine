@@ -439,6 +439,9 @@ nonisolated final class ChineseConsensusSlidingDecoder {
             }
         }
         let allScores = try? scorer.scores(context: ctx, candidates: allTexts, cancelled: cancelled)
+        // Stopped before the weighing: an unweighed order must not be what
+        // later keys build on (`prevTop1`, the committed text, the snapshot).
+        if allScores == nil, cancelled() { throw ChineseConstrainedGeneration.Failure.cancelled }
         stats.rescoreSeconds = ProcessInfo.processInfo.systemUptime - rescoreStart
 
         var extraModelScores: [String: Double] = [:]

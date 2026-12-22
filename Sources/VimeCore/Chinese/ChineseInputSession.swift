@@ -1164,7 +1164,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         default: clearScoreHistory()
         }
         dropLate()
-        cancelSentenceGeneration()
+        stopPauseWork()
         sent += 1
         let ticket = RimeResultInbox.Ticket(sequence: sent, era: era, echo: count, skipCollocation: skipCollocation)
         let inbox = inbox
@@ -1433,6 +1433,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         let key = RoundKey(candidates: next.candidates, mixed: mixedKey)
         guard key != roundKey else {
             if next.isComposing { KeyboardPerformance.record(.chineseModelSkipSameList, since: KeyboardPerformance.start()) }
+            // A key typed and deleted at once: what it stopped starts again.
+            schedulePauseWork()
             return
         }
         startRound(next, key: key)
@@ -2039,10 +2041,36 @@ public final class ChineseInputSession: KeyboardInputSession {
             }
         }
         markLateCorrection()
-        guard schedulesPauseWork, !isRadicalLookup, whole else { return }
+        schedulePauseWork()
+    }
+
+    /// Starts the corrections and the generation the open input has not had yet.
+    private func schedulePauseWork() {
+        guard schedulesPauseWork, !isRadicalLookup, state.caret == nil else { return }
         scheduleCorrections()
         scheduleSentenceCorrection()
         scheduleSentenceGeneration()
+    }
+
+    /// Stops what still runs for the last key as soon as the next one comes,
+    /// before Rime answers, so its ranking does not wait behind it for the
+    /// model. Results already shown stay; what was stopped counts as not
+    /// started, so `schedulePauseWork` can start it again.
+    private func stopPauseWork() {
+        if let correctionRequest {
+            correctionRequest.cancel()
+            self.correctionRequest = nil
+            correctionInput = ""
+        }
+        if let sentenceRequest {
+            sentenceRequest.cancel()
+            self.sentenceRequest = nil
+            sentenceInput = ""
+        }
+        if generationRequest != nil {
+            cancelSentenceGeneration()
+            generationInput = ""
+        }
     }
 
     #if VIME_EVAL
@@ -2907,6 +2935,8 @@ public final class ChineseInputSession: KeyboardInputSession {
             JapaneseCandidateWorker.modelQueue.async {
                 let ranAt = KeyboardPerformance.start()
                 defer { KeyboardPerformance.record(.chineseModelCorrection, since: ranAt) }
+                VimeKVBatchLanguageModel.interruptCalls { request.isCancelled || storage.isSuspended }
+                defer { VimeKVBatchLanguageModel.interruptCalls(when: nil) }
                 var found: (score: Double?, spellings: [(spelling: String, edit: ChineseSentenceCorrection.Edit)])?
                 if !request.isCancelled, !storage.isSuspended, let model = storage.chineseModel {
                     if bopomofo, !covers {
@@ -2993,6 +3023,8 @@ public final class ChineseInputSession: KeyboardInputSession {
             let ranAt = KeyboardPerformance.start()
             defer { KeyboardPerformance.record(.chineseModelCorrection, since: ranAt) }
             let stop = { request.isCancelled || storage.isSuspended }
+            VimeKVBatchLanguageModel.interruptCalls(when: stop)
+            defer { VimeKVBatchLanguageModel.interruptCalls(when: nil) }
             var scores: [Double]?
             if !stop(), let model = storage.chineseModel {
                 scores = try? ChinesePrefixScoring.scores(

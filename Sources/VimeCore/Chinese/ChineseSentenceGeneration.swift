@@ -317,6 +317,8 @@ nonisolated enum ChineseSentenceGeneration {
             defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var result: [Candidate]?
             let stop = { request.isCancelled || storage.isSuspended }
+            VimeKVBatchLanguageModel.interruptCalls(when: stop)
+            defer { VimeKVBatchLanguageModel.interruptCalls(when: nil) }
             let context = VimeLanguageModel.sentenceContext(leftContext)
             if !stop(), let model = storage.chineseModel, let typed = ChinesePinyinKeys(keys),
                let generator = Storage.shared.generator(for: model) {
@@ -390,6 +392,8 @@ nonisolated enum ChineseSentenceGeneration {
             defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var decision: Decision?
             let stop = { request.isCancelled || storage.isSuspended }
+            VimeKVBatchLanguageModel.interruptCalls(when: stop)
+            defer { VimeKVBatchLanguageModel.interruptCalls(when: nil) }
             if !stop(), let model = storage.chineseModel, model.decodingMode == .task,
                let generator = Storage.shared.generator(for: model) {
                 let context = VimeLanguageModel.sentenceContext(leftContext)
@@ -729,6 +733,8 @@ nonisolated enum ChineseSentenceGeneration {
             defer { KeyboardPerformance.record(.chineseModelGeneration, since: ranAt) }
             var decision: Decision?
             let stop = { request.isCancelled || storage.isSuspended }
+            VimeKVBatchLanguageModel.interruptCalls(when: stop)
+            defer { VimeKVBatchLanguageModel.interruptCalls(when: nil) }
             let context = VimeLanguageModel.sentenceContext(leftContext)
             if !stop(), let model = storage.chineseModel,
                let generator = Storage.shared.generator(for: model),
