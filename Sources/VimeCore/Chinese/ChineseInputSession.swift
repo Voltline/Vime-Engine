@@ -192,16 +192,20 @@ public final class ChineseInputSession: KeyboardInputSession {
         return ms > 0 ? ms / 1000 : nil
     }
 
+    // A test session can isolate filtering from the interactive tap deadline.
+    var stabilityWindowOverride: TimeInterval?
+
     /// Whether a late change from `source` may still alter the shown list.
     private func allowsLateUpdate(_ source: String) -> Bool {
+        let stableAfter = stabilityWindowOverride ?? Self.stableAfter
         guard let shown = listShownAt,
-              ProcessInfo.processInfo.systemUptime - shown > (Self.stableAfter ?? 0.15) else {
+              ProcessInfo.processInfo.systemUptime - shown > (stableAfter ?? 0.15) else {
             lateUpdates["changed", default: 0] += 1
             return true
         }
         lateUpdates[source, default: 0] += 1
-        if Self.stableAfter == nil { lateUpdates["changed", default: 0] += 1 }
-        return Self.stableAfter == nil
+        if stableAfter == nil { lateUpdates["changed", default: 0] += 1 }
+        return stableAfter == nil
     }
     /// How long a new list waits for the model; tests shorten it.
     var rankingWindow = ChineseCandidateRanking.window

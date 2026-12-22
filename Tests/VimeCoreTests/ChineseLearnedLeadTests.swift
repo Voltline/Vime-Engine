@@ -71,6 +71,8 @@ final class ChineseLearnedLeadTests: XCTestCase {
         _ = engine.sendAndWait(.clear)
 
         let session = ChineseInputSession(engine: engine)
+        // Test the guard independently of the interactive 60 ms ranking deadline.
+        session.rankingWindow = 2
         session.setChineseLanguageModel(true)
         var left = ""
         session.leftContextProvider = { left }
