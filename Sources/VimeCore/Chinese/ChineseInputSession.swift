@@ -1140,6 +1140,9 @@ public final class ChineseInputSession: KeyboardInputSession {
         publish(RimeState())
         enqueue(.clear)
         enqueue(.finishLearning)
+        JapaneseCandidateWorker.modelQueue.async {
+            ChineseSentenceGeneration.Storage.shared.forgetSession()
+        }
         if !expanded { enqueue(.setCandidateLimit(Self.collapsedCandidateLimit)) }
     }
 
