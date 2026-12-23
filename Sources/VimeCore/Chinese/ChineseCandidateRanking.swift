@@ -192,24 +192,38 @@ nonisolated enum ChineseCandidateRanking {
 
     /// Each text's score with no context. It does not depend on what is
     /// typed before, so scores are kept across keys for one loaded model.
+    struct BlankScores {
+        static let limit = 1024
+        private(set) var generation: UInt64?
+        private(set) var scores: [String: Double] = [:]
+
+        /// The scores of `texts`, asking `compute` only for those not kept.
+        mutating func scores(for texts: [String], generation: UInt64?,
+                             compute: ([String]) throws -> [Double]) throws -> [Double] {
+            if self.generation != generation || generation == nil { self.generation = generation; scores = [:] }
+            var found: [String: Double] = [:], missing: [String] = []
+            for text in texts where found[text] == nil && !missing.contains(text) {
+                if let known = scores[text] { found[text] = known } else { missing.append(text) }
+            }
+            if !missing.isEmpty {
+                let values = try compute(missing)
+                guard values.count == missing.count else { throw VimeLanguageModel.Failure.ineligible }
+                for (text, value) in zip(missing, values) { found[text] = value }
+                // A full table starts over with this key's scores.
+                if scores.count + missing.count > Self.limit { scores = found }
+                else { scores.merge(found) { $1 } }
+            }
+            return texts.compactMap { found[$0] }
+        }
+    }
+
     /// Model queue only.
-    nonisolated(unsafe) private static var blankCache: (generation: UInt64?, scores: [String: Double]) = (nil, [:])
-    private static let blankCacheLimit = 1024
+    nonisolated(unsafe) private static var blankCache = BlankScores()
 
     private static func blankScores(_ texts: [String], model: ChineseLanguageModel, generation: UInt64?,
                                     cancelled: () -> Bool) throws -> [Double] {
-        if blankCache.generation != generation || generation == nil { blankCache = (generation, [:]) }
-        var missing: [String] = []
-        for text in texts where blankCache.scores[text] == nil && !missing.contains(text) { missing.append(text) }
-        if !missing.isEmpty {
-            let values = try model.scores(context: "", candidates: missing, cancelled: cancelled)
-            guard values.count == missing.count else { throw VimeLanguageModel.Failure.ineligible }
-            if blankCache.scores.count + missing.count > blankCacheLimit { blankCache.scores.removeAll() }
-            for (text, value) in zip(missing, values) { blankCache.scores[text] = value }
-        }
-        return try texts.map {
-            guard let value = blankCache.scores[$0] else { throw VimeLanguageModel.Failure.ineligible }
-            return value
+        try blankCache.scores(for: texts, generation: generation) {
+            try model.scores(context: "", candidates: $0, cancelled: cancelled)
         }
     }
 

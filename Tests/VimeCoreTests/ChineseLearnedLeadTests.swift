@@ -35,6 +35,25 @@ final class ChineseLearnedLeadTests: XCTestCase {
         XCTAssertTrue(Ranking.keepsLearned(0, against: 1, slots: slots, scores: [0, 9], blank: [0, 0]))
     }
 
+    /// A table that fills up starts over without losing the scores the same
+    /// key already had, so every key still gets a full list.
+    func testBlankScoresSurviveAFullTable() throws {
+        var cache = Ranking.BlankScores()
+        var asked = 0
+        for round in 0..<200 {
+            let texts = ["kept"] + (0..<23).map { "\(round)-\($0)" } + ["kept"]
+            let scores = try cache.scores(for: texts, generation: 1) { missing in
+                asked += missing.count
+                return missing.map { Double($0.count) }
+            }
+            XCTAssertEqual(scores, texts.map { Double($0.count) }, "round \(round)")
+            XCTAssertLessThanOrEqual(cache.scores.count, Ranking.BlankScores.limit)
+        }
+        XCTAssertEqual(asked, 1 + 200 * 23, "a kept score is not computed again")
+        // Another model's scores never mix with these.
+        XCTAssertEqual(try cache.scores(for: ["kept"], generation: 2) { $0.map { _ in 9 } }, [9])
+    }
+
     /// End to end on the shipped data: 剪纸 learned four times stays first
     /// with no context, gives way to 兼职 after 我得找一份, and stays there
     /// too when the guard is out of reach.
