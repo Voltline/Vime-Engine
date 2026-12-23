@@ -190,6 +190,7 @@ public final class EngineHost {
     public func releaseInactiveResources() {
         finishLearningFeedback()
         for session in sessions.values { session.releaseInactiveResources() }
+        RimeEngine.keyboardDidHide()
         releaseModelTransientBuffers()
     }
 

@@ -285,6 +285,16 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         }
     }
 
+    /// The keyboard hid and the dictionaries stay open, as on Android: a merge
+    /// a key had stopped goes on at the next show. `closeUserDictionaries`
+    /// does the same on iOS. Does not wait for the queue.
+    public static func keyboardDidHide() {
+        queue.async {
+            startLock.lock(); defer { startLock.unlock() }
+            learnedWordsWaitForHide = false
+        }
+    }
+
     /// Opens the sessions closed by `closeUserDictionaries` again ahead of
     /// the next key.
     public static func reopenUserDictionaries() {
