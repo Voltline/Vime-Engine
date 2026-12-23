@@ -48,6 +48,9 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     private var lastLoadedMtime: Date?
     private var lastLoadedExisted = false
     private var dirty = false
+    /// The file is there but could not be read or set aside. Nothing is
+    /// written over it until a later read succeeds or the user clears it.
+    private var keepsFile = false
     private var pendingFlushWork: DispatchWorkItem?
     /// Writes queued on `ioQueue` whose new mtime is not recorded yet: the
     /// file changing under them is the store's own write, not another process's.
@@ -61,6 +64,15 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
 
     init(directory: URL?) {
         self.fileURL = directory?.appendingPathComponent("KoreanPersonalLearning.json")
+    }
+
+    /// Where a file that does not decode is copied before learning starts over.
+    private static func damagedCopy(of url: URL) -> URL { url.appendingPathExtension("damaged") }
+
+    /// Clearing removes the damaged copy too: it holds learned words.
+    private static func removeFiles(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: damagedCopy(of: url))
     }
 
     static func defaultDirectory() -> URL? {
@@ -106,6 +118,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     public func reset() {
         lock.lock()
         loaded = true
+        keepsFile = false
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
         dirty = false
@@ -114,7 +127,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         let url = fileURL
         lock.unlock()
         if let url {
-            ioQueue.async { try? FileManager.default.removeItem(at: url) }
+            ioQueue.async { Self.removeFiles(at: url) }
         }
     }
 
@@ -123,6 +136,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     public func clearAllAndPersist() {
         lock.lock()
         loaded = true
+        keepsFile = false
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
         dirty = false
@@ -133,7 +147,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lastLoadedExisted = false
         lock.unlock()
         if let url {
-            ioQueue.sync { try? FileManager.default.removeItem(at: url) }
+            ioQueue.sync { Self.removeFiles(at: url) }
         }
     }
 
@@ -177,7 +191,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         // Both directions: what followed the word, and what the word was learned to follow.
         let wordHash = KoreanLexicon.hash(word)
         bigrams = bigrams.filter { $0.value.next != word && $0.value.prevHash != wordHash }
-        guard removedWord || bigrams.count != before else {
+        guard !keepsFile, removedWord || bigrams.count != before else {
             lock.unlock()
             return
         }
@@ -236,6 +250,10 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         reloadIfModified()
         lock.lock()
         ensureLoadedLocked()
+        guard !keepsFile else {
+            lock.unlock()
+            return 0
+        }
         var added = 0
         for record in records.words {
             if let old = words[record.surface], old.count >= record.count { continue }
@@ -278,7 +296,9 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         }
         let (exists, mtime) = Self.diskState(at: url)
         let changed = (exists != lastLoadedExisted) || (exists && mtime != lastLoadedMtime)
-        guard changed else {
+        // A file that could not be read is tried again; what was learned
+        // meanwhile stays in memory until it can.
+        guard changed || (keepsFile && (try? Data(contentsOf: url)) != nil) else {
             lock.unlock()
             return
         }
@@ -445,7 +465,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lock.lock()
         pendingFlushWork?.cancel()
         pendingFlushWork = nil
-        guard dirty, let url = fileURL else {
+        guard dirty, !keepsFile, let url = fileURL else {
             lock.unlock()
             return
         }
@@ -464,7 +484,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lock.lock()
         pendingFlushWork?.cancel()
         pendingFlushWork = nil
-        guard dirty, let url = fileURL else {
+        guard dirty, !keepsFile, let url = fileURL else {
             lock.unlock()
             return
         }
@@ -514,9 +534,16 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     private func loadFromDiskLocked(url: URL, exists: Bool, mtime: Date?) {
         lastLoadedExisted = exists
         lastLoadedMtime = mtime
-        guard exists,
-              let data = try? Data(contentsOf: url),
-              let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+        keepsFile = false
+        guard exists else { return }
+        let data: Data
+        do { data = try Data(contentsOf: url) } catch CocoaError.fileReadNoSuchFile { return } catch {
+            keepsFile = true
+            return
+        }
+        guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+            // Learning starts over, but the damaged file is not lost with it.
+            do { try data.write(to: Self.damagedCopy(of: url), options: .atomic) } catch { keepsFile = true }
             return
         }
         lastResetID = archive.resetID
