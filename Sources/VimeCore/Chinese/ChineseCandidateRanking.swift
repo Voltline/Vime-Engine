@@ -93,6 +93,13 @@ nonisolated enum ChineseCandidateRanking {
     struct Slots: Equatable {
         // Kept with the request so a late result uses its original cost.
         var abbreviated = false
+        /// An abbreviation typed after text in the same sentence.
+        var afterText = false
+        /// What each place down the list costs an ordinary candidate.
+        var placeCost: Double {
+            guard abbreviated else { return ChineseCandidateRanking.placePenalty }
+            return afterText ? EvalKnobs.value("zh.abbreviationPlaceCost", default: 0.25) : 0.5
+        }
         var sentences: [Int] = []
         var others: [Int] = []
         /// Nine-key words typed by their initials among `others`: each pays
@@ -114,13 +121,16 @@ nonisolated enum ChineseCandidateRanking {
     }
 
     /// The candidates the model may reorder: up to `sentenceLimit` of
-    /// Rime's sentences, and the others among the first 8 (16 for short abbreviations)
-    /// shown when only Rime's first sentence counts.
+    /// Rime's sentences, and the others among the first 8 shown when only
+    /// Rime's first sentence counts. A short abbreviation has many readings:
+    /// 16 compete, or 24 at a lower place cost `afterText`, which tells them
+    /// apart. Without text the wider list put fewer wanted words first.
     /// Learned `userPhrase` entries keep their places unless the user has
     /// explicitly given negative feedback (`penalized`). Nine-key words typed
     /// by their `initials` join on top of the `candidateLimit` shown.
     static func slots(_ candidates: [RimeCandidate], sentenceLimit: Int = sentenceLimit,
-                      abbreviated: Bool = false, penalized: (String) -> Bool = { _ in false },
+                      abbreviated: Bool = false, afterText: Bool = false,
+                      penalized: (String) -> Bool = { _ in false },
                       allows: (String) -> Bool) -> Slots {
         var seen = Set<String>()
         func eligible(_ index: Int) -> Bool {
@@ -131,8 +141,9 @@ nonisolated enum ChineseCandidateRanking {
                 && seen.insert(candidate.genuine).inserted
         }
         let run = sentenceRun(candidates)
-        var slots = Slots(abbreviated: abbreviated)
-        let limit = abbreviated ? 16 : candidateLimit
+        var slots = Slots(abbreviated: abbreviated, afterText: afterText)
+        let limit = !abbreviated ? candidateLimit
+            : afterText ? Int(EvalKnobs.value("zh.abbreviationLimit", default: 24)) : 16
         // A first sentence the model may not move keeps the others out too.
         if !run.isEmpty, eligible(run.lowerBound) {
             slots.sentences = [run.lowerBound] + run.dropFirst().prefix(max(0, sentenceLimit - 1)).filter(eligible)
@@ -157,10 +168,10 @@ nonisolated enum ChineseCandidateRanking {
     /// than the model does with no context, in log probability, before a
     /// learned word Rime puts first gives way: (rival − learned) after the
     /// context, less the same with no context. Offline (Tools/PreferenceStudy,
-    /// Docs/Research/Personalization.md) 2 kept the learned word
-    /// in 99% of natural contexts that wanted it and gave way in 66% of
-    /// those that wanted its homophone.
-    nonisolated(unsafe) static var learnedGuard = 2.0
+    /// Docs/Research/Personalization.md) 3 kept the learned word in 411 of 432
+    /// naming contexts that wanted it, against 389 at 2, and gave way in 120
+    /// of 144 that wanted its homophone, against 122.
+    nonisolated(unsafe) static var learnedGuard = 3.0
 
     /// The learned phrase Rime puts first, which the model may move only
     /// past `learnedGuard`: nil unless the first candidate is one.
@@ -253,7 +264,7 @@ nonisolated enum ChineseCandidateRanking {
         // rest of an expanded menu to rediscover their display positions.
         var places: [Int] = []
         var entries: [(index: Int, score: Double)] = []
-        let penalty = slots.abbreviated ? 0.5 : placePenalty
+        let penalty = slots.placeCost
         var plainPlace = 0
         func append(_ index: Int, at place: Int, scoreIndex: Int) {
             let initial = slots.initials.contains(index)

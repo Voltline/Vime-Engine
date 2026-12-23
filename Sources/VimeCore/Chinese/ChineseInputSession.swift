@@ -1558,12 +1558,14 @@ public final class ChineseInputSession: KeyboardInputSession {
             rimeOrder = rimeOrder.filter(reads) + rimeOrder.filter { !reads($0) }
         }
         let ranks = usesModel && !radical
+        let afterText = !modelContext.isEmpty
         func slots(opening lead: String?) -> ChineseCandidateRanking.Slots {
             ranks ? ChineseCandidateRanking.slots(
                 next.candidates,
                 sentenceLimit: sentenceLimit,
                 abbreviated: !nineKey && keyed == nil && next.caret == nil
                     && ChineseCandidateRanking.isShortAbbreviation(next.input) && !hasCapitals,
+                afterText: afterText,
                 penalized: {
                     $0 == lead
                         || cache.penalty(prevText: personalPrev, input: personalInput, candidate: $0) > 0
@@ -1576,7 +1578,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // A learned phrase Rime puts first competes too, but only after text
         // in the same sentence, and keeps its place unless that text clearly
         // asks for another word (`learnedGuard`).
-        var learnedLead = ranks && !nineKey && keyed == nil && !modelContext.isEmpty
+        var learnedLead = ranks && !nineKey && keyed == nil && afterText
             ? ChineseCandidateRanking.learnedLead(next.candidates) : nil
         if let lead = learnedLead, lockedSlots.scoreIndex(of: lead) != nil { learnedLead = nil }
         let opened = learnedLead.map { slots(opening: next.candidates[$0].text) }

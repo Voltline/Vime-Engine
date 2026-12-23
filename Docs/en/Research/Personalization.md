@@ -18,9 +18,9 @@ The host provides the switches for the optional features. Turning learning off, 
 
 ## When a learned word gives way
 
-Rime puts recently chosen words first. After learning "上品" (top grade), typing "商品" (goods), which has the same reading, takes an extra tap. The rule is now as follows: take the other word's model advantage over the learned word in the current context, subtract the same advantage with no context, and **give way only if the result is more than 2 points**. With no context, nothing changes.
+Rime puts recently chosen words first. After learning "上品" (top grade), typing "商品" (goods), which has the same reading, takes an extra tap. The rule is now as follows: take the other word's model advantage over the learned word in the current context, subtract the same advantage with no context, and **give way only if the result is more than 3 points**. With no context, nothing changes.
 
-Each cell counts correct first candidates. **The current rule is not the same as the conservative policy in the table.** That policy also protects choices made in the two most recent similar contexts; the product does not do this, and the current rule has not been measured on its own. The data below was measured before the Chinese model was replaced on December 22, 2026, and the 2-point threshold has not been measured again with the new model.
+Each cell counts correct first candidates. **The current rule is not the same as the conservative policy in the table.** That policy also protects choices made in the two most recent similar contexts; the product does not do this, and the current rule has not been measured on its own. The two tables below were measured before the Chinese model was replaced on December 22, 2026.
 
 | Scenario | Samples | Always keep | Leave it to the model | Conservative policy |
 |---|---:|---:|---:|---:|
@@ -35,6 +35,15 @@ The samples are 41 readings that were not used to set the rule, each in two dire
 |---|---:|---:|---:|
 | The learned word | 100.0% | 96.3% | 99.1% |
 | The other word | 1.4% | 83.1% | 65.7% |
+
+After the model changed, the threshold was measured again on the same 72 readings. Correct first candidates:
+
+| Scenario | Samples | 2 points | 3 points |
+|---|---:|---:|---:|
+| Naming, some of it rephrased, learned word still wanted | 432 | 389 | 411 |
+| Context supports the other word | 144 | 122 | 120 |
+
+At 3, the learned word is kept 22 more times and gives way 2 fewer times, so the threshold went from 2 to 3. The natural sentences have not been measured again with the new model.
 
 Estimated from these sentences, the conservative policy saves about 12 taps per 100 uses. If harm is weighted at 1.5 times, it starts to lose only when about 60% of uses have unclear context.
 
