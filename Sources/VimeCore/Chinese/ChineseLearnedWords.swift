@@ -6,7 +6,9 @@ public nonisolated struct ChineseLearnedWord: Identifiable, Hashable, Sendable {
     /// Syllables separated by spaces, as Rime keeps them.
     public var pinyin: String
     public var commits: Int
-    var wasLearned = false
+    /// Typed and chosen at least once. False for a word that only came from
+    /// an imported dictionary: `commits` is then what the file said.
+    public internal(set) var wasLearned = false
     public var id: String { pinyin + "\t" + text }
 }
 
@@ -63,18 +65,23 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     // MARK: App
 
     /// Learned words, most used first, with the changes still waiting applied.
-    public func words() throws -> [ChineseLearnedWord] { try words(betweenReads: {}) }
+    /// While a reset waits for the keyboard (`resetPending`), the database no
+    /// longer counts and only what was left after the reset does.
+    public func words(resetPending: Bool = false) throws -> [ChineseLearnedWord] {
+        try words(resetPending: resetPending, betweenReads: {})
+    }
 
     /// The keyboard may merge a waiting file and delete it at any moment, so
     /// the files are read before the database is copied: a change merged in
     /// between is in both, and applying it twice gives the same words.
     /// Tests merge in `betweenReads`, after the first read and before the second.
-    func words(betweenReads: () throws -> Void) throws -> [ChineseLearnedWord] {
+    func words(resetPending: Bool = false, betweenReads: () throws -> Void) throws -> [ChineseLearnedWord] {
+        releaseHeldFiles()
         let waiting = pendingFiles().compactMap { try? String(contentsOf: $0, encoding: .utf8) }
         try betweenReads()
         var words: [String: ChineseLearnedWord] = [:]
         let files = FileManager.default
-        if files.fileExists(atPath: database.path) {
+        if !resetPending, files.fileExists(atPath: database.path) {
             let copy = files.temporaryDirectory.appendingPathComponent("VimeLearned-" + UUID().uuidString, isDirectory: true)
             defer { try? files.removeItem(at: copy) }
             for word in Self.parse(try exported(through: copy)) { words[word.id] = word }
@@ -119,6 +126,51 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         try leave(words.map { $0.text + "\t" + $0.pinyin + "\t-1\n" }.joined())
     }
 
+    // MARK: Clearing one kind
+
+    /// Forgets what pinyin input learned and keeps the imported words that were
+    /// never chosen. The keyboard deletes the whole database for a reset, so
+    /// the imported words are left for it to merge afterwards. They are written
+    /// under a name it does not read before the reset is requested, and
+    /// renamed after: merged any earlier, the reset would delete them too.
+    public func clearLearned(requests: KeyboardLearningResetRequests) throws {
+        let imported = try words(resetPending: requests.isPending || requests.chinese.isPending).filter { !$0.wasLearned }
+        Self.heldLock.lock(); defer { Self.heldLock.unlock() }
+        if !imported.isEmpty {
+            try write(imported.map { "\($0.text)\t\($0.pinyin)\t\($0.commits)\n" }.joined(), as: Self.heldExtension)
+        }
+        discardPending()
+        requests.chinese.request()
+        // The keyboard must see the request before the files.
+        requests.synchronize()
+        renameHeldFiles()
+    }
+
+    /// Removes the imported words that were never chosen.
+    public func clearImported(resetPending: Bool = false) throws {
+        try delete(try words(resetPending: resetPending).filter { !$0.wasLearned })
+    }
+
+    private static let heldLock = NSLock()
+    private static let heldExtension = "held"
+
+    /// Files a `clearLearned` that never finished left behind.
+    private func releaseHeldFiles() {
+        Self.heldLock.lock(); defer { Self.heldLock.unlock() }
+        renameHeldFiles()
+    }
+
+    private func renameHeldFiles() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path)) ?? []
+        let held = names.filter { $0.hasSuffix("." + Self.heldExtension) }
+        guard !held.isEmpty else { return }
+        for name in held {
+            let file = pendingDirectory.appendingPathComponent(name)
+            try? FileManager.default.moveItem(at: file, to: file.deletingPathExtension().appendingPathExtension("txt"))
+        }
+        defaults.set(UUID().uuidString, forKey: Self.revisionKey)
+    }
+
     /// Rime's text export: phrase, pinyin and how often it was chosen. Lines
     /// Vime cannot use, and text it never learns, are skipped.
     public func importFile(_ data: Data) throws -> (added: Int, skipped: Int) {
@@ -138,6 +190,14 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         else { throw Failure.invalidCellDictionary }
         let result = try importText(contents.words.map { $0.text + "\t" + $0.pinyin + "\t1\n" }.joined())
         return (contents.name, result.added, result.skipped)
+    }
+
+    /// Imports a dictionary of either kind, told apart by its contents: a .scel
+    /// cell dictionary (`name` is its own) or Rime's text (`name` is empty).
+    public func importDictionary(_ data: Data) throws -> (name: String, added: Int, skipped: Int) {
+        if ScelDictionary.isCellDictionary(data) { return try importCellDictionary(data) }
+        let result = try importFile(data)
+        return ("", result.added, result.skipped)
     }
 
     // MARK: Backup
@@ -202,22 +262,26 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     static let pendingFileLines = 2_000
 
     private func leave(_ lines: String) throws {
+        try write(lines, as: "txt")
+        defaults.set(UUID().uuidString, forKey: Self.revisionKey)
+    }
+
+    private func write(_ lines: String, as pathExtension: String) throws {
         try FileManager.default.createDirectory(at: pendingDirectory, withIntermediateDirectories: true)
         let name = String(format: "%.6f", Date().timeIntervalSince1970) + "-" + UUID().uuidString
         let all = lines.split(separator: "\n", omittingEmptySubsequences: true)
         for (index, start) in stride(from: 0, to: all.count, by: Self.pendingFileLines).enumerated() {
             let part = all[start..<min(start + Self.pendingFileLines, all.count)].joined(separator: "\n") + "\n"
             // The index keeps the parts in order among the sorted names.
-            let file = pendingDirectory.appendingPathComponent(name + String(format: "-%05d.txt", index))
+            let file = pendingDirectory.appendingPathComponent(name + String(format: "-%05d.", index) + pathExtension)
             try Data(part.utf8).write(to: file, options: .atomic)
         }
-        defaults.set(UUID().uuidString, forKey: Self.revisionKey)
     }
 
     /// Whether anything learned may be stored, without reading the database.
     public var hasStoredRecords: Bool { FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty }
 
-    private func pendingFiles() -> [URL] {
+    func pendingFiles() -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path)) ?? []
         return names.filter { $0.hasSuffix(".txt") }.sorted().map { pendingDirectory.appendingPathComponent($0) }
     }
@@ -227,11 +291,12 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// Merges the waiting changes into the dictionary, in order, until
     /// `shouldStop` says a key is waiting. Rime must not be running on it.
     /// A change that fails stays for a later try. Returns whether every
-    /// change was tried; the rest wait for the next start.
+    /// change was tried; the rest wait for the next start. `files` limits it to
+    /// the ones listed before looking for a reset, see `RimeEngine.start`.
     @discardableResult
-    func applyPending(shouldStop: () -> Bool = { false }) -> Bool {
+    func applyPending(_ files: [URL]? = nil, shouldStop: () -> Bool = { false }) -> Bool {
         try? FileManager.default.createDirectory(at: userDirectory, withIntermediateDirectories: true)
-        for file in pendingFiles() {
+        for file in files ?? pendingFiles() {
             if shouldStop() { return false }
             if vime_rime_userdb_restore(database.path, Self.dictionary, file.path) >= 0 {
                 try? FileManager.default.removeItem(at: file)

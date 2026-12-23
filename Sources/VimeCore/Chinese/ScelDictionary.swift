@@ -29,6 +29,8 @@ public nonisolated enum ScelDictionary {
     private static let nameRange = 0x130..<0x338
     private static let pinyinTable = 0x1540
 
+    static func isCellDictionary(_ data: Data) -> Bool { data.starts(with: magic) }
+
     static func read(_ data: Data, limit: Int = .max) throws -> Contents {
         let bytes = [UInt8](data)
         guard bytes.count > 0x2628, Array(bytes[0..<4]) == magic else { throw Failure.notCellDictionary }

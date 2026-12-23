@@ -712,11 +712,14 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
                               learnedWords: ChineseLearnedWords? = nil) -> Int? {
         startLock.lock(); defer { startLock.unlock() }
         let store = "rime." + userDirectory.lastPathComponent
+        // Listed before looking for resets: words the app leaves after asking
+        // for one must be merged after it, never before and then deleted.
+        let revision = learnedWords?.revision
+        let waiting = learnedWords?.pendingFiles()
         // A reset of every language or of Chinese alone.
         let resets = [resetRequests, resetRequests?.chinese].compactMap { requests in
             requests.flatMap { requests in requests.pendingID(for: store).map { (requests, $0) } }
         }
-        let revision = learnedWords?.revision
         let changes = learnedWords != nil && revision != appliedLearnedWords && !learnedWordsWaitForHide
         if startedUserDirectory != nil, resets.isEmpty, !changes { return startCount }
         if startedUserDirectory != nil {
@@ -731,7 +734,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         }
         if let learnedWords, changes {
             // A large import merges over several starts if keys keep coming.
-            if learnedWords.applyPending(shouldStop: { keystrokesWaiting.load(ordering: .relaxed) > 0 }) {
+            if learnedWords.applyPending(waiting, shouldStop: { keystrokesWaiting.load(ordering: .relaxed) > 0 }) {
                 appliedLearnedWords = revision
             } else {
                 learnedWordsWaitForHide = true
