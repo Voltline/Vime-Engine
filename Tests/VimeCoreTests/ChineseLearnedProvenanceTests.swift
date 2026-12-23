@@ -80,6 +80,20 @@ final class ChineseLearnedProvenanceTests: XCTestCase {
         XCTAssertEqual(words.first { $0.text == "早点" }?.commits, 7)
     }
 
+    /// A reset of every language stays pending until Japanese carries it out.
+    /// Chinese is done once its own database is gone, and words merged since count.
+    func testAFinishedChineseResetDoesNotWaitForJapanese() throws {
+        let (learned, requests, url) = try mixedStore()
+        requests.request()
+        XCTAssertTrue(learned.isResetPending(requests))
+        requests.complete(try XCTUnwrap(requests.requestID), for: ChineseLearnedWords.resetStore(url))
+        XCTAssertTrue(requests.isPending, "Japanese has not run")
+        XCTAssertFalse(learned.isResetPending(requests))
+        try learned.clearLearned(requests: requests)
+        XCTAssertTrue(learned.isResetPending(requests))
+        XCTAssertEqual(Set(try learned.words(resetPending: true).map(\.text)), ["茶店", "早点"], "Imported words survive")
+    }
+
     func testClearingImportedWordsKeepsLearnedOnes() throws {
         let (learned, requests, _) = try mixedStore()
         try learned.clearImported()

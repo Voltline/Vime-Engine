@@ -28,8 +28,7 @@ public nonisolated enum AndroidLearnedWords {
     /// A pending reset hides the old database, but words left after the reset
     /// are already visible. Rime merges those files after deleting the old DB.
     private static var chineseResetPending: Bool {
-        let requests = KeyboardLearningResetRequests()
-        return requests.isPending || requests.chinese.isPending
+        ChineseLearnedWords.shared().isResetPending(KeyboardLearningResetRequests())
     }
 
     private static func chineseWords() throws -> [ChineseLearnedWord] {
