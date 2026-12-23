@@ -23,6 +23,8 @@ public nonisolated struct KeyboardLearningResetRequests: @unchecked Sendable {
     var completedID: String? { defaults.string(forKey: completedKey) }
     public var isPending: Bool { requestID != completedID }
     public func request() { defaults.set(UUID().uuidString, forKey: requestKey) }
+    /// Hands the request to other processes before the caller goes on.
+    func synchronize() { defaults.synchronize() }
     func complete(_ id: String) { defaults.set(id, forKey: completedKey) }
 
     /// Japanese words removed in the app, as [reading, surface]. The app drops
