@@ -711,7 +711,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     private static func start(data: URL, userDirectory: URL, resetRequests: KeyboardLearningResetRequests?,
                               learnedWords: ChineseLearnedWords? = nil) -> Int? {
         startLock.lock(); defer { startLock.unlock() }
-        let store = "rime." + userDirectory.lastPathComponent
+        let store = ChineseLearnedWords.resetStore(userDirectory)
         // Listed before looking for resets: words the app leaves after asking
         // for one must be merged after it, never before and then deleted.
         let revision = learnedWords?.revision

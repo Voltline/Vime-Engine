@@ -126,6 +126,17 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         try leave(words.map { $0.text + "\t" + $0.pinyin + "\t-1\n" }.joined())
     }
 
+    /// Whether the keyboard has yet to delete this database for a reset of
+    /// Chinese or of every language. `KeyboardLearningResetRequests.isPending`
+    /// does not say: a reset of every language stays pending there until
+    /// Japanese runs, which it never does for someone who only types Chinese.
+    public func isResetPending(_ requests: KeyboardLearningResetRequests) -> Bool {
+        [requests, requests.chinese].contains { $0.pendingID(for: Self.resetStore(userDirectory)) != nil }
+    }
+
+    /// The name `RimeEngine` reports a finished reset of this folder under.
+    static func resetStore(_ userDirectory: URL) -> String { "rime." + userDirectory.lastPathComponent }
+
     // MARK: Clearing one kind
 
     /// Forgets what pinyin input learned and keeps the imported words that were
@@ -134,7 +145,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// under a name it does not read before the reset is requested, and
     /// renamed after: merged any earlier, the reset would delete them too.
     public func clearLearned(requests: KeyboardLearningResetRequests) throws {
-        let imported = try words(resetPending: requests.isPending || requests.chinese.isPending).filter { !$0.wasLearned }
+        let imported = try words(resetPending: isResetPending(requests)).filter { !$0.wasLearned }
         Self.heldLock.lock(); defer { Self.heldLock.unlock() }
         if !imported.isEmpty {
             try write(imported.map { "\($0.text)\t\($0.pinyin)\t\($0.commits)\n" }.joined(), as: Self.heldExtension)
