@@ -30,6 +30,22 @@ final class ChineseFlowTests: XCTestCase {
         XCTAssertEqual(order(full, boost: 0.75).first, 0)
     }
 
+    func testAbbreviationsAfterTextWeighMoreCandidates() {
+        let rows = (0..<30).map { RimeCandidate(text: "茶\($0)", comment: nil) }
+        let after = Ranking.slots(rows, abbreviated: true, afterText: true) { _ in true }
+        XCTAssertEqual(after.all, Array(0..<24))
+        XCTAssertEqual(Ranking.slots(rows, abbreviated: true) { _ in true }.all, Array(0..<16))
+        // Only abbreviations widen: a full reading is the same with text.
+        let full = Ranking.slots(rows, afterText: true) { _ in true }
+        XCTAssertEqual(full.all, Array(0..<8))
+        XCTAssertEqual(full.placeCost, Ranking.placePenalty)
+        var scores = Array(repeating: 0.0, count: 24)
+        scores[20] = 5.25
+        XCTAssertEqual(Ranking.order(count: 30, sentences: 0..<0, slots: after, scores: scores).first, 20)
+        scores[20] = 5
+        XCTAssertEqual(Ranking.order(count: 30, sentences: 0..<0, slots: after, scores: scores).first, 0)
+    }
+
     func testExpandedSlotsKeepPersonalAndPartialEntriesFixed() {
         var rows = (0..<18).map { RimeCandidate(text: "茶\($0)", comment: nil) }
         rows[0].userPhrase = true

@@ -22,8 +22,29 @@ Each of the 48 words has two preceding contexts. Applying the last row to all in
 With the rule limited to short abbreviations, abbreviated Pinyin still goes from 27 to 31 first-candidate hits and from 36 to 47 top-5 hits, and the other three groups do not change.
 
 - **The cost is a slower first list.** P95 for the first list in abbreviated Pinyin rises by about 2–8 ms on a Mac, depending on load. It was not measured separately on a phone.
-- **There is still a ceiling.** The top 20 contained the target in 60 cases either way. The other 36 never reached the top 20 and need better recall.
+- **There is still a ceiling.** The top 20 held 60 targets in every setup, and the other 36 did not reach it. They are further down the list; see the next section.
 - **An earlier replay of 60 words points the same way.** Only widening the range from 8 to 16 took top-5 hits for abbreviated Pinyin from 69 to 80 (out of 120).
+
+## Wider still after text
+
+When the same sentence already has text, an abbreviation of 2–4 initials sends **24 candidates at 0.25 points per place**. Without text it stays at 16 and 0.5, because the text is what tells these candidates apart.
+
+In the 96 inputs above, every target was in Rime's candidates, but 38 stood after the 16th place, where the model never saw them. The loss came from sending too few and charging too much, not from missing words.
+
+| Full input session, first / top 5 | 16, 0.5 | 24, 0.25 | 60, 0.1 |
+|---|---:|---:|---:|
+| New words, 96 inputs | 32 / 47 | 46 / 61 | 56 / 72 |
+| Earlier words, 120 inputs | 80 / 89 | 86 / 94 | 105 / 115 |
+
+For 289 words from 100 self-written everyday sentences, ranking only:
+
+| First / top 5 | 16, 0.5 | 24, 0.25 |
+|---|---:|---:|
+| With the text before the word | 159 / 216 | 176 / 236 |
+| With that text removed | 92 / 189 | 88 / 190 |
+
+- **We did not adopt 60.** It hits more, but the P95 of the first list on a Mac was already about 50 ms, close to the 60 ms limit.
+- **The values were chosen on these samples.** All three sets agree, but none was held out.
 
 ## A general word-adding scheme was not adopted
 
