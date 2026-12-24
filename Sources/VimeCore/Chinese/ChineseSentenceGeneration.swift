@@ -44,9 +44,13 @@ nonisolated enum ChineseSentenceGeneration {
         var leadMargin = -Double.infinity
         /// The same for full-syllable input.
         var fullLeadMargin = 1.0
-        /// Keep a lead the keys do not spell as typed (Rime's tolerance read
-        /// zhogn as 中): the task model scores it under the slip, unfairly low.
+        /// Keep a lead the keys do not spell even with slips mended: the task
+        /// model scores it unfairly low. One that only needs slips mended pays
+        /// `slipCost` for each instead.
         var toleranceGuard = true
+        /// What each slip mended in the lead costs it against a generated
+        /// sentence, in the reranking model's log probability (`overtakesMended`).
+        var slipCost = 6.0
         /// Total, against the better of the lead and the best, a second sentence needs to show.
         var secondaryMargin = -2.0
     }
@@ -367,6 +371,16 @@ nonisolated enum ChineseSentenceGeneration {
         return result
     }
 
+    /// Whether a generated sentence takes rank 1 from a lead that mends `slips`
+    /// in the keys. The search reads the keys as typed, so after a slip it
+    /// spells out nonsense, and its own scores favour that. Only the reranking
+    /// model compares the two: the lead pays for each slip, and stays when
+    /// either sentence has no score.
+    static func overtakesMended(slips: Int, generated: Double?, lead: Double?) -> Bool {
+        guard let generated, let lead, generated.isFinite, lead.isFinite else { return false }
+        return generated > lead - tuning.slipCost * Double(slips)
+    }
+
     /// Runs v2 task-mode generation on the model queue, weighs its ranked candidates
     /// against `currentLead` (or surfaces them when `currentLead == nil`) in one
     /// batched LM call, applies an optional output `transform` (e.g. OpenCC) before
@@ -453,6 +467,7 @@ nonisolated enum ChineseSentenceGeneration {
                                 var seen: Set<String> = [currentLead]
                                 if top.text != currentLead {
                                     let margin: Double
+                                    var leadScore = leadInAllowed?.modelScore
                                     if let leadInAllowed {
                                         margin = top.score - leadInAllowed.score
                                     } else if let leadRawLM = out.extraModelScores[currentLead]
@@ -461,12 +476,25 @@ nonisolated enum ChineseSentenceGeneration {
                                                     : nil),
                                               let topLM = top.modelScore {
                                         let leadLM = leadRawLM + adjustment(currentLead)
+                                        leadScore = leadLM
                                         margin = tuning.rescoreWeight * (topLM - leadLM)
                                     } else {
                                         margin = fullSyls ? 0.0 : 1.0
                                     }
                                     if !protectedLead && margin >= (fullSyls ? tuning.fullLeadMargin : tuning.leadMargin) {
                                         leads = true
+                                    }
+                                    if leads, let slips = PinyinSpellingCorrection.slips(
+                                        of: currentLead, in: plainKeys(keys), lexicon: generator.lexicon), slips > 0 {
+                                        var topScore = top.modelScore
+                                        if leadScore == nil,
+                                           // The decoder settled a beginning the lead does not share.
+                                           let both = try? model.scores(context: context, candidates: [top.text, currentLead],
+                                                                        cancelled: stop), both.count == 2 {
+                                            topScore = both[0] + adjustment(top.text)
+                                            leadScore = both[1] + adjustment(currentLead)
+                                        }
+                                        leads = overtakesMended(slips: slips, generated: topScore, lead: leadScore)
                                     }
                                     if leads || margin >= showMargin {
                                         picked.append(top)

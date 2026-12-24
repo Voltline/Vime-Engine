@@ -46,6 +46,22 @@ Other thresholds we tried but did not relax:
 - Cutting the alternatives to 24: the target was among them in 36 cases instead of 43.
 - Letting abbreviated-Pinyin corrections pass a generated first candidate by a margin of 4.0: 11 more replacements and 7 fixes, all from the same group of samples.
 
+## When a generated sentence may replace a correction
+
+Sentence generation reads the letters exactly as typed. After a slip it spells nonsense from the wrong letters, and such a sentence used to replace a first candidate that Rime had already corrected. Now, when the first candidate is read through a correction, the reranking model's scores of the two sentences are compared. The first candidate loses `slipCost` (6.0) for each slip, and the generated sentence takes first place only if it still scores higher.
+
+| Input | Count | Correct first before | After |
+|---|---:|---:|---:|
+| Full Pinyin, one slip | 400 | 90 | 105 |
+| Full Pinyin, two slips | 393 | 42 | 46 |
+| Correct full Pinyin | 410 | 283 | 286 |
+| Abbreviated Pinyin | 410 | 87 | 87 |
+| Mixed full and abbreviated Pinyin | 394 | 96 | 90 |
+
+The slips were generated at random. In the first three rows the two columns come from separate runs; in the last two they come from the same run. Of the 6 fewer in mixed Pinyin, 2 can be traced to the new rule, and the rest is variation between runs. In 99 of the cases with slips, the first candidate was already corrected properly and a generated sentence competed with it; it now stays first in 97, up from 73.
+
+We also tried protecting every corrected first candidate. Within one run, abbreviated Pinyin fell from 86 to 79 and mixed Pinyin from 97 to 87, so this was rejected.
+
 ## Where the target gets lost
 
 Rime's first 60 items are mostly enough for full Pinyin and long sentences. The gap is larger for abbreviated Pinyin, mixed Pinyin and swapped adjacent keys.
