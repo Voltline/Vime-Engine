@@ -647,6 +647,25 @@ VimeRimeContinuations vime_rime_text_continuations(VimeRimeSession session, cons
     return result;
 }
 
+char *vime_rime_english_word(VimeRimeSession session, const char *code) {
+    if (!code || !*code) return nullptr;
+    std::string word;
+    guarded([&] {
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *component = rime::Dictionary::Require("dictionary");
+        if (!owner || !owner->schema() || !component) return false;
+        rime::Ticket ticket(owner->schema(), "english");
+        rime::the<rime::Dictionary> dictionary(component->Create(ticket));
+        if (!dictionary || !dictionary->Load()) return false;
+        rime::DictEntryIterator entries;
+        dictionary->LookupWords(&entries, code, false);
+        if (entries.exhausted()) return false;
+        word = entries.Peek()->text;
+        return true;
+    });
+    return word.empty() ? nullptr : copy(word.c_str());
+}
+
 void vime_rime_continuations_free(VimeRimeContinuations *continuations) {
     if (!continuations) return;
     for (int32_t i = 0; i < continuations->count; ++i) {

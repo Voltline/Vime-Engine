@@ -4,8 +4,9 @@ import Foundation
 /// sentence (wozaixiugaivimedepeizhi): Rime stops converting at the first such
 /// letter and leaves the rest as typed. Here those letters stay as typed and
 /// the pinyin around them converts on its own, so the sentence goes on after
-/// the word. Where a word ends is a guess (vime|de or vi|mede), so every
-/// likely end is a split, and the model picks one.
+/// the word. A word the English dictionary lists is shown as it writes it
+/// (iPhone, GitHub) unless a capital was typed. Where a word ends is a guess
+/// (vime|de or vi|mede), so every likely end is a split, and the model picks one.
 nonisolated enum ChineseMixedInput {
     enum Segment: Equatable, Sendable {
         /// Pinyin Rime converts.
@@ -180,8 +181,25 @@ nonisolated enum ChineseMixedInput {
         }
     }
 
+    /// The kept words to look up in the English dictionary for `splits`, each
+    /// once: those typed in lowercase beside pinyin. A word alone is Rime's.
+    static func words(for splits: [[Segment]]) -> [String] {
+        var seen: Set<String> = []
+        return splits.filter(besidePinyin).flatMap { $0 }.compactMap {
+            if case .raw(let letters) = $0, letters.count > 1, letters.allSatisfy(\.isLowercase),
+               seen.insert(letters).inserted { letters } else { nil }
+        }
+    }
+
+    private static func besidePinyin(_ segments: [Segment]) -> Bool {
+        segments.contains { if case .pinyin = $0 { true } else { false } }
+    }
+
     /// Each split whose pinyin Rime converts whole, with Rime's best reading of it.
-    static func options(_ splits: [[Segment]], converted: [(spelling: String, candidates: [RimeCandidate])]) -> [Option] {
+    /// `written` is how the dictionary writes the kept words; only the text shown
+    /// takes it, so the model weighs the splits by the letters typed.
+    static func options(_ splits: [[Segment]], converted: [(spelling: String, candidates: [RimeCandidate])],
+                        written: [String: String] = [:]) -> [Option] {
         var best: [String: RimeCandidate] = [:]
         for (spelling, candidates) in converted where best[spelling] == nil {
             best[spelling] = candidates.first(where: \.coversInput)
@@ -190,9 +208,13 @@ nonisolated enum ChineseMixedInput {
         var seenGenuine: Set<String> = []
         return splits.compactMap { segments in
             var text = "", genuine = ""
+            let looksUp = besidePinyin(segments)
             for segment in segments {
                 switch segment {
-                case .raw(let letters): text += letters; genuine += letters
+                case .raw(let letters):
+                    // Only the case changes, never the letters (iphones is not iPhone's).
+                    let word = looksUp ? written[letters].flatMap { $0.lowercased() == letters ? $0 : nil } : nil
+                    text += word ?? letters; genuine += letters
                 case .pinyin(let spelling):
                     guard let candidate = best[spelling] else { return nil }
                     text += candidate.text; genuine += candidate.genuine

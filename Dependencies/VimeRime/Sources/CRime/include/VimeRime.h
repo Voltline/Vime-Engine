@@ -147,6 +147,11 @@ VimeRimeContinuations vime_rime_text_continuations(VimeRimeSession session, cons
                                                    int32_t limit, const char *opencc_config);
 void vime_rime_continuations_free(VimeRimeContinuations *continuations);
 
+/// How the dictionary of `session`'s `english` translator writes the word
+/// typed as `code` (iPhone for iphone), or NULL when it lists none. The
+/// session's input is left alone. Free with vime_rime_string_free.
+char *vime_rime_english_word(VimeRimeSession session, const char *code);
+
 /// Every single-character entry of a compiled table (`*.table.bin`) as
 /// "character<TAB>syllable<TAB>weight" lines, one per reading (the weight is
 /// the table's, the log of the dictionary's); NULL when the table cannot
