@@ -178,6 +178,9 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// (ChineseMixedInput), placed by `mixedPlacement`.
     private var mixed: [ChineseMixedInput.Option] = []
     private var mixedPlacement = ChineseCandidateList.MixedPlacement.none
+    /// How the English dictionary writes the words looked up so far; one it
+    /// does not list stands for itself.
+    private var writtenWords: [String: String] = [:]
     /// The first reading is the last key's settled sentence with the rest
     /// converted after it (`ChineseCandidateRanking.stitchCost`).
     private var stitchedLead = false
@@ -1652,11 +1655,21 @@ public final class ChineseInputSession: KeyboardInputSession {
             return scoreRound(round)
         }
         let rime = Set(next.candidates.map(\.genuine))
+        let words = ChineseMixedInput.words(for: splits).filter { writtenWords[$0] == nil }
+        if !words.isEmpty {
+            engine.englishWords(words) { [weak self] found in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if self.writtenWords.count > 500 { self.writtenWords = [:] }
+                    for word in words { self.writtenWords[word] = found[word] ?? word }
+                }
+            }
+        }
         engine.lookUp(ChineseMixedInput.spellings(for: splits) + (stitch.map { [$0.spelling] } ?? []), limit: 4,
                       isCancelled: { round.lookup.isCancelled }) { [weak self] converted in
             MainActor.assumeIsolated {
                 guard let self, self.round === round else { return }
-                round.options = ChineseMixedInput.options(splits, converted: converted).filter {
+                round.options = ChineseMixedInput.options(splits, converted: converted, written: self.writtenWords).filter {
                     !rime.contains($0.genuine) && !self.blocklist.matches($0.genuine)
                 }
                 if let stitch, let rest = converted.last(where: { $0.spelling == stitch.spelling })?.candidates

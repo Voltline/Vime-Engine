@@ -439,6 +439,23 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         var rows: [(spelling: String, candidates: [RimeCandidate])] = []
     }
 
+    /// Looks up how the English dictionary writes each of `words` (iPhone for
+    /// iphone), one it does not list left out. Delivered on the main queue,
+    /// before any lookup asked for afterwards.
+    func englishWords(_ words: [String], deliver: @escaping @Sendable ([String: String]) -> Void) {
+        queue.async { [self] in
+            var found: [String: String] = [:]
+            if prepareLookupSession() {
+                for word in words {
+                    guard let raw = vime_rime_english_word(lookupSession, word) else { continue }
+                    found[word] = String(cString: raw)
+                    vime_rime_string_free(raw)
+                }
+            }
+            DispatchQueue.main.async { [found] in deliver(found) }
+        }
+    }
+
     /// Looks each spelling up in a second session and hands its candidates to
     /// `deliver` on the main queue. One spelling runs per turn on the queue,
     /// so keys sent meanwhile wait for at most one lookup; once `isCancelled`
