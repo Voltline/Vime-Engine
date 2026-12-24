@@ -209,7 +209,8 @@ nonisolated enum PinyinSpellingCorrection {
     /// one of its syllables in `lexicon`, or its initial (first letter, or
     /// zh, ch, sh); full syllables preferred. Nil when `text` does not spell
     /// `input`.
-    static func letterSpans(of text: String, in input: String, lexicon: ChinesePinyinLexicon) -> [Range<Int>]? {
+    static func letterSpans(of text: String, in input: String, lexicon: ChinesePinyinLexicon,
+                            editCost: Int = editCost) -> [Range<Int>]? {
         let characters = Array(text.unicodeScalars), letters = Array(input.utf8)
         // best[i][j]: fewest initials for the first i characters spelling the first j letters.
         var best = [[Int?]](repeating: [Int?](repeating: nil, count: letters.count + 1), count: characters.count + 1)
@@ -251,6 +252,20 @@ nonisolated enum PinyinSpellingCorrection {
             end -= length
         }
         return spans.reversed()
+    }
+
+    /// How many characters of `text` the letters of `input` spell only with a
+    /// slip mended: 0 when some reading needs none, nil when `text` does not
+    /// spell `input` at all.
+    static func slips(of text: String, in input: String, lexicon: ChinesePinyinLexicon) -> Int? {
+        // Any number of initials is a better reading than one slip.
+        guard let spans = letterSpans(of: text, in: input, lexicon: lexicon, editCost: input.utf8.count + 1) else { return nil }
+        let letters = Array(input.utf8)
+        return zip(text.unicodeScalars, spans).count { character, span in
+            let typed = Array(letters[span])
+            let initial = typed.count == 1 || ["zh", "ch", "sh"].contains(String(decoding: typed, as: UTF8.self))
+            return !lexicon.spellings(of: character).contains { initial ? $0.starts(with: typed) : Array($0) == typed }
+        }
     }
 
     /// What one slip costs an alignment, against one initial.
