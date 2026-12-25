@@ -1853,15 +1853,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         }
         let rimeScores = scores.map { Array($0.prefix(count)) }
         let mixedScores = scores.map { Array($0.dropFirst(count).prefix(options.count)) }
-        // A correction rule's spelling that Rime did not put first needs to
-        // beat the others by this much more to be moved up (eval knob).
         var personal = round.personal
-        let rulePenalty = EvalKnobs.value("zh.ruleSpellingPenalty", default: 0)
-        if rulePenalty != 0 {
-            let first = round.rimeOrder.first
-            for index in round.candidates.indices where round.candidates[index].correction && index != first {
-                personal[index, default: 0] -= rulePenalty
-            }
+        if !nineKey, keyed == nil {
+            let costs = ChineseCandidateRanking.ruleSpellingCosts(round.candidates, typed: open.input)
+            for (index, cost) in costs { personal[index, default: 0] -= cost }
         }
         temporalLeadIndex = nil
         var temporalBonuses: [Int: Double] = [:]

@@ -62,6 +62,20 @@ The slips were generated at random. In the first three rows the two columns come
 
 We also tried protecting every corrected first candidate. Within one run, abbreviated Pinyin fell from 86 to 79 and mixed Pinyin from 97 to 87, so this was rejected.
 
+## Characters Rime's own rules find in mixed typing
+
+Rime's correction rules also treat valid mixed typing as a slip: they read "nme" (那么) as 呢. The model scores shorter candidates higher, so input typed correctly was replaced. Now, when the keys are not all full syllables, such a candidate pays `ruleSpellingCost` (8.0) before it competes. Input that is all full syllables is unaffected.
+
+Two sets of chat fragments were replayed word by word with learning on, with some syllables of each word abbreviated at random:
+
+| Measure, 1,060 mixed words | Before | After |
+|---|---:|---:|
+| Typed correctly, first candidate right | 782 | 804 |
+| Typed correctly, first candidate not what the keys read | 57 | 25 |
+| One slip, first candidate right | 207 | 193 |
+
+Among words typed correctly, 22 improved and none got worse. Words with a slip lost 14, but slips are far rarer than correct typing, and spoiling correct input costs more trust, so the rule was adopted. The cost was chosen on the first chat set only; the second set moved the same way. Costs that depend on the number of characters did no better.
+
 ## Where the target gets lost
 
 Rime's first 60 items are mostly enough for full Pinyin and long sentences. The gap is larger for abbreviated Pinyin, mixed Pinyin and swapped adjacent keys.
