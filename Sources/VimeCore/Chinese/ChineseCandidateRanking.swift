@@ -34,6 +34,22 @@ nonisolated enum ChineseCandidateRanking {
     /// score, in place of a place: 94 is far more often 一 than 这个, so the
     /// word needs the context's clear support to show early.
     nonisolated(unsafe) static var initialsCost = 2.0
+    /// What a word spelled by one of Rime's correction rules pays, in log
+    /// probability, when the keys do not all read as full syllables. Such keys
+    /// are usually clean mixed typing (nme for 那么), and the model scores
+    /// the shorter word a rule finds (呢) far above the word they spell.
+    static let ruleSpellingCost = 8.0
+
+    /// The candidates that pay `ruleSpellingCost` for pinyin keys `typed`.
+    /// Full syllables that a rule respells pay nothing: there the keys, not
+    /// an abbreviation, are the likely mistake.
+    static func ruleSpellingCosts(_ candidates: [RimeCandidate], typed: String) -> [Int: Double] {
+        let cost = EvalKnobs.value("zh.ruleSpellingPenalty", default: ruleSpellingCost)
+        let spelled = candidates.indices.filter { candidates[$0].correction }
+        guard cost != 0, !spelled.isEmpty, !PinyinSpellingCorrection.isFullSyllables(typed) else { return [:] }
+        return Dictionary(uniqueKeysWithValues: spelled.map { ($0, cost) })
+    }
+
     /// Rime's sentences the model weighs (the schema's max_sentences).
     static let sentenceLimit = 16
     /// Short of time, the model weighs half as many sentences, down to this.
