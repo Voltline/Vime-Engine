@@ -517,7 +517,136 @@ public final class ChineseInputSession: KeyboardInputSession {
         return Self.isASCIIDigits(text)
     }
 
+    // MARK: Full-pinyin glides
+
+    private typealias GlideOption = (spelling: String, candidate: RimeCandidate)
+    private struct GlideWord {
+        let prefix: String
+        let input: String
+        let alternatives: [GlideOption]
+    }
+    private var glideWords: [GlideWord] = []
+    private var glideJobs: [ChineseCandidateRanking.Request] = []
+    private var glideSpace = false
+    private static let glideQueue = DispatchQueue(label: "Vime.PinyinGlide", qos: .userInitiated)
+
+    /// Let Delete cancel a gesture even before there is marked text.
+    public var hasPendingGlide: Bool { !glideJobs.isEmpty }
+
+    public var acceptsPinyinGlide: Bool {
+        !english && !nineKey && keyed == nil && state.caret == nil && open.chosen.isEmpty
+            && literalBuffer == nil && vBuffer.isEmpty && !hasCapitals && !isRadicalLookup
+            && reconversionLayout == nil && !spaceWaits
+    }
+
+    /// Decode off the keyboard thread. Each gesture owns one cancellable queue entry.
+    public func glidePinyin(_ points: [CGPoint], layout: GlideTypingClassifier.Layout) {
+        glidePinyin(points, layout: layout, lexicon: .pinyin)
+    }
+
+    func glidePinyin(_ points: [CGPoint], layout: GlideTypingClassifier.Layout, lexicon: GlideLexicon) {
+        guard acceptsPinyinGlide, !glideSpace, points.count >= 2 else { return }
+        let job = ChineseCandidateRanking.Request(deadline: .infinity)
+        glideJobs.append(job)
+        Self.glideQueue.async { [weak self] in
+            guard !job.isCancelled else { return }
+            let start = KeyboardPerformance.start()
+            let paths = GlideTypingClassifier(layout: layout, lexicon: lexicon).pinyinCandidates(for: points)
+            KeyboardPerformance.record(.glideRecognition, since: start)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !job.isCancelled else { return }
+                self.decodedGlides.append(paths.map(\.text))
+                self.startNextGlide()
+            }
+        }
+    }
+
+    private var decodedGlides: [[String]] = []
+    private var lookingUpGlide = false
+
+    private func cancelGlides() {
+        glideJobs.forEach { $0.cancel() }
+        glideJobs.removeAll()
+        decodedGlides.removeAll()
+        lookingUpGlide = false
+        glideSpace = false
+    }
+
+    private func startNextGlide() {
+        guard !lookingUpGlide, let job = glideJobs.first, let paths = decodedGlides.first else { return }
+        guard acceptsPinyinGlide else { cancelGlides(); return }
+        lookingUpGlide = true
+        let prefix = raw
+        let boundary = prefix.isEmpty || prefix.hasSuffix("'") ? "" : "'"
+        let inputs = paths.map { prefix + boundary + $0 }
+        engine.lookUp(inputs, limit: 4, isCancelled: { job.isCancelled }) { [weak self] rows in
+            MainActor.assumeIsolated {
+                guard let self, self.glideJobs.first === job else { return }
+                var seen = Set<String>()
+                let options: [GlideOption] = rows.compactMap { row in
+                    guard let candidate = row.candidates.first(where: {
+                        $0.coversInput && !$0.genuine.isEmpty && !$0.correction
+                            && !self.blocklist.matches($0.genuine) && !self.blocklist.matches($0.text)
+                            && LearningExclusionPolicy.allowsLearning($0.genuine, active: self.exclusionsActive, list: self.exclusions)
+                    }), seen.insert(candidate.text).inserted else { return nil }
+                    return (row.spelling, candidate)
+                }
+                self.rankGlide(options, prefix: prefix, job: job)
+            }
+        }
+    }
+
+    /// Preserve the geometric lead. Let the usual session rank its homophones.
+    /// Only reorder other spellings, with the same deadline as a normal key.
+    private func rankGlide(_ options: [GlideOption], prefix: String, job: ChineseCandidateRanking.Request) {
+        guard usesModel, options.count > 2 else { finishGlide(options, prefix: prefix, job: job); return }
+        let request = ChineseCandidateRanking.Request(deadline: ProcessInfo.processInfo.systemUptime + rankingWindow)
+        DispatchQueue.main.asyncAfter(deadline: .now() + rankingWindow) { [weak self] in
+            request.cancel()
+            self?.finishGlide(options, prefix: prefix, job: job)
+        }
+        ChineseCandidateRanking.score(options.map { $0.candidate.genuine }, context: generationContext,
+                                       request: request) { [weak self] scores in
+            guard let self, self.glideJobs.first === job else { return }
+            guard let scores, !request.isCancelled else {
+                self.finishGlide(options, prefix: prefix, job: job)
+                return
+            }
+            let order = options.indices.dropFirst().sorted { a, b in
+                guard scores[a] != scores[b] else { return a < b }
+                return scores[a] > scores[b]
+            }
+            self.finishGlide([options[0]] + order.map { options[$0] }, prefix: prefix, job: job)
+        }
+    }
+
+    private func finishGlide(_ options: [GlideOption], prefix: String, job: ChineseCandidateRanking.Request) {
+        guard glideJobs.first === job else { return }
+        guard acceptsPinyinGlide, raw == prefix else { cancelGlides(); return }
+        glideJobs.removeFirst()
+        decodedGlides.removeFirst()
+        lookingUpGlide = false
+        if let best = options.first {
+            let word = GlideWord(prefix: prefix, input: best.spelling, alternatives: Array(options.dropFirst()))
+            glideWords.append(word)
+            let edits = typeLetters(String(best.spelling.dropFirst(prefix.count)))
+            if !edits.isEmpty { onCommittedEdits?(.init(hostEpoch: hostEpoch, edits: edits)) }
+            announceCandidates()
+        }
+        if glideJobs.isEmpty && glideSpace {
+            glideSpace = false
+            let edits = space()
+            if !edits.isEmpty { onCommittedEdits?(.init(hostEpoch: hostEpoch, edits: edits)) }
+        }
+        startNextGlide()
+    }
+
     public func type(_ text: String) -> [KeyboardEdit] {
+        cancelGlides()
+        return typeLetters(text)
+    }
+
+    private func typeLetters(_ text: String) -> [KeyboardEdit] {
         if let edits = typeEndingReconversion(text) { return edits }
         clearSuggestions()
         if english {
@@ -637,6 +766,17 @@ public final class ChineseInputSession: KeyboardInputSession {
             }
             return []
         }
+        if let job = glideJobs.popLast() {
+            job.cancel()
+            glideSpace = false
+            if decodedGlides.count > glideJobs.count { decodedGlides.removeLast() }
+            if glideJobs.isEmpty { lookingUpGlide = false }
+            return []
+        }
+        if let word = glideWords.last, !english, state.caret == nil, raw == word.input {
+            glideWords.removeLast()
+            return run(word.prefix.isEmpty ? .clear : .setInput(word.prefix))
+        }
         if let caret = state.caret, isComposing, echo.isEmpty {
             guard caret > 0 else { return [] }
             let before = state.input[state.input.index(state.input.startIndex, offsetBy: caret - 1)]
@@ -663,6 +803,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func space() -> [KeyboardEdit] {
+        if !glideJobs.isEmpty { glideSpace = true; return [] }
         clearSuggestions()
         lastCommitUndo = nil
         if literalBuffer != nil { return commitLiteralBuffer() }
@@ -681,6 +822,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func enter() -> [KeyboardEdit] {
+        cancelGlides()
         clearSuggestions()
         lastCommitUndo = nil
         spaceWaits = false
@@ -698,6 +840,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     public func confirm() -> [KeyboardEdit] { confirmAll() }
 
     public func confirmAll() -> [KeyboardEdit] {
+        cancelGlides()
         spaceWaits = false
         if literalBuffer != nil { return commitLiteralBuffer() }
         if !vBuffer.isEmpty { return commitVBuffer(lead: false) }
@@ -707,6 +850,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     public func dismissSuggestions() { clearSuggestions() }
 
     public func insertLiteral(_ text: String) -> [KeyboardEdit] {
+        cancelGlides()
         let edits = confirmAll()
         clearSuggestions()
         commitIsForgettable = false
@@ -722,6 +866,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
+        cancelGlides()
         if token.kind == .suggestion { return chooseSuggestion(token) }
         if literalBuffer != nil {
             guard token.sessionID == sessionID, token.generation == generation,
@@ -974,6 +1119,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func activateEnglish() -> [KeyboardEdit] {
+        cancelGlides()
         guard !english else { return [] }
         let edits = confirmAll()
         clearSuggestions()
@@ -984,6 +1130,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func toggleEnglish() -> [KeyboardEdit] {
+        cancelGlides()
         spaceWaits = false
         if !english {
             clearSuggestions()
@@ -1055,6 +1202,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func handleMemoryPressure() {
+        cancelGlides()
         clearScoreHistory()
         settleRound()
         JapaneseCandidateWorker.LanguageModelStorage.shared.setSuspended(true)
@@ -1071,6 +1219,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// The model stays loaded while hidden, as Japanese's does, but its cached
     /// prefix KV is dropped so it does not linger in memory.
     public func releaseInactiveResources() {
+        cancelGlides()
         clearScoreHistory()
         settleRound()
         ChineseCandidateRanking.forgetPrefix()
@@ -1078,6 +1227,8 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     public func setTraditionalChinese(_ enabled: Bool) {
         guard enabled != traditional else { return }
+        cancelGlides()
+        glideWords.removeAll()
         traditional = enabled
         clearGeneration()
         enqueue(.setTraditional(enabled))
@@ -1085,6 +1236,8 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     public func setTaiwanTraditional(_ enabled: Bool) {
         guard enabled != taiwanTraditional else { return }
+        cancelGlides()
+        glideWords.removeAll()
         taiwanTraditional = enabled
         clearGeneration()
         enqueue(.setTaiwanForms(enabled))
@@ -1092,6 +1245,8 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     public func setFuzzyPinyin(_ groups: FuzzyPinyin) {
         guard groups != fuzzyPinyin else { return }
+        cancelGlides()
+        glideWords.removeAll()
         fuzzyPinyin = groups
         enqueue(.setFuzzy(groups))
     }
@@ -1110,6 +1265,8 @@ public final class ChineseInputSession: KeyboardInputSession {
         case .fullPinyin, .nineKey: nil
         }
         guard nextNineKey != nineKey || nextKeyed?.schema != keyed?.schema else { return }
+        cancelGlides()
+        glideWords.removeAll()
         let wasRanking = usesModel
         nineKey = nextNineKey
         keyed = nextKeyed
@@ -1130,6 +1287,8 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func reset(preservingContext: Bool) {
+        cancelGlides()
+        glideWords.removeAll()
         temporalLeadIndex = nil
         personalization?.flushSemantic()
         let preservedUndo = shouldPreserveCommitUndoOnReset() ? lastCommitUndo : nil
@@ -1432,6 +1591,15 @@ public final class ChineseInputSession: KeyboardInputSession {
         if cased.count > letters.count { cased = String(cased.prefix(letters.count)) }
         if cased.lowercased() != letters { cased = letters }
         if openKey != correctionInput, openKey != sentenceInput { clearCorrections() }
+        if received == sent {
+            if !next.isComposing || !open.chosen.isEmpty { glideWords.removeAll() }
+            while let word = glideWords.last, !next.input.hasPrefix(word.input) { glideWords.removeLast() }
+            if let word = glideWords.last, word.input == next.input, state.caret == nil {
+                correctionInput = openKey
+                wordCorrections = word.alternatives
+                collectCorrections()
+            }
+        }
         if openKey != generationInput { clearGeneration() }
         if lateMark?.key != openKey { lateMark = nil }
         // Later results are on their way: the list waits for the last.
@@ -2032,7 +2200,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             case .correction(let source):
                 let (spelling, candidate) = corrections[source]
                 return CandidatePresentation(text: candidate.text, source: .typoCorrection, consumedInputCount: 0, correction: nil,
-                    selectionToken: token, detailAnnotation: spellingHints ? spelling : nil)
+                    selectionToken: token, detailAnnotation: (spellingHints || glideWords.last?.input == state.input) ? spelling : nil)
             case .generated(let source):
                 return CandidatePresentation(text: generatedCandidates[source], source: .conversion, consumedInputCount: 0,
                     correction: nil, selectionToken: token)
@@ -2067,7 +2235,7 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     /// Starts the corrections and the generation the open input has not had yet.
     private func schedulePauseWork() {
-        guard schedulesPauseWork, !isRadicalLookup, state.caret == nil else { return }
+        guard schedulesPauseWork, glideWords.last?.input != state.input, !isRadicalLookup, state.caret == nil else { return }
         scheduleCorrections()
         scheduleSentenceCorrection()
         scheduleSentenceGeneration()
@@ -2146,6 +2314,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func moveCaret(toPreeditOffset offset: Int) -> [KeyboardEdit]? {
+        cancelGlides()
         guard !english, literalBuffer == nil, vBuffer.isEmpty, state.isComposing || !echo.isEmpty else { return nil }
         let edits = settle()
         guard state.isComposing, echo.isEmpty, let layout = caretLayout,
@@ -2696,6 +2865,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Text chosen before it is committed first, since Rime takes a new input
     /// whole.
     public func chooseLeadingSyllable(_ syllable: String) -> [KeyboardEdit] {
+        cancelGlides()
         clearScoreHistory()
         if nineKey { return chooseNineKeySyllable(syllable) }
         let column = leadingColumn

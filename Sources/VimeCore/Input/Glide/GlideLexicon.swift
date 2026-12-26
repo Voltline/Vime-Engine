@@ -1,6 +1,6 @@
 import Foundation
 
-/// The English words glide typing can produce, grouped by their first and
+/// The words glide typing can produce, grouped by their first and
 /// last letter. Built from `EnglishGlideLexicon.txt` (see
 /// `Scripts/build_glide_lexicon.py`): one word per line, a tab, and its
 /// frequency in centibels below one per word, most frequent first.
@@ -21,16 +21,23 @@ public nonisolated final class GlideLexicon: @unchecked Sendable {
     } ?? .main)
 
     private let lock = NSLock()
+    public static let pinyin = GlideLexicon(bundle: ([Bundle.main] + Bundle.allBundles).first {
+        $0.url(forResource: "PinyinGlideLexicon", withExtension: "txt") != nil
+    } ?? .main, resource: "PinyinGlideLexicon")
+
+    private let resource: String
     private let bundle: Bundle?
     private var source: String?
     private var loaded: [[Word]]?
 
-    init(bundle: Bundle) {
+    init(bundle: Bundle, resource: String = "EnglishGlideLexicon") {
+        self.resource = resource
         self.bundle = bundle
     }
 
     /// A list given directly, for tests: the same format as the resource.
     init(text: String) {
+        self.resource = ""
         self.bundle = nil
         self.source = text
     }
@@ -57,7 +64,7 @@ public nonisolated final class GlideLexicon: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if let loaded { return loaded }
         var result = Array(repeating: [Word](), count: 26 * 26)
-        let text = source ?? bundle?.url(forResource: "EnglishGlideLexicon", withExtension: "txt")
+        let text = source ?? bundle?.url(forResource: resource, withExtension: "txt")
             .flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         let centibel = Float(log(10.0) / 100)
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {

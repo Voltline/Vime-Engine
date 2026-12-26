@@ -98,7 +98,7 @@ func replayHangul() -> [String] {
 | --- | --- | --- |
 | 中文方案、读音与简繁转换 | `RimeData.bundle`，含配套的已编译方案、词典和转换数据 | `RimeEngine.bundledData` 是否能定位目录。若全拼可用而某个布局异常，检查该布局的方案有没有随包发布 |
 | 日语转换 | `VimeEngine_KanaKanjiConverterModuleWithDefaultDictionary.bundle`（旧名 `AzooKeyKanaKanjiConverter_…` 也认） 中的 `Dictionary` 与 `EmojiDictionary` | [AzooKeyResources](../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) 查找的包名、大小写和实际嵌入目标 |
-| 韩语、滑行与英文补全 | `KoreanLexicon.bin`、`EnglishGlideLexicon.txt` | 资源目录、词库映射和异步预热是否完成 |
+| 韩语、滑行与英文补全 | `KoreanLexicon.bin`、`EnglishGlideLexicon.txt`、`PinyinGlideLexicon.txt` | 资源目录、词库映射和异步预热是否完成 |
 | 智能排序 | 中文 `VimeChineseTokenizerV1.model`、日语 `VimeJapaneseTokenizerV6.model` 及对应的模型和索引 | 模型与分词器的配套版本、内存压力状态和首轮预算 |
 | 个性化与过滤 | 可写的用户目录、`LearningExclusions.bin`、各语言的预测屏蔽表 | 输入框是否允许学习、当前区域策略、用户目录与共享容器是否可写 |
 
@@ -154,6 +154,14 @@ python3 -B -m unittest discover -s scripts
 失败时返回 `{"error":"personalization"}`。
 
 Android 的 `UserDefaults` 不写入磁盘。拼写习惯、兴趣方向、清除请求和待删的日语词保存在数据目录的 `container/LearningState.plist`，设置仍由客户端每次启动时传入。键盘收起时要调用 `releaseInactiveResources`，最后一次上屏才会计入学习。
+
+## 中文全拼滑行
+
+在键盘扩展中加入 `PinyinGlideLexicon.txt`。使用 iOS 仓库的 `Scripts/build_pinyin_glide_lexicon.py --cache <缓存目录> <输出文件>` 从固定版本的公开词典生成。每行只有无声调拼音、制表符和频率代价。相同拼法只保留一条，汉字和同音顺序仍来自 Rime 与会话排序。
+
+宿主检查滑行开关和 `ChineseInputSession.acceptsPinyinGlide`，按下后在后台读取 `GlideLexicon.pinyin.count` 预热。抬手时将字母中心和轨迹换到同一坐标系，调用 `glidePinyin(_:layout:)`。通过常规的 `onCandidatesChange` 更新标记文本与候选，通过 `onCommittedEdits` 接收上屏结果。内存紧张时调用 `GlideLexicon.pinyin.release()`。
+
+每次滑行追加一个词，空格选首选，退格撤回末次滑行。简拼继续点按。滑行队列按抬手顺序解码，输入变化会取消待处理的结果。词表与语言模型均在设备本地使用，不记录轨迹。
 
 ## 验证与定位
 
