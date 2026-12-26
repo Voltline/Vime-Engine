@@ -496,6 +496,15 @@ nonisolated enum ChineseSentenceGeneration {
                                         }
                                         leads = overtakesMended(slips: slips, generated: topScore, lead: leadScore)
                                     }
+                                    // Abbreviations and mixed pinyin only: full syllables keep `fullLeadMargin`.
+                                    if leads, !fullSyls, EvalKnobs.value("zh.sentenceLeadFilter", default: 1) != 0,
+                                       !ChineseSentenceLeadFilter.allows(
+                                           ranked: ranked.map { .init(text: $0.text, generationScore: $0.generationScore,
+                                                                      modelScore: $0.modelScore, score: $0.score) },
+                                           lead: currentLead, leadInPool: leadInAllowed != nil, leadScore: leadScore,
+                                           margin: margin, tolerated: tolerated, fullSyllables: fullSyls, keys: keys) {
+                                        leads = false
+                                    }
                                     if leads || margin >= showMargin {
                                         picked.append(top)
                                         seen.insert(top.text)
