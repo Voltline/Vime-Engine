@@ -279,3 +279,45 @@ extension PinyinGlidePrototypeTests {
         XCTAssertTrue(s.candidatePresentations.contains { $0.annotation == "si" })
     }
 }
+
+extension PinyinGlidePrototypeTests {
+    @MainActor func testSpaceKeepsConfirmedGlideBeforeNextTapOrGesture() async throws {
+        for nextIsGlide in [false, true] {
+            let session = try makeSession()
+            var edits: [KeyboardEdit] = []
+            session.onCommittedEdits = { edits += $0.edits }
+            send("nihao", to: session)
+            edits += session.space()
+            if nextIsGlide { send("xiexie", to: session) } else { edits += session.type("m") }
+            try await waitUntil { !session.hasPendingGlide && session.candidatesAreCurrent }
+            XCTAssertEqual(edits, [.insert("你好")])
+            XCTAssertEqual(session.raw, nextIsGlide ? "xiexie" : "m")
+        }
+    }
+
+    @MainActor func testResetCancelsInputQueuedAfterGlideSpace() async throws {
+        let session = try makeSession()
+        var edits: [KeyboardEdit] = []
+        session.onCommittedEdits = { edits += $0.edits }
+        send("nihao", to: session)
+        edits += session.space()
+        edits += session.type("m")
+        session.reset(preservingContext: false)
+        send("xiexie", to: session)
+        try await waitUntil { !session.hasPendingGlide && session.candidatesAreCurrent }
+        XCTAssertEqual(session.raw, "xiexie")
+        XCTAssertTrue(edits.isEmpty)
+    }
+
+    @MainActor func testRemovedShortcutCannotCommitFromOldList() async throws {
+        let session = try makeSession()
+        ChineseSystemLexicon.update(replacements: [("nihao", "早上好呀")], contacts: [])
+        defer { ChineseSystemLexicon.clear() }
+        _ = session.type("nihao")
+        try await waitUntil { session.candidatesAreCurrent && session.candidatePresentations.first?.text == "早上好呀" }
+        let token = try XCTUnwrap(session.candidatePresentations.first?.selectionToken)
+        ChineseSystemLexicon.clear()
+        XCTAssertEqual(session.chooseCandidate(token), [])
+        XCTAssertFalse(session.stripPresentations.contains { $0.text == "早上好呀" })
+    }
+}

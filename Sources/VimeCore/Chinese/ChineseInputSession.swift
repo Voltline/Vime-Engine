@@ -135,6 +135,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     private typealias Slot = ChineseCandidateList.Slot
     /// The user's phrases the open input spells; they show first.
     private var phrases: [ChineseUserPhrase] = []
+    private var lexiconRevision: UInt64 = 0
     private let userDictionary: ChineseUserDictionaryStore
     private var slots: [Slot] = []
     private var shownCandidates: [RimeCandidate] = []
@@ -475,8 +476,21 @@ public final class ChineseInputSession: KeyboardInputSession {
         let text = Self.recased(state.preedit.isEmpty || isRadicalLookup ? state.input : state.preedit, as: casedInput)
         return KeyboardPreedit(text: text.replacingOccurrences(of: " ", with: Self.syllableGap) + echo)
     }
-    public var candidatePresentations: [CandidatePresentation] { isComposing ? presentations : [] }
-    public var stripPresentations: [CandidatePresentation] { isComposing ? presentations : suggestionPresentations }
+    // A supplementary lexicon can be replaced or disabled while a list is
+    // visible. Rebuild stale entries before display or selection. Old tokens
+    // then fail the ordinary generation check instead of selecting a new row.
+    private func refreshRemovedEntries() {
+        guard isComposing, candidatesAreCurrent, literalBuffer == nil, vBuffer.isEmpty,
+              state.caret == nil, !phrases.isEmpty || !contactCandidates.isEmpty,
+              lexiconRevision != ChineseSystemLexicon.revision else { return }
+        show(shownCandidates, order: order)
+    }
+
+    public var candidatePresentations: [CandidatePresentation] {
+        refreshRemovedEntries()
+        return isComposing ? presentations : []
+    }
+    public var stripPresentations: [CandidatePresentation] { isComposing ? candidatePresentations : suggestionPresentations }
     public var showsStrip: Bool { !stripPresentations.isEmpty }
     /// Rime's words as shown, in order, without emoji, corrections or other
     /// slots (tests and offline checks).
@@ -528,6 +542,14 @@ public final class ChineseInputSession: KeyboardInputSession {
     private var glideWords: [GlideWord] = []
     private var glideJobs: [ChineseCandidateRanking.Request] = []
     private var glideSpace = false
+    // Space confirms the pending gesture. Later input belongs to the next
+    // composition and must not cancel the confirmed one.
+    private enum FollowingInput {
+        case text(String)
+        case glide([CGPoint], GlideTypingClassifier.Layout, GlideLexicon)
+        case space
+    }
+    private var followingInput: [FollowingInput] = []
     private static let glideQueue = DispatchQueue(label: "Vime.PinyinGlide", qos: .userInitiated)
 
     /// Let Delete cancel a gesture even before there is marked text.
@@ -545,7 +567,11 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     func glidePinyin(_ points: [CGPoint], layout: GlideTypingClassifier.Layout, lexicon: GlideLexicon) {
-        guard acceptsPinyinGlide, !glideSpace, points.count >= 2 else { return }
+        guard acceptsPinyinGlide, points.count >= 2 else { return }
+        if glideSpace {
+            followingInput.append(.glide(points, layout, lexicon))
+            return
+        }
         let job = ChineseCandidateRanking.Request(deadline: .infinity)
         glideJobs.append(job)
         Self.glideQueue.async { [weak self] in
@@ -568,6 +594,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         glideJobs.forEach { $0.cancel() }
         glideJobs.removeAll()
         decodedGlides.removeAll()
+        followingInput.removeAll()
         lookingUpGlide = false
         glideSpace = false
     }
@@ -635,13 +662,32 @@ public final class ChineseInputSession: KeyboardInputSession {
         }
         if glideJobs.isEmpty && glideSpace {
             glideSpace = false
-            let edits = space()
-            if !edits.isEmpty { onCommittedEdits?(.init(hostEpoch: hostEpoch, edits: edits)) }
+            let next = followingInput
+            followingInput.removeAll()
+            let epoch = hostEpoch
+            var edits = space()
+            if !next.isEmpty {
+                if spaceWaits { edits += commitWaitingSpace() }
+                edits += settle()
+            }
+            if !edits.isEmpty { onCommittedEdits?(.init(hostEpoch: epoch, edits: edits)) }
+            for input in next {
+                guard hostEpoch == epoch else { return }
+                switch input {
+                case .text(let text): edits = type(text)
+                case .space: edits = space()
+                case let .glide(points, layout, lexicon):
+                    glidePinyin(points, layout: layout, lexicon: lexicon)
+                    continue
+                }
+                if !edits.isEmpty { onCommittedEdits?(.init(hostEpoch: epoch, edits: edits)) }
+            }
         }
         startNextGlide()
     }
 
     public func type(_ text: String) -> [KeyboardEdit] {
+        if glideSpace { followingInput.append(.text(text)); return [] }
         cancelGlides()
         return typeLetters(text)
     }
@@ -766,6 +812,10 @@ public final class ChineseInputSession: KeyboardInputSession {
             }
             return []
         }
+        if glideSpace, !followingInput.isEmpty {
+            followingInput.removeLast()
+            return []
+        }
         if let job = glideJobs.popLast() {
             job.cancel()
             glideSpace = false
@@ -803,6 +853,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func space() -> [KeyboardEdit] {
+        if glideSpace { followingInput.append(.space); return [] }
         if !glideJobs.isEmpty { glideSpace = true; return [] }
         clearSuggestions()
         lastCommitUndo = nil
@@ -868,6 +919,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     public func chooseCandidate(_ token: CandidateSelectionToken) -> [KeyboardEdit] {
         cancelGlides()
         if token.kind == .suggestion { return chooseSuggestion(token) }
+        refreshRemovedEntries()
         if literalBuffer != nil {
             guard token.sessionID == sessionID, token.generation == generation,
                   token.kind == .composition, token.index == 0 else { return [] }
@@ -1077,6 +1129,7 @@ public final class ChineseInputSession: KeyboardInputSession {
     /// Commits the first candidate shown, which the model may have moved;
     /// with capitals and no reading keeping them, the letters as typed.
     private func takeLead() -> [KeyboardEdit] {
+        refreshRemovedEntries()
         spaceWaits = false
         // In shape-code mode (Cangjie/Quick), Space with no candidates matches
         // iOS system Cangjie: do not commit the raw ASCII letters.
@@ -2143,6 +2196,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         // With the caret inside, the list is Rime's for the input before it;
         // the other sources read the whole input.
         let whole = state.caret == nil
+        lexiconRevision = ChineseSystemLexicon.revision
         phrases = whole ? userPhrases() : []
         specials = whole ? specialConversionCandidates() : []
         contactCandidates = whole ? systemContactCandidates() : []

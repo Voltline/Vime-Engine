@@ -44,3 +44,5 @@ Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改
 Bridge.cc 的内部备份在普通三列之外用 vime-learned 标记有学习时间的记录。恢复仍按 UserDbImporter 合并次数，保留本地已有时间，仅在缺少时间时补最小正值，避免 MarkImported 将仅学习一次的词当成未使用过的导入词。普通文本导出仍为三列，普通导入不接受来源标记。旧备份无法区别两类单次记录，沿用原有处理。该格式不重建动态词频或原始时间。
 
 上游修改 TableDb、UserDbImporter 或 MarkImported 时，复跑 ChineseLearnedProvenanceTests 并单独启动 RimeImportedWordTests。核对普通导入、单次学习、重复恢复及更高的本地次数。
+
+待合并用户词使用 dict/tsv 的 TsvReader::read_complete() 区分空文件和未读完的文件。迁移时保留读取失败后的重试和队列顺序，覆盖不可读文件、空文件和后续删除。

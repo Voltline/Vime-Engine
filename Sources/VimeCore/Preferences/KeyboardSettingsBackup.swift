@@ -12,10 +12,12 @@ public nonisolated enum KeyboardSettingsBackup {
     public static let maximumBytes = 32 << 20
 
     enum Failure: LocalizedError {
-        case unreadable, newerVersion
+        case unreadable, newerVersion, tooLarge, incomplete(Error)
         var errorDescription: String? {
             switch self {
             case .unreadable: String(localized: "无法读取这个文件。请选择 Vime 导出的设置备份。")
+            case .tooLarge: String(localized: "备份超过 32 MB，无法导出。请分开导出词库和设置。")
+            case .incomplete(let error): String(localized: "恢复未完成，部分记录可能已经合并。请保留备份，稍后重试。") + " " + error.localizedDescription
             case .newerVersion: String(localized: "这个备份来自更新版本的 Vime，请先更新 App。")
             }
         }
@@ -97,7 +99,9 @@ public nonisolated enum KeyboardSettingsBackup {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(archive)
+        let data = try encoder.encode(archive)
+        guard data.count <= maximumBytes else { throw Failure.tooLarge }
+        return data
     }
 
     /// Checks the whole file before changing anything.
@@ -129,19 +133,34 @@ public nonisolated enum KeyboardSettingsBackup {
         // Learning is checked too, so a damaged part stops the restore here.
         if let learning {
             if let data = archive.chineseLearnedWords, !ChineseLearnedWords.isReadableBackup(data) { throw Failure.unreadable }
-            if let data = archive.candidatePreferences, let preferences = learning.preferences,
-               preferences.backupEntryCount(data) == nil { throw Failure.unreadable }
+            if let data = archive.candidatePreferences {
+                guard let preferences = learning.preferences else { throw CocoaError(.fileWriteNoPermission) }
+                guard preferences.backupEntryCount(data) != nil else { throw Failure.unreadable }
+            }
             if let data = archive.koreanLearning, KoreanPersonalLearningStore.backupWordCount(data) == nil { throw Failure.unreadable }
         }
-        if let japaneseWords { try japanese.save(japaneseWords.merged); summary.japaneseWords = japaneseWords.added }
-        if let chineseWords { try chinese.save(chineseWords.merged); summary.chineseWords = chineseWords.added }
+        // These stores span multiple processes. Keep settings untouched until
+        // all fallible merges finish, and report partial writes for safe retry.
+        do {
+            if let learning {
+                if let data = archive.chineseLearnedWords {
+                    summary.learnedRecords += try learning.chinese.restoreBackup(data)
+                }
+                if let data = archive.candidatePreferences, let preferences = learning.preferences {
+                    summary.learnedRecords += preferences.restoreBackup(data)
+                    if preferences.persistenceError != nil { throw CocoaError(.fileWriteUnknown) }
+                }
+                if let data = archive.koreanLearning {
+                    summary.learnedRecords += try learning.korean.restoreChecked(data)
+                }
+            }
+            if let japaneseWords { try japanese.save(japaneseWords.merged); summary.japaneseWords = japaneseWords.added }
+            if let chineseWords { try chinese.save(chineseWords.merged); summary.chineseWords = chineseWords.added }
+        } catch {
+            throw Failure.incomplete(error)
+        }
         for (key, value) in values { defaults.set(value, forKey: key) }
         for key in resets { defaults.removeObject(forKey: key) }
-        if let learning {
-            summary.learnedRecords += try archive.chineseLearnedWords.map { try learning.chinese.restoreBackup($0) } ?? 0
-            summary.learnedRecords += archive.candidatePreferences.flatMap { learning.preferences?.restoreBackup($0) } ?? 0
-            summary.learnedRecords += archive.koreanLearning.map { learning.korean.restoreBackup($0) } ?? 0
-        }
         return summary
     }
 

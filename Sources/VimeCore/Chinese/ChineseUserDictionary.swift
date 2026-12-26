@@ -96,6 +96,10 @@ public nonisolated final class ChineseUserDictionaryStore {
     /// ("wei mai", "weimai", "wei'mai"); ü may be typed as v. Nil when it
     /// does not read as 1–16 syllables.
     static func syllables(_ pinyin: String) -> [String]? {
+        syllables(pinyin, maximum: 16)
+    }
+
+    static func syllables(_ pinyin: String, maximum: Int) -> [String]? {
         let words = pinyin.lowercased().replacingOccurrences(of: "ü", with: "v").replacingOccurrences(of: "u:", with: "v")
             .split(whereSeparator: { $0 == " " || $0 == "'" || $0 == "’" || $0 == "\t" })
         var result: [String] = []
@@ -103,7 +107,7 @@ public nonisolated final class ChineseUserDictionaryStore {
             guard word.allSatisfy({ ("a"..."z").contains($0) }), let split = split(String(word)) else { return nil }
             result += split
         }
-        return (1...16).contains(result.count) ? result : nil
+        return (1...maximum).contains(result.count) ? result : nil
     }
 
     /// The fewest syllables that spell `word` exactly.

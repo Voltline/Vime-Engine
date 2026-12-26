@@ -665,10 +665,10 @@ public nonisolated final class CandidatePreferenceMemory {
     @discardableResult
     public func restoreBackup(_ data: Data) -> Int {
         guard let restored = backupEntries(data), !restored.isEmpty else { return 0 }
-        let added = Set(restored.map(key)).subtracting(entries.keys).count
+        let newKeys = Set(restored.map(key)).subtracting(entries.keys)
         pendingRestore += restored
         dirty = true; flush()
-        return persistenceError == nil ? added : 0
+        return persistenceError == nil ? newKeys.intersection(entries.keys).count : 0
     }
     private func forgotten(_ e: Entry) -> Bool {
         !pendingForgets.isEmpty && pendingForgets.contains(forgetKey(e.reading, e.surface))

@@ -46,3 +46,17 @@ final class LearningStateDefaultsTests: XCTestCase {
         XCTAssertEqual(try open().data(forKey: "m8.active.forms.v1"), Data([3]))
     }
 }
+
+extension LearningStateDefaultsTests {
+    func testForgetsBeyondOneBatchSurviveAcknowledgement() throws {
+        let suite = UUID().uuidString
+        let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { settings.removePersistentDomain(forName: suite) }
+        let requests = KeyboardLearningResetRequests(defaults: settings)
+        let size = KeyboardLearningResetRequests.forgetBatchSize
+        requests.queueJapaneseForgets((0...size).map { ("おちゃ", "茶" + String($0)) })
+        XCTAssertEqual(requests.japaneseForgets.count, size + 1)
+        requests.removeJapaneseForgets(Array(requests.japaneseForgets.prefix(size)))
+        XCTAssertEqual(requests.japaneseForgets, [["おちゃ", "茶" + String(size)]])
+    }
+}

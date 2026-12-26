@@ -742,7 +742,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         // Listed before looking for resets: words the app leaves after asking
         // for one must be merged after it, never before and then deleted.
         let revision = learnedWords?.revision
-        let waiting = learnedWords?.pendingFiles()
+        let waiting = try? learnedWords?.checkedPendingFiles()
         // A reset of every language or of Chinese alone.
         let resets = [resetRequests, resetRequests?.chinese].compactMap { requests in
             requests.flatMap { requests in requests.pendingID(for: store).map { (requests, $0) } }
@@ -753,13 +753,12 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
             vime_rime_stop()
             startedUserDirectory = nil
         }
-        if !resets.isEmpty {
-            // A failed deletion leaves the requests for a later try.
-            if deleteUserDictionaries(in: userDirectory) {
-                for (requests, id) in resets { requests.complete(id, for: store) }
-            }
+        // Never consume a batch in a database that a later reset will delete.
+        let resetSucceeded = resets.isEmpty || deleteUserDictionaries(in: userDirectory)
+        if resetSucceeded {
+            for (requests, id) in resets { requests.complete(id, for: store) }
         }
-        if let learnedWords, changes {
+        if resetSucceeded, let learnedWords, let waiting, changes {
             // A large import merges over several starts if keys keep coming.
             if learnedWords.applyPending(waiting, shouldStop: { keystrokesWaiting.load(ordering: .relaxed) > 0 }) {
                 appliedLearnedWords = revision
@@ -784,7 +783,10 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
 
     private static func deleteUserDictionaries(in directory: URL) -> Bool {
         let files = FileManager.default
-        guard let names = try? files.contentsOfDirectory(atPath: directory.path) else { return true }
+        let names: [String]
+        do { names = try files.contentsOfDirectory(atPath: directory.path) }
+        catch CocoaError.fileReadNoSuchFile { return true }
+        catch { return false }
         var deleted = true
         for name in names where name.hasSuffix(".userdb") || name.hasSuffix(".userdb.txt") {
             do { try files.removeItem(at: directory.appendingPathComponent(name)) } catch { deleted = false }
