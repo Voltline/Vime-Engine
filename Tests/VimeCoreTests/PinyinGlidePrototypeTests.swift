@@ -120,9 +120,7 @@ final class PinyinGlidePrototypeTests: XCTestCase {
         guard let path = env["VIME_GLIDE_LEXICON"] else { throw XCTSkip("Set VIME_GLIDE_LEXICON") }
         let data = try XCTUnwrap(env["VIME_RIME_DATA"])
         let output = try XCTUnwrap(env["VIME_GLIDE_CSV"])
-        try await Task.detached {
-            try await Self.measure(path: path, data: data, output: output)
-        }.value
+        try await Self.measure(path: path, data: data, output: output)
     }
 
     private static func measure(path: String, data: String, output: String) async throws {
