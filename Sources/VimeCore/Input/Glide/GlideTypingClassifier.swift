@@ -95,6 +95,22 @@ public nonisolated struct GlideTypingClassifier: Sendable {
         return result
     }
 
+    /// In pinyin a common short syllable can pass through the same keys as a
+    /// longer word. Favor a close trace; for an imprecise trace restore the
+    /// normal frequency prior over the shortlist without decoding twice.
+    func pinyinCandidates(for points: [CGPoint]) -> [Candidate] {
+        var precise = self
+        precise.parameters.frequencyWeight = 0.10
+        let pool = precise.candidates(for: points, limit: 9)
+        guard let lead = pool.first else { return [] }
+        let geometry = lead.score - precise.parameters.frequencyWeight * lead.logFrequency
+        if geometry >= -0.60 { return Array(pool.prefix(5)) }
+        let extra = parameters.frequencyWeight - precise.parameters.frequencyWeight
+        return Array(pool.sorted {
+            $0.score + extra * $0.logFrequency > $1.score + extra * $1.logFrequency
+        }.prefix(5))
+    }
+
     /// The most likely words for a glide, best first.
     public func candidates(for points: [CGPoint], limit: Int = 5) -> [Candidate] {
         let gesture = filtered(points)

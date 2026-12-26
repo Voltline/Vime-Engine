@@ -98,7 +98,7 @@ Startup order affects how resources are found. [KeyboardResourceBundle](../../So
 | --- | --- | --- |
 | Chinese schemas, readings and Simplified/Traditional conversion | `RimeData.bundle`, with matching compiled schemas, dictionaries and conversion data | Whether `RimeEngine.bundledData` finds the directory. If full Pinyin works but one layout does not, check that the layout's schema was shipped |
 | Japanese conversion | `Dictionary` and `EmojiDictionary` in `VimeEngine_KanaKanjiConverterModuleWithDefaultDictionary.bundle` (the old name `AzooKeyKanaKanjiConverter_…` also works) | The bundle name and letter case that [AzooKeyResources](../../Sources/VimeCore/Candidates/Dictionary/AzooKeyResources.swift) looks for, and the target it is actually embedded in |
-| Korean, glide typing and English completion | `KoreanLexicon.bin`, `EnglishGlideLexicon.txt` | The resource directory, the lexicon mapping, and whether asynchronous warm-up has finished |
+| Korean, glide typing and English completion | `KoreanLexicon.bin`, `EnglishGlideLexicon.txt`, `PinyinGlideLexicon.txt` | The resource directory, the lexicon mapping, and whether asynchronous warm-up has finished |
 | Smart ranking | `VimeChineseTokenizerV1.model` for Chinese, `VimeJapaneseTokenizerV6.model` for Japanese, and the matching models and indexes | Whether the model and tokenizer versions match, memory pressure, and the first-round time budget |
 | Personalization and filtering | A writable user directory, `LearningExclusions.bin`, and the prediction blocklist for each language | Whether the text field allows learning, the current region policy, and whether the user directory and shared container are writable |
 
@@ -154,6 +154,14 @@ Three switches are passed as `bool` through `setPreferences` and are off by defa
 On failure it returns `{"error":"personalization"}`.
 
 On Android, `UserDefaults` is not written to disk. Spelling habits, the interest profile, clear requests and Japanese words waiting to be deleted are stored in `container/LearningState.plist` in the data directory; the client still passes the settings on every launch. Call `releaseInactiveResources` when the keyboard is dismissed; otherwise the last commit is not counted for learning.
+
+## Full Pinyin glide typing
+
+Include `PinyinGlideLexicon.txt` in the keyboard extension. Run `Scripts/build_pinyin_glide_lexicon.py --cache <cache> <output>` in the iOS repository to regenerate it from pinned public dictionaries. Each row contains a toneless spelling and a tab-separated frequency cost. Each spelling occurs once. Rime and session ranking retain control of homophones.
+
+Check the host setting and `ChineseInputSession.acceptsPinyinGlide`. Warm up `GlideLexicon.pinyin.count` off the main thread. On lift, pass the path and key centers in the same coordinate system to `glidePinyin(_:layout:)`. Refresh marked text and candidates through `onCandidatesChange` and deliver commits through `onCommittedEdits`. Call `GlideLexicon.pinyin.release()` under memory pressure.
+
+Each gesture appends one word. Space selects the lead and Backspace removes the last gesture. Tap abbreviations as usual. Gestures are decoded in order and input changes cancel pending results. Processing stays on the device and paths are never logged.
 
 ## Verification and troubleshooting
 
