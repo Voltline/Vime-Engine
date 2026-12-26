@@ -134,3 +134,50 @@ final class ChineseLearnedProvenanceTests: XCTestCase {
         }
     }
 }
+
+extension ChineseLearnedProvenanceTests {
+    func testUnreadableBatchKeepsFollowingDeletionInOrder() throws {
+        let (words, _, _) = try mixedStore()
+        _ = try words.importFile(Data("点心\tdian xin\t1\n".utf8))
+        let first = try XCTUnwrap(words.pendingFiles().first)
+        let item = try XCTUnwrap(words.words().first { $0.text == "点心" })
+        try words.delete([item])
+        let files = words.pendingFiles()
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: first.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: first.path) }
+        guard !fm.isReadableFile(atPath: first.path) else { throw XCTSkip("Requires file permissions") }
+        XCTAssertThrowsError(try words.backupData())
+        XCTAssertFalse(words.applyPending())
+        XCTAssertEqual(words.pendingFiles(), files)
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: first.path)
+        XCTAssertTrue(words.applyPending())
+        XCTAssertFalse(try words.words().contains { $0.text == "点心" })
+    }
+
+    func testFailedResetDoesNotConsumeRetainedImports() throws {
+        guard let data = ProcessInfo.processInfo.environment["VIME_RIME_DATA"] else { throw XCTSkip("Requires Rime data") }
+        let (words, requests, root) = try mixedStore()
+        try words.clearLearned(requests: requests)
+        let engine = RimeEngine(data: URL(fileURLWithPath: data), userDirectory: root,
+                                resetRequests: requests, learnedWords: words)
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+            RimeEngine.closeUserDictionaries()
+            RimeEngine.reopenUserDictionaries()
+        }
+        guard !fm.isWritableFile(atPath: root.path) else { throw XCTSkip("Requires file permissions") }
+        _ = engine.sendAndWait(.clear)
+        XCTAssertTrue(words.isResetPending(requests))
+        XCTAssertFalse(words.pendingFiles().isEmpty)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path)
+        RimeEngine.closeUserDictionaries()
+        RimeEngine.reopenUserDictionaries()
+        _ = engine.sendAndWait(.clear)
+        RimeEngine.closeUserDictionaries()
+        XCTAssertFalse(words.isResetPending(requests))
+        XCTAssertEqual(Set(try words.words().map(\.text)), ["茶店", "早点"])
+    }
+}

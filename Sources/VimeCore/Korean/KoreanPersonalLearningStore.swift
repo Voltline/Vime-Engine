@@ -237,7 +237,10 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             return WordRecord(surface: record.surface, jamo: String(HangulComposer.decomposeToJamo(record.surface)),
                               count: min(record.count, 1000), updatedAt: record.updatedAt)
         }
-        let bigrams = archive.bigrams.filter { $0.count > 0 && !$0.next.isEmpty && $0.next.count <= 20 && HangulComposer.isHangul($0.next) }
+        let bigrams = archive.bigrams.filter {
+            $0.count > 0 && !$0.next.isEmpty && $0.next.count <= 20 && HangulComposer.isHangul($0.next)
+                && LearningExclusionPolicy.allowsLearning($0.next, active: active)
+        }
         return (words, bigrams)
     }
 
@@ -246,43 +249,47 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     /// changes nothing. The number of words that were not here before.
     @discardableResult
     public func restoreBackup(_ data: Data, now: Date = Date()) -> Int {
-        guard let records = Self.backupRecords(data), !records.words.isEmpty || !records.bigrams.isEmpty else { return 0 }
+        (try? restoreChecked(data, now: now)) ?? 0
+    }
+
+    func restoreChecked(_ data: Data, now: Date = Date()) throws -> Int {
+        guard let records = Self.backupRecords(data) else { throw CocoaError(.fileReadCorruptFile) }
+        guard !records.words.isEmpty || !records.bigrams.isEmpty else { return 0 }
         reloadIfModified()
-        lock.lock()
-        ensureLoadedLocked()
-        guard !keepsFile else {
-            lock.unlock()
-            return 0
-        }
-        var added = 0
-        for record in records.words {
-            if let old = words[record.surface], old.count >= record.count { continue }
-            if words[record.surface] == nil { added += 1 }
-            words[record.surface] = record
-        }
-        for record in records.bigrams {
-            let key = "\(record.prevHash)|\(record.next)"
-            if let old = bigrams[key], old.count >= record.count { continue }
-            bigrams[key] = record
-        }
-        let ts = now.timeIntervalSince1970
-        if words.count > Self.maxWords { trimWordsLocked(now: ts, keeping: "") }
-        if bigrams.count > Self.maxBigrams { trimBigramsLocked(now: ts, keeping: "") }
-        pendingFlushWork?.cancel()
-        pendingFlushWork = nil
-        dirty = false
-        let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
-        let url = fileURL
-        lock.unlock()
-        if let url {
-            ioQueue.sync { Self.write(archive, to: url) }
+        // Enter the writer queue before taking the lock. An earlier async write
+        // takes this same lock to publish its modification date.
+        return try ioQueue.sync {
             lock.lock()
-            let (exists, mtime) = Self.diskState(at: url)
-            lastLoadedExisted = exists
-            lastLoadedMtime = mtime
-            lock.unlock()
+            defer { lock.unlock() }
+            ensureLoadedLocked()
+            guard !keepsFile, let url = fileURL else { throw CocoaError(.fileWriteUnknown) }
+            let oldWords = words, oldBigrams = bigrams
+            for record in records.words {
+                if let old = words[record.surface], old.count >= record.count { continue }
+                words[record.surface] = record
+            }
+            for record in records.bigrams {
+                let key = "\(record.prevHash)|\(record.next)"
+                if let old = bigrams[key], old.count >= record.count { continue }
+                bigrams[key] = record
+            }
+            let ts = now.timeIntervalSince1970
+            if words.count > Self.maxWords { trimWordsLocked(now: ts, keeping: "") }
+            if bigrams.count > Self.maxBigrams { trimBigramsLocked(now: ts, keeping: "") }
+            let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
+            do {
+                try Self.persist(archive, to: url)
+            } catch {
+                words = oldWords
+                bigrams = oldBigrams
+                throw error
+            }
+            pendingFlushWork?.cancel()
+            pendingFlushWork = nil
+            dirty = false
+            (lastLoadedExisted, lastLoadedMtime) = Self.diskState(at: url)
+            return words.keys.filter { oldWords[$0] == nil }.count
         }
-        return added
     }
 
     /// Checks whether the backing file was modified or deleted by another process
@@ -592,9 +599,11 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     }
 
     private static func write(_ archive: Archive, to url: URL) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(archive) {
-            try? data.write(to: url, options: .atomic)
-        }
+        try? persist(archive, to: url)
+    }
+
+    private static func persist(_ archive: Archive, to url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(archive).write(to: url, options: .atomic)
     }
 }

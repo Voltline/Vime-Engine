@@ -27,6 +27,11 @@ class TsvReader {
       : file_path_(file_path), parser_(parser) {}
   // return number of records read
   int operator()(Sink* sink);
+  // Vime needs to distinguish an empty stream from failed or partial reads.
+  bool read_complete() const { return read_complete_; }
+
+ private:
+  bool read_complete_ = false;
 
  protected:
   path file_path_;

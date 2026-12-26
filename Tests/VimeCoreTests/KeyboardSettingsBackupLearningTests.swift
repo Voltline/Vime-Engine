@@ -133,3 +133,78 @@ final class KeyboardSettingsBackupLearningTests: XCTestCase {
         XCTAssertEqual(summary.settings, 1)
     }
 }
+
+extension KeyboardSettingsBackupLearningTests {
+    func testKoreanWriteFailureIsReportedAndRetryPersists() throws {
+        let source = device("source"), target = device("target")
+        XCTAssertTrue(source.learning.korean.record(word: "학교", exclusionsActive: false))
+        source.learning.korean.flushSync()
+        let archive = try make(source)
+        let folder = root.appendingPathComponent("target")
+        try Data([1]).write(to: folder)
+        XCTAssertThrowsError(try restore(archive, to: target))
+        XCTAssertTrue(target.learning.korean.allWords().isEmpty)
+        try FileManager.default.removeItem(at: folder)
+        XCTAssertEqual(try restore(archive, to: target).learnedRecords, 1)
+        XCTAssertEqual(device("target").learning.korean.allWords().map(\.surface), ["학교"])
+    }
+
+    func testUnreadableLearningDestinationDoesNotChangeSettingsOrDictionaries() throws {
+        let source = device("source"), target = device("target")
+        source.defaults.set(1.13, forKey: "vime.heightFactor")
+        try source.japanese.save([.init(reading: "おちゃ", surface: "お茶")])
+        _ = try source.learning.chinese.restoreBackup(Data("茶点\tcha dian\t2\n".utf8))
+        let archive = try make(source)
+        let pending = target.learning.chinese.pendingDirectory
+        try FileManager.default.createDirectory(at: pending.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: pending)
+        XCTAssertThrowsError(try restore(archive, to: target))
+        XCTAssertEqual(try target.japanese.entries(), [])
+        XCTAssertNil(target.defaults.object(forKey: "vime.heightFactor"))
+    }
+
+    func testMalformedUTF8RowsAreRejectedBeforeRestore() throws {
+        let source = device("source"), target = device("target")
+        source.defaults.set(1.13, forKey: "vime.heightFactor")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: make(source)) as? [String: Any])
+        for invalid in ["broken-row", "茶点\tcha dian\tx", "茶点\tcha dian\t1\ninvalid"] {
+            json["chineseLearnedWords"] = Data(invalid.utf8).base64EncodedString()
+            let archive = try JSONSerialization.data(withJSONObject: json)
+            XCTAssertThrowsError(try restore(archive, to: target))
+            XCTAssertNil(target.defaults.object(forKey: "vime.heightFactor"))
+            XCTAssertTrue(target.learning.chinese.pendingFiles().isEmpty)
+        }
+    }
+
+    func testBackupWhileResetPendingOnlyIncludesRetainedWords() throws {
+        let source = device("source"), target = device("target")
+        let words = source.learning.chinese
+        _ = try words.restoreBackup(Data("茶点\tcha dian\t3\tvime-learned\n茶店\tcha dian\t1\n".utf8))
+        XCTAssertTrue(words.applyPending())
+        try words.clearLearned(requests: KeyboardLearningResetRequests(defaults: source.defaults))
+        XCTAssertEqual(try restore(make(source), to: target).learnedRecords, 1)
+        XCTAssertEqual(try target.learning.chinese.words().map(\.text), ["茶店"])
+    }
+
+    func testWordsTheRestoreSkipsDoNotRejectTheBackup() throws {
+        let source = device("source"), target = device("target")
+        source.defaults.set(1.13, forKey: "vime.heightFactor")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: make(source)) as? [String: Any])
+        let long = String(repeating: "茶", count: 70) + "\t" + Array(repeating: "cha", count: 70).joined(separator: " ")
+        json["chineseLearnedWords"] = Data("# Rime user dictionary export\n\(long)\t2\n奇怪\tq1\t1\n茶点\tcha dian\t2\n".utf8)
+            .base64EncodedString()
+        XCTAssertEqual(try restore(JSONSerialization.data(withJSONObject: json), to: target).learnedRecords, 1)
+        XCTAssertEqual(target.defaults.double(forKey: "vime.heightFactor"), 1.13)
+        XCTAssertEqual(try target.learning.chinese.words().map(\.text), ["茶点"])
+    }
+
+    func testLongLearningRecordIsNotSubjectToShortcutLimit() throws {
+        let source = device("source"), target = device("target")
+        let reading = Array(repeating: "cha", count: 17).joined(separator: " ")
+        XCTAssertNil(ChineseUserDictionaryStore.syllables(reading))
+        let text = String(repeating: "茶", count: 17)
+        _ = try source.learning.chinese.restoreBackup(Data("\(text)\t\(reading)\t3\tvime-learned\n".utf8))
+        XCTAssertEqual(try restore(make(source), to: target).learnedRecords, 1)
+        XCTAssertEqual(try target.learning.chinese.words().first?.text, text)
+    }
+}

@@ -13,6 +13,7 @@
 namespace rime {
 
 int TsvReader::operator()(Sink* sink) {
+  read_complete_ = false;
   if (!sink)
     return 0;
   LOG(INFO) << "reading tsv file: " << file_path_;
@@ -52,6 +53,7 @@ int TsvReader::operator()(Sink* sink) {
     }
     ++num_entries;
   }
+  read_complete_ = fin.eof() && !fin.bad();
   fin.close();
   return num_entries;
 }

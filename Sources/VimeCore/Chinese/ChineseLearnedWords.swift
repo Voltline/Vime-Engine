@@ -77,7 +77,11 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// Tests merge in `betweenReads`, after the first read and before the second.
     func words(resetPending: Bool = false, betweenReads: () throws -> Void) throws -> [ChineseLearnedWord] {
         releaseHeldFiles()
-        let waiting = pendingFiles().compactMap { try? String(contentsOf: $0, encoding: .utf8) }
+        let waiting = try checkedPendingFiles().compactMap { file -> String? in
+            do { return try String(contentsOf: file, encoding: .utf8) }
+            // The keyboard may just have merged this batch into the database.
+            catch CocoaError.fileReadNoSuchFile { return nil }
+        }
         try betweenReads()
         var words: [String: ChineseLearnedWord] = [:]
         let files = FileManager.default
@@ -215,14 +219,26 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
 
     /// Learned words in Rime's text export, for a settings backup; nil when none.
     public func backupData() throws -> Data? {
-        let words = try words()
+        let words = try words(resetPending: isResetPending(.init(defaults: defaults)))
         return words.isEmpty ? nil : Data(("# Rime user dictionary export\n" + words.map {
             "\($0.text)\t\($0.pinyin)\t\($0.commits)" + ($0.wasLearned ? "\tvime-learned" : "") + "\n"
         }.joined()).utf8)
     }
 
     /// Whether a backup's text can be read; checks without changing anything.
-    public static func isReadableBackup(_ data: Data) -> Bool { String(data: data, encoding: .utf8) != nil }
+    /// Only the layout of each line is checked: a truncated or damaged file
+    /// stops here, while words the restore would skip (too long, an unusual
+    /// code) do not reject a backup this or an earlier version exported.
+    public static func isReadableBackup(_ data: Data) -> Bool {
+        guard let text = String(data: data, encoding: .utf8) else { return false }
+        return text.split(whereSeparator: \.isNewline).allSatisfy { line in
+            if line.hasPrefix("#") { return true }
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            return (fields.count == 3 || (fields.count == 4 && fields[3] == "vime-learned"))
+                && !fields[0].trimmingCharacters(in: .whitespaces).isEmpty
+                && Int(fields[2].trimmingCharacters(in: .whitespaces)) != nil
+        }
+    }
 
     /// Leaves a backup's words for the keyboard, which merges them when it
     /// next starts Rime: each word keeps the higher of the two counts. The
@@ -230,7 +246,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     @discardableResult
     public func restoreBackup(_ data: Data) throws -> Int {
         guard let text = String(data: data, encoding: .utf8) else { throw Failure.invalidFile }
-        let known = (try? words()).map { Set($0.map(\.id)) } ?? []
+        let known = Set(try words(resetPending: isResetPending(.init(defaults: defaults))).map(\.id))
         return try importText(text, restoring: true, known: known).added
     }
 
@@ -241,7 +257,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
         for line in text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            guard let word = Self.word(line, checkingPinyin: true), word.commits > 0, word.text.count <= 64,
+            guard let word = Self.word(line, checkingPinyin: true, restoring: restoring), word.commits > 0, word.text.count <= 64,
                   LearningExclusionPolicy.allowsLearning(word.text, active: active)
             else { skipped += 1; continue }
             lines += word.text + "\t" + word.pinyin + "\t" + String(min(word.commits, 1000))
@@ -293,7 +309,13 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     public var hasStoredRecords: Bool { FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty }
 
     func pendingFiles() -> [URL] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path)) ?? []
+        (try? checkedPendingFiles()) ?? []
+    }
+
+    func checkedPendingFiles() throws -> [URL] {
+        let names: [String]
+        do { names = try FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path) }
+        catch CocoaError.fileReadNoSuchFile { return [] }
         return names.filter { $0.hasSuffix(".txt") }.sorted().map { pendingDirectory.appendingPathComponent($0) }
     }
 
@@ -307,11 +329,14 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     @discardableResult
     func applyPending(_ files: [URL]? = nil, shouldStop: () -> Bool = { false }) -> Bool {
         try? FileManager.default.createDirectory(at: userDirectory, withIntermediateDirectories: true)
-        for file in files ?? pendingFiles() {
+        guard let batches = files ?? (try? checkedPendingFiles()) else { return false }
+        for file in batches {
+            // Keep later deletions behind any failed insertion, even on retry.
             if shouldStop() { return false }
-            if vime_rime_userdb_restore(database.path, Self.dictionary, file.path) >= 0 {
-                try? FileManager.default.removeItem(at: file)
-            }
+            guard vime_rime_userdb_restore(database.path, Self.dictionary, file.path) >= 0 else { return false }
+            do { try FileManager.default.removeItem(at: file) }
+            catch CocoaError.fileNoSuchFile { continue }
+            catch { return false }
         }
         return true
     }
@@ -326,12 +351,12 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     /// Rime's own lines keep the code as it is; imported ones must spell syllables.
-    private static func word(_ line: Substring, checkingPinyin: Bool = false) -> ChineseLearnedWord? {
+    private static func word(_ line: Substring, checkingPinyin: Bool = false, restoring: Bool = false) -> ChineseLearnedWord? {
         let columns = line.split(separator: "\t", omittingEmptySubsequences: false)
         guard columns.count >= 2 else { return nil }
         let text = columns[0].trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty, !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              let syllables = checkingPinyin ? ChineseUserDictionaryStore.syllables(String(columns[1]))
+              let syllables = checkingPinyin ? ChineseUserDictionaryStore.syllables(String(columns[1]), maximum: restoring ? 64 : 16)
                 : columns[1].split(separator: " ").map(String.init),
               !syllables.isEmpty else { return nil }
         let commits = columns.count >= 3 ? Int(columns[2].trimmingCharacters(in: .whitespaces)) ?? 1 : 1

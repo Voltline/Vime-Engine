@@ -299,7 +299,7 @@ public final class JapaneseCandidateWorker {
             let engine = cachedEngine ?? JapaneseCandidateEngine(memoryDirectoryURL: memoryDirectoryURL, learningEnabled: permitsLearning)
             cachedEngine = engine
             if let resetRequests {
-                let forgets = resetRequests.japaneseForgets
+                let forgets = Array(resetRequests.japaneseForgets.prefix(KeyboardLearningResetRequests.forgetBatchSize))
                 if !forgets.isEmpty { engine.forgetLearned(forgets); resetRequests.removeJapaneseForgets(forgets) }
             }
             return engine

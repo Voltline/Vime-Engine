@@ -845,7 +845,7 @@ static int32_t importWords(const char *database, const char *name, const char *t
             if (restore) {
                 BackupImporter importer(&db);
                 count = reader >> importer;
-                if (importer.failed) count = -1;
+                if (importer.failed || !reader.read_complete()) count = -1;
             } else {
                 rime::UserDbImporter importer(&db);
                 count = reader >> importer;

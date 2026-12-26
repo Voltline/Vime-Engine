@@ -31,18 +31,24 @@ public nonisolated struct KeyboardLearningResetRequests: @unchecked Sendable {
     /// them from Vime's preferences at once; azooKey's own memory lives in the
     /// keyboard, which forgets them there the next time it converts.
     static let japaneseForgetsKey = "vime.japaneseLearning.forgets"
-    static let maximumQueuedForgets = 512
+    static let forgetBatchSize = 512
     var japaneseForgets: [[String]] {
         (defaults.array(forKey: Self.japaneseForgetsKey) as? [[String]] ?? []).filter { $0.count == 2 }
     }
     public func queueJapaneseForgets(_ pairs: [(reading: String, surface: String)]) {
         var queued = japaneseForgets
-        for pair in pairs where !queued.contains([pair.reading, pair.surface]) { queued.append([pair.reading, pair.surface]) }
-        defaults.set(Array(queued.suffix(Self.maximumQueuedForgets)), forKey: Self.japaneseForgetsKey)
+        var seen = Set(queued)
+        for pair in pairs {
+            let entry = [pair.reading, pair.surface]
+            if seen.insert(entry).inserted { queued.append(entry) }
+        }
+        // Bound conversion work per turn, never discard unacknowledged requests.
+        defaults.set(queued, forKey: Self.japaneseForgetsKey)
     }
     /// Removes only what was carried out, so a word queued meanwhile stays.
     func removeJapaneseForgets(_ applied: [[String]]) {
-        let remaining = japaneseForgets.filter { !applied.contains($0) }
+        let done = Set(applied)
+        let remaining = japaneseForgets.filter { !done.contains($0) }
         if remaining.isEmpty { defaults.removeObject(forKey: Self.japaneseForgetsKey) }
         else { defaults.set(remaining, forKey: Self.japaneseForgetsKey) }
     }
