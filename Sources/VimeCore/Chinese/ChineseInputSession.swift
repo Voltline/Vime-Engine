@@ -2006,6 +2006,21 @@ public final class ChineseInputSession: KeyboardInputSession {
         return true
     }
 
+    /// The first-place filter for a round of 26-key full pinyin or
+    /// abbreviations; nil where it does not apply (mixed pinyin, a learned
+    /// word leads, nine-key, keyed layouts, an edited or partly chosen input).
+    private func firstPlaceFilter(_ round: Round) -> ChineseFirstPlaceFilter? {
+        guard EvalKnobs.value("zh.firstPlaceFilter", default: 1) != 0, round.learnedLead == nil,
+              let features = spellingFeatures else { return nil }
+        let style: ChineseFirstPlaceFilter.Style
+        switch features.form {
+        case .full: style = .full
+        case .initials: style = .abbreviated
+        case .mixed: return nil
+        }
+        return .init(candidates: round.candidates, style: style, keys: features.keyCount, context: round.context.count)
+    }
+
     /// A round's display order and readings, with the model's `scores`
     /// (for Rime's slots, then the readings) or without them.
     private func arrange(_ round: Round, scores: [Double]?)
@@ -2044,14 +2059,15 @@ public final class ChineseInputSession: KeyboardInputSession {
             )
             if let bonus = eval.bonuses[index] { temporalBonuses[index] = bonus }
         }
+        let filter = firstPlaceFilter(round)
         var order = rimeScores.map {
             ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run, slots: round.slots, scores: $0,
-                                          kept: round.kept, personal: personal, temporal: temporalBonuses)
+                                          kept: round.kept, personal: personal, temporal: temporalBonuses, filter: filter)
         } ?? round.rimeOrder
         if !temporalBonuses.isEmpty, let rimeScores, let newLead = order.first {
             let baseOrder = ChineseCandidateRanking.order(count: round.candidates.count, sentences: round.run,
                                                           slots: round.slots, scores: rimeScores,
-                                                          kept: round.kept, personal: personal)
+                                                          kept: round.kept, personal: personal, filter: filter)
             if baseOrder.first != newLead {
                 temporalLeadIndex = newLead
             }

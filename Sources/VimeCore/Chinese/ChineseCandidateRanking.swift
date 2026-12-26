@@ -272,7 +272,7 @@ nonisolated enum ChineseCandidateRanking {
     /// probability) to the model's score.
     static func order(count: Int, sentences run: Range<Int>, slots: Slots, scores: [Double],
                       kept: [Int: Double] = [:], personal: [Int: Double] = [:],
-                      temporal: [Int: Double] = [:]) -> [Int] {
+                      temporal: [Int: Double] = [:], filter: ChineseFirstPlaceFilter? = nil) -> [Int] {
         guard slots.count == scores.count, slots.canReorder, scores.allSatisfy(\.isFinite) else {
             return order(count: count, sentences: run)
         }
@@ -294,11 +294,15 @@ nonisolated enum ChineseCandidateRanking {
         // rest of an expanded menu to rediscover their display positions.
         var places: [Int] = []
         var entries: [(index: Int, score: Double)] = []
+        var competitors: [ChineseFirstPlaceFilter.Entry] = []
+        let temporalApplies = !temporal.isEmpty && !slots.abbreviated && slots.sentences.isEmpty
         let penalty = slots.placeCost
         var plainPlace = 0
         func append(_ index: Int, at place: Int, scoreIndex: Int) {
             let initial = slots.initials.contains(index)
             let cost = initial ? initialsCost : penalty * Double(plainPlace)
+            competitors.append(.init(index: index, score: scores[scoreIndex], personal: personal[index] ?? 0,
+                                     place: plainPlace, initial: initial, temporal: temporal[index] ?? 0))
             if !initial { plainPlace += 1 }
             places.append(place)
             let bonus = temporal.isEmpty || initial || slots.abbreviated || !slots.sentences.isEmpty || (personal[index] ?? 0) < 0
@@ -313,6 +317,13 @@ nonisolated enum ChineseCandidateRanking {
         }
         // Swift's stable sort preserves the original display order on ties.
         entries.sort { $0.score > $1.score }
+        if let filter, slots.sentences.count <= 1, places.first == 0,
+           let lead = filter.first(of: competitors, placeCost: penalty, initialsCost: initialsCost,
+                                   temporalApplies: { temporalApplies && !$0.initial && $0.personal >= 0 },
+                                   abbreviated: slots.abbreviated, afterText: slots.afterText),
+           let at = entries.firstIndex(where: { $0.index == lead }), at > 0 {
+            entries.insert(entries.remove(at: at), at: 0)
+        }
         for (place, entry) in zip(places, entries) { order[place] = entry.index }
         return order
     }
