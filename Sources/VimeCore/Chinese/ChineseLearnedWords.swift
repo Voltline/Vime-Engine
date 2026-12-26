@@ -226,15 +226,17 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     /// Whether a backup's text can be read; checks without changing anything.
+    /// Only the layout of each line is checked: a truncated or damaged file
+    /// stops here, while words the restore would skip (too long, an unusual
+    /// code) do not reject a backup this or an earlier version exported.
     public static func isReadableBackup(_ data: Data) -> Bool {
         guard let text = String(data: data, encoding: .utf8) else { return false }
         return text.split(whereSeparator: \.isNewline).allSatisfy { line in
             if line.hasPrefix("#") { return true }
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count == 3 || (fields.count == 4 && fields[3] == "vime-learned"),
-                  let count = Int(fields[2]), count > 0, let entry = word(line, checkingPinyin: true, restoring: true)
-            else { return false }
-            return entry.text.count <= 64
+            return (fields.count == 3 || (fields.count == 4 && fields[3] == "vime-learned"))
+                && !fields[0].trimmingCharacters(in: .whitespaces).isEmpty
+                && Int(fields[2].trimmingCharacters(in: .whitespaces)) != nil
         }
     }
 

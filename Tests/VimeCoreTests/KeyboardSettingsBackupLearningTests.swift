@@ -186,6 +186,18 @@ extension KeyboardSettingsBackupLearningTests {
         XCTAssertEqual(try target.learning.chinese.words().map(\.text), ["茶店"])
     }
 
+    func testWordsTheRestoreSkipsDoNotRejectTheBackup() throws {
+        let source = device("source"), target = device("target")
+        source.defaults.set(1.13, forKey: "vime.heightFactor")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: make(source)) as? [String: Any])
+        let long = String(repeating: "茶", count: 70) + "\t" + Array(repeating: "cha", count: 70).joined(separator: " ")
+        json["chineseLearnedWords"] = Data("# Rime user dictionary export\n\(long)\t2\n奇怪\tq1\t1\n茶点\tcha dian\t2\n".utf8)
+            .base64EncodedString()
+        XCTAssertEqual(try restore(JSONSerialization.data(withJSONObject: json), to: target).learnedRecords, 1)
+        XCTAssertEqual(target.defaults.double(forKey: "vime.heightFactor"), 1.13)
+        XCTAssertEqual(try target.learning.chinese.words().map(\.text), ["茶点"])
+    }
+
     func testLongLearningRecordIsNotSubjectToShortcutLimit() throws {
         let source = device("source"), target = device("target")
         let reading = Array(repeating: "cha", count: 17).joined(separator: " ")
