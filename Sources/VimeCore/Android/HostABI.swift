@@ -123,6 +123,7 @@ private func control(_ command: String, _ number: Int, _ argument: String) -> St
         case "contraction": host.contraction(argument)
         case "calculation": host.calculation(argument)
         case "glide": host.glide(argument)
+        case "glidePinyin": host.glidePinyin(argument)
         default: "{}"
         }
     }

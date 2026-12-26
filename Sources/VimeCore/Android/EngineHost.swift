@@ -370,6 +370,10 @@ public final class EngineHost {
         // The strip still shows the previous input's list: keep its look, refuse its taps.
         if !session.candidatesAreCurrent { value["stale"] = true }
         if !session.correctedLeadingSyllables.isEmpty { value["correctedSyllables"] = session.correctedLeadingSyllables.sorted() }
+        // Whether letter keys take a pinyin glide now (glidePinyin), and whether one is still being decoded.
+        let chinese = session as? ChineseInputSession
+        value["pinyinGlide"] = chineseLayout == .fullPinyin && chinese?.acceptsPinyinGlide == true
+        if chinese?.hasPendingGlide == true { value["glidePending"] = true }
         guard let data = try? JSONSerialization.data(withJSONObject: value),
               let text = String(data: data, encoding: .utf8) else { return "{}" }
         return text
@@ -422,6 +426,8 @@ extension EngineHost {
         // GlideLexicon builds the word buckets lazily under a lock. Avoid
         // parsing the entire dictionary on the first English keypress.
         DispatchQueue.global(qos: .utility).async { _ = EngineHost.englishKeys.count }
+        // The pinyin glide list too, so the first gesture does not load it on the main thread.
+        DispatchQueue.global(qos: .utility).async { _ = EngineHost.pinyinGlideLexicon.count }
         JapaneseCandidateWorker.LanguageModelStorage.testBundle = resourceBundle
         let zhModel = resources.appendingPathComponent("TinyChineseV2KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
         let jaModel = resources.appendingPathComponent("TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
