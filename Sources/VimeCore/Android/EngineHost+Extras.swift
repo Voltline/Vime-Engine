@@ -72,23 +72,44 @@ extension EngineHost {
         }
     }
 
-    /// `{"keys": {"a": [x, y], ..}, "size": [w, h], "points": [[x, y], ..]}`
-    /// → `{"words": [..]}`, best first: GlideTypingClassifier on the letter
-    /// keys' centres, as KeyboardView.finishGlide.
-    public func glide(_ json: String) -> String {
+    /// The full-pinyin spellings, from the same resource folder.
+    nonisolated static let pinyinGlideLexicon = GlideLexicon(bundle: .keyboardResources, resource: "PinyinGlideLexicon")
+
+    /// `{"keys": {"a": [x, y], ..}, "size": [w, h], "points": [[x, y], ..]}`:
+    /// the letter keys' centres and the finger's path, in one coordinate space.
+    static func glideInput(_ json: String) -> (layout: GlideTypingClassifier.Layout, path: [CGPoint])? {
         guard let data = json.data(using: .utf8),
               let input = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let keys = input["keys"] as? [String: [Any]], let size = input["size"] as? [Any], size.count == 2,
-              let points = input["points"] as? [[Any]] else { return Self.json(["words": []]) }
+              let points = input["points"] as? [[Any]] else { return nil }
         var centers: [Character: CGPoint] = [:]
         for (letter, point) in keys where point.count == 2 {
             if let character = letter.lowercased().first { centers[character] = CGPoint(x: Self.number(point[0]), y: Self.number(point[1])) }
         }
-        guard centers.count >= 26 else { return Self.json(["words": []]) }
+        guard centers.count >= 26 else { return nil }
         let layout = GlideTypingClassifier.Layout(centers: centers, keySize: CGSize(width: Self.number(size[0]), height: Self.number(size[1])))
-        let path = points.compactMap { $0.count == 2 ? CGPoint(x: Self.number($0[0]), y: Self.number($0[1])) : nil }
+        return (layout, points.compactMap { $0.count == 2 ? CGPoint(x: Self.number($0[0]), y: Self.number($0[1])) : nil })
+    }
+
+    /// The `glideInput` JSON → `{"words": [..]}`, best first:
+    /// GlideTypingClassifier on the letter keys' centres, as KeyboardView.finishGlide.
+    public func glide(_ json: String) -> String {
+        guard let (layout, path) = Self.glideInput(json) else { return Self.json(["words": []]) }
         let words = GlideTypingClassifier(layout: layout, lexicon: Self.glideLexicon).candidates(for: path, limit: 5).map(\.text)
         return Self.json(["words": words])
+    }
+
+    /// The `glideInput` JSON on 26-key full pinyin → the state. The word is
+    /// decoded in the background and arrives through `onUpdate`, like a late
+    /// candidate list; Delete undoes it and Space confirms, through the usual
+    /// `backspace` and `space`. Where the state's `pinyinGlide` is false the
+    /// gesture is ignored.
+    public func glidePinyin(_ json: String) -> String {
+        if let (layout, path) = Self.glideInput(json), chineseLayout == .fullPinyin,
+           let chinese = session as? ChineseInputSession, chinese.acceptsPinyinGlide {
+            chinese.glidePinyin(path, layout: layout, lexicon: Self.pinyinGlideLexicon)
+        }
+        return state([])
     }
 
     // MARK: User dictionaries (Vime/Settings/*UserDictionaryView)
