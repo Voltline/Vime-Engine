@@ -37,6 +37,7 @@ public nonisolated final class JapaneseUserDictionaryStore {
     static let revisionKey = "vime.userDictionaryRevision"
     private let defaults: UserDefaults
     private let url: URL
+    private var file = UserDictionaryFile()
     private var revision: String?
     private enum Snapshot { case empty, current, fallback }
     private var snapshot = Snapshot.empty
@@ -77,12 +78,7 @@ public nonisolated final class JapaneseUserDictionaryStore {
 
     private func entries(at current: String?) throws -> [JapaneseUserDictionaryEntry] {
         if snapshot == .current && current == revision { return cached }
-        let values: [JapaneseUserDictionaryEntry]
-        if FileManager.default.fileExists(atPath: url.path) {
-            let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-            let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
-            values = try Self.decode(data)
-        } else { values = [] }
+        let values = try file.read(url, limit: Self.maximumBytes, decode: Self.decode)
         cached = values; cachedNative = nil; revision = current; snapshot = .current
         return values
     }
@@ -130,8 +126,12 @@ public nonisolated final class JapaneseUserDictionaryStore {
         let values = try Self.validated(values)
         let data = try JSONEncoder().encode(Archive(entries: values))
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        do { try file.save(data, to: url, limit: Self.maximumBytes) }
+        catch {
+            // A retry must read the winner even before its defaults notification arrives.
+            snapshot = .empty
+            throw error
+        }
         let token = UUID().uuidString
         defaults.set(token, forKey: Self.revisionKey)
         cached = values; cachedNative = nil; revision = token; snapshot = .current

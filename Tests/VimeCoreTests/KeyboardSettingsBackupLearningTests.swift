@@ -385,3 +385,68 @@ extension KeyboardSettingsBackupLearningTests {
         XCTAssertNoThrow(try restore(backup, to: destination))
     }
 }
+
+extension KeyboardSettingsBackupLearningTests {
+    func testConcurrentFirstWritesCannotLoseShortcutEntries() throws {
+        let d = device("simultaneous")
+        let directory = root.appendingPathComponent("simultaneous")
+        let cn = ChineseUserDictionaryStore(directory: directory, defaults: d.defaults)
+        let jp = JapaneseUserDictionaryStore(directory: directory, defaults: d.defaults)
+        let oldCN = try cn.entries(), oldJP = try jp.entries()
+        try d.chinese.save([.init(pinyin: "cha", text: "茶")])
+        try d.japanese.save([.init(reading: "ちゃ", surface: "茶")])
+        XCTAssertThrowsError(try cn.save(oldCN + [.init(pinyin: "shui", text: "水")]))
+        XCTAssertThrowsError(try jp.save(oldJP + [.init(reading: "みず", surface: "水")]))
+        XCTAssertEqual(try cn.entries().map(\.text), ["茶"])
+        XCTAssertEqual(try jp.entries().map(\.surface), ["茶"])
+    }
+
+    func testImportPreparedBeforeAnotherSaveCannotOverwriteItEvenWithoutDefaultsNotification() throws {
+        let d = device("prepared")
+        let directory = root.appendingPathComponent("prepared")
+        let independent = device("separate").defaults
+        let cn = ChineseUserDictionaryStore(directory: directory, defaults: independent)
+        let jp = JapaneseUserDictionaryStore(directory: directory, defaults: independent)
+        try d.chinese.save([.init(pinyin: "cha", text: "茶")])
+        try d.japanese.save([.init(reading: "ちゃ", surface: "茶")])
+        let incomingCN = try cn.prepareImport(Data("水\tshui\n".utf8))
+        let incomingJP = try jp.prepareImport(Data("みず\t水\n".utf8))
+        try d.chinese.save([.init(pinyin: "guo", text: "果")])
+        try d.japanese.save([.init(reading: "はな", surface: "花")])
+        XCTAssertThrowsError(try cn.save(incomingCN.merged))
+        XCTAssertThrowsError(try jp.save(incomingJP.merged))
+        XCTAssertEqual(try cn.importFile(Data("水\tshui\n".utf8)).added, 1)
+        XCTAssertEqual(try jp.importFile(Data("みず\t水\n".utf8)).added, 1)
+        XCTAssertEqual(try cn.entries().map(\.text), ["果", "水"])
+        XCTAssertEqual(try jp.entries().map(\.surface), ["花", "水"])
+    }
+
+    func testDeletionBetweenReadAndSaveCannotResurrectWords() throws {
+        let d = device("deleted")
+        try d.chinese.save([.init(pinyin: "cha", text: "茶")])
+        let old = try d.chinese.entries()
+        let url = root.appendingPathComponent("deleted/ChineseUserDictionary.json")
+        try FileManager.default.removeItem(at: url)
+        XCTAssertThrowsError(try d.chinese.save(old))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertTrue(try d.chinese.entries().isEmpty)
+    }
+}
+
+extension KeyboardSettingsBackupLearningTests {
+    func testFailedDictionaryReadCannotTurnIntoReplacementOnSave() throws {
+        let d = device("unreadable")
+        try d.chinese.save([.init(pinyin: "cha", text: "茶")])
+        let file = root.appendingPathComponent("unreadable/ChineseUserDictionary.json")
+        let original = try Data(contentsOf: file)
+        let truncated = Data(original.dropLast())
+        try truncated.write(to: file)
+        d.defaults.set("damaged", forKey: ChineseUserDictionaryStore.revisionKey)
+        XCTAssertThrowsError(try d.chinese.entries())
+        XCTAssertThrowsError(try d.chinese.save([]))
+        XCTAssertEqual(try Data(contentsOf: file), truncated)
+        try original.write(to: file)
+        XCTAssertEqual(try d.chinese.entries().count, 1)
+        XCTAssertNoThrow(try d.chinese.save([]))
+    }
+}

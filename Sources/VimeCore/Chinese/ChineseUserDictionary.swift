@@ -45,6 +45,7 @@ public nonisolated final class ChineseUserDictionaryStore {
     static let revisionKey = "vime.chineseUserDictionaryRevision"
     private let defaults: UserDefaults
     private let url: URL
+    private var file = UserDictionaryFile()
     private var revision: String?
     private enum Snapshot { case empty, current, fallback }
     private var snapshot = Snapshot.empty
@@ -78,11 +79,7 @@ public nonisolated final class ChineseUserDictionaryStore {
 
     private func entries(at current: String?) throws -> [ChineseUserPhrase] {
         if snapshot == .current && current == revision { return cached }
-        let values: [ChineseUserPhrase]
-        if FileManager.default.fileExists(atPath: url.path) {
-            let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-            values = try Self.decode(try handle.read(upToCount: Self.maximumBytes + 1) ?? Data())
-        } else { values = [] }
+        let values = try file.read(url, limit: Self.maximumBytes, decode: Self.decode)
         remember(values, revision: current)
         return values
     }
@@ -188,8 +185,12 @@ public nonisolated final class ChineseUserDictionaryStore {
         let values = try Self.validated(values)
         let data = try JSONEncoder().encode(Archive(entries: values))
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        do { try file.save(data, to: url, limit: Self.maximumBytes) }
+        catch {
+            // A retry must read the winner even before its defaults notification arrives.
+            snapshot = .empty
+            throw error
+        }
         let token = UUID().uuidString
         defaults.set(token, forKey: Self.revisionKey)
         remember(values, revision: token)
