@@ -60,3 +60,70 @@ extension LearningStateDefaultsTests {
         XCTAssertEqual(requests.japaneseForgets, [["おちゃ", "茶" + String(size)]])
     }
 }
+
+extension LearningStateDefaultsTests {
+    private func fixture() throws -> (URL, String) {
+        let suite = UUID().uuidString
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock {
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try FileManager.default.removeItem(at: folder)
+        }
+        return (folder.appendingPathComponent("state.plist"), suite)
+    }
+
+    func testRepeatedDamageDoesNotReplaceEarlierRecoveryCopy() throws {
+        let (file, suite) = try fixture()
+        let previous = file.appendingPathExtension("damaged")
+        try Data([1]).write(to: previous)
+        try Data([2]).write(to: file)
+        let state = try XCTUnwrap(LearningStateDefaults(suiteName: suite, file: file))
+        state.set("new", forKey: "m8.active.reset")
+        XCTAssertTrue(state.synchronize())
+        XCTAssertEqual(try Data(contentsOf: previous), Data([1]))
+        let siblings = try FileManager.default.contentsOfDirectory(at: file.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        let extra = try XCTUnwrap(siblings.first { $0.lastPathComponent.hasPrefix("state.plist.damaged.") })
+        XCTAssertEqual(try Data(contentsOf: extra), Data([2]))
+    }
+
+    func testSynchronizeWaitsForLearningFileAndCreatesParent() throws {
+        let (root, suite) = try fixture()
+        let file = root.appendingPathComponent("nested/state.plist")
+        let store = try XCTUnwrap(LearningStateDefaults(suiteName: suite, file: file))
+        for i in 0..<20 {
+            let key = "vime.chineseLearningReset.request"
+            store.set(String(i), forKey: key)
+            XCTAssertTrue(store.synchronize())
+            XCTAssertEqual(LearningStateDefaults(suiteName: suite, file: file)?.string(forKey: key), String(i))
+        }
+    }
+
+    func testWriteFailureIsReportedAndCanBeRetried() throws {
+        let (parent, suite) = try fixture()
+        let file = parent.appendingPathComponent("state.plist")
+        try Data([7]).write(to: parent)
+        let store = try XCTUnwrap(LearningStateDefaults(suiteName: suite, file: file))
+        store.set("tea", forKey: "m8.active.reset")
+        XCTAssertFalse(store.synchronize())
+        XCTAssertEqual(try Data(contentsOf: parent), Data([7]))
+        try FileManager.default.removeItem(at: parent)
+        XCTAssertTrue(store.synchronize())
+        XCTAssertEqual(LearningStateDefaults(suiteName: suite, file: file)?.string(forKey: "m8.active.reset"), "tea")
+    }
+
+    func testMutablePayloadAndInvalidObjectCannotAlterOtherRecords() throws {
+        let (file, suite) = try fixture()
+        let store = try XCTUnwrap(LearningStateDefaults(suiteName: suite, file: file))
+        let data = NSMutableData(data: Data([1]))
+        store.set(data, forKey: "m8.active.forms.v1")
+        data.append(Data([2]))
+        store.set(NSObject(), forKey: "m8.invalid")
+        store.set("tea", forKey: "m8.active.reset")
+        XCTAssertTrue(store.synchronize())
+        let reopened = try XCTUnwrap(LearningStateDefaults(suiteName: suite, file: file))
+        XCTAssertEqual(reopened.data(forKey: "m8.active.forms.v1"), Data([1]))
+        XCTAssertEqual(reopened.string(forKey: "m8.active.reset"), "tea")
+        XCTAssertNil(reopened.object(forKey: "m8.invalid"))
+    }
+}
