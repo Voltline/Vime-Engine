@@ -224,4 +224,44 @@ final class CoreMLCompileCacheTests: XCTestCase {
         return info.ri_logical_writes
     }
 }
+
+extension CoreMLCompileCacheTests {
+    func testIncompleteKeptCopiesFallBackWithoutChangingBundledWeights() throws {
+        let fm = FileManager.default
+        let source = try fakeModel(in: "Install")
+        let models = caches.appendingPathComponent("models")
+        for i in 0..<4 {
+            func load() -> URL {
+                CoreMLCompileCache.stableModelURL(bundled: source, digest: "model-\(i)", root: models)
+            }
+            let kept = load()
+            XCTAssertNotEqual(kept, source)
+            guard kept != source else { return }
+            let weights = kept.appendingPathComponent("weights/weight.bin")
+            switch i {
+            case 0: try fm.removeItem(at: weights)
+            case 1: try Data([9]).write(to: weights)
+            case 2:
+                try fm.removeItem(at: kept)
+                try Data([1]).write(to: kept)
+            default:
+                try fm.removeItem(at: weights)
+                try fm.createDirectory(at: weights, withIntermediateDirectories: false)
+            }
+            XCTAssertEqual(load(), source)
+            XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("weights/weight.bin")), Data(repeating: 7, count: 64))
+        }
+    }
+
+    func testExcessCountWaitsForFreshCompile() throws {
+        defaults.set("same", forKey: CoreMLCompileCache.markerKey)
+        for i in 0...CoreMLCompileCache.maximumCompiledBundles { try bundle("F\(i).bundle", age: 3600) }
+        let active = try bundle("F.tmp.1.bundle", age: 1)
+        CoreMLCompileCache.prune(caches: caches, owner: "same", defaults: defaults)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: active.path))
+        CoreMLCompileCache.prune(caches: caches, owner: "same", defaults: defaults,
+                                 now: Date().addingTimeInterval(CoreMLCompileCache.abandonedAge + 30))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+}
 #endif
