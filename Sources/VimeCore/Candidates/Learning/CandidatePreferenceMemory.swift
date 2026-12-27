@@ -658,6 +658,12 @@ public nonisolated final class CandidatePreferenceMemory {
     /// the data is not a preference archive. Reads without changing anything.
     public func backupEntryCount(_ data: Data) -> Int? { backupEntries(data)?.count }
 
+    func backupConflictsWithForgets(_ data: Data, queued: [[String]]) -> Bool {
+        guard !queued.isEmpty, let restored = backupEntries(data) else { return false }
+        let pending = Set(queued)
+        return restored.contains { pending.contains([$0.reading, $0.surface]) }
+    }
+
     private func backupEntries(_ data: Data) -> [Entry]? {
         guard data.count <= Policy.maximumFileBytes,
               let archive = try? JSONDecoder().decode(Archive.self, from: data), archive.version == 2 else { return nil }

@@ -147,8 +147,7 @@ public struct KeyboardPreferences {
             englishCompletion: englishCompletion, glideTyping: glideTyping, oneHanded: oneHanded, numberSymbols: numberSymbols, keyLayout: keyLayout,
             customKeyboard: activeCustomKeyboard, customKeyboardSwitches: availableCustomKeyboards,
             neuralRetryID: neuralRetryID,
-            learningResetID: [learningResetRequests.requestID, learningResetRequests.chinese.requestID]
-                .map { $0 ?? "" }.joined(separator: "|"),
+            learningResetID: learningResetRequests.chineseAndGlobalID,
             inputLanguage: inputLanguage, chineseInputEnabled: chineseInputEnabled, japaneseInputEnabled: japaneseInputEnabled,
             koreanInputEnabled: koreanInputEnabled,
             pinyinLookupInJapanese: pinyinLookupInJapanese, katakanaEnglish: katakanaEnglish, koreanEnglish: koreanEnglish, traditionalChinese: traditionalChinese,

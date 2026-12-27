@@ -317,3 +317,71 @@ extension KeyboardSettingsBackupLearningTests {
         XCTAssertEqual(ChineseUserDictionaryStore.syllables(String(repeating: "zhuang", count: 16))?.count, 16)
     }
 }
+
+extension KeyboardSettingsBackupLearningTests {
+    func testChineseOnlyResetCannotDeleteKoreanLearning() throws {
+        let d = device("languages")
+        let prefs = KeyboardPreferences(defaults: d.defaults)
+        let keyboard = d.learning.korean
+        keyboard.applyResetIfNeeded(resetID: prefs.snapshot.learningResetID)
+        _ = keyboard.record(word: "학교", exclusionsActive: false)
+        keyboard.flushSync()
+        prefs.learningResetRequests.chinese.request()
+        keyboard.applyResetIfNeeded(resetID: prefs.snapshot.learningResetID)
+        XCTAssertEqual(keyboard.frequency(of: "학교"), 1)
+        prefs.learningResetRequests.request()
+        keyboard.applyResetIfNeeded(resetID: prefs.snapshot.learningResetID)
+        XCTAssertEqual(keyboard.frequency(of: "학교"), 0)
+        keyboard.flushSync()
+    }
+
+    func testKoreanBackupSurvivesFirstKeyboardLoadWithAndWithoutPriorReset() throws {
+        let d = device("origin")
+        _ = d.learning.korean.record(word: "학교", exclusionsActive: false)
+        d.learning.korean.flushSync()
+        let data = try make(d)
+        for cleared in [false, true] {
+            let name = cleared ? "cleared" : "fresh"
+            let dest = device(name)
+            let preferences = KeyboardPreferences(defaults: dest.defaults)
+            if cleared { preferences.learningResetRequests.request() }
+            _ = try restore(data, to: dest)
+            let keyboard = KoreanPersonalLearningStore(directory: root.appendingPathComponent(name))
+            keyboard.applyResetIfNeeded(resetID: preferences.snapshot.learningResetID)
+            XCTAssertEqual(keyboard.frequency(of: "학교"), 1, name)
+            keyboard.flushSync()
+        }
+    }
+
+    func testPendingJapaneseResetDoesNotExportDeletedPreferencesOrAcceptDoomedRestore() throws {
+        let d = device("pending")
+        let preferences = try XCTUnwrap(d.learning.preferences)
+        preferences.record(reading: "チャ", surface: "茶")
+        preferences.flush()
+        let data = try make(d)
+        let requests = KeyboardLearningResetRequests(defaults: d.defaults)
+        requests.japanese.request()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let archive = try decoder.decode(KeyboardSettingsBackup.Archive.self, from: make(d))
+        XCTAssertNil(archive.candidatePreferences)
+        XCTAssertThrowsError(try restore(data, to: d))
+        requests.japanese.complete(try XCTUnwrap(requests.japanese.requestID))
+        XCTAssertNoThrow(try restore(data, to: d))
+    }
+}
+
+extension KeyboardSettingsBackupLearningTests {
+    func testQueuedJapaneseForgetBlocksOnlyOverlappingRestoreBeforeAnyWrites() throws {
+        let source = device("queued-source"), destination = device("queued-destination")
+        try learn(source)
+        let backup = try make(source)
+        let requests = KeyboardLearningResetRequests(defaults: destination.defaults)
+        requests.queueJapaneseForgets([("フンイキ", "雰囲気")])
+        XCTAssertThrowsError(try restore(backup, to: destination))
+        XCTAssertTrue(try destination.learning.chinese.words().isEmpty)
+        requests.removeJapaneseForgets(requests.japaneseForgets)
+        requests.queueJapaneseForgets([("チャ", "茶")])
+        XCTAssertNoThrow(try restore(backup, to: destination))
+    }
+}

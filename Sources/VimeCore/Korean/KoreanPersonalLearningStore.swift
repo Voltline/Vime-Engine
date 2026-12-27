@@ -108,10 +108,17 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         bigrams.removeAll(keepingCapacity: false)
     }
 
+    // Older keyboards passed and persisted the combined "global|Chinese" ID.
+    // Only the first component applies to Korean. Plain IDs remain valid.
+    private static func globalID(_ id: String?) -> String? {
+        guard let value = id?.prefix(while: { $0 != "|" }), !value.isEmpty else { return nil }
+        return String(value)
+    }
+
     /// Records a reset request ID without reading disk while Korean is unloaded.
     /// If Korean is already loaded, clears immediately; otherwise defers until first load.
     public func applyResetIfNeeded(resetID: String?) {
-        guard let resetID, !resetID.isEmpty else { return }
+        guard let resetID = Self.globalID(resetID) else { return }
         lock.lock()
         pendingResetID = resetID
         guard loaded else {
@@ -123,7 +130,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     }
 
     private func applyPendingResetLocked() {
-        guard let resetID = pendingResetID, !resetID.isEmpty, lastResetID != resetID else { return }
+        guard let resetID = pendingResetID, !resetID.isEmpty, Self.globalID(lastResetID) != resetID else { return }
         lastResetID = resetID
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
@@ -265,7 +272,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         (try? restoreChecked(data, now: now)) ?? 0
     }
 
-    func restoreChecked(_ data: Data, now: Date = Date()) throws -> Int {
+    func restoreChecked(_ data: Data, now: Date = Date(), destinationResetID: String? = nil) throws -> Int {
         guard let records = Self.backupRecords(data) else { throw CocoaError(.fileReadCorruptFile) }
         guard !records.words.isEmpty || !records.bigrams.isEmpty else { return 0 }
         reloadIfModified()
@@ -289,7 +296,10 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             let ts = now.timeIntervalSince1970
             if words.count > Self.maxWords { trimWordsLocked(now: ts, keeping: "") }
             if bigrams.count > Self.maxBigrams { trimBigramsLocked(now: ts, keeping: "") }
-            let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
+            // Restored records belong to the destination's current reset epoch.
+            // Publish it in memory only after the file is committed.
+            let restoredID = destinationResetID ?? lastResetID
+            let archive = Archive(resetID: restoredID, words: Array(words.values), bigrams: Array(bigrams.values))
             do {
                 try Self.persist(archive, to: url)
             } catch {
@@ -297,6 +307,8 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
                 bigrams = oldBigrams
                 throw error
             }
+            lastResetID = restoredID
+            if let destinationResetID { pendingResetID = Self.globalID(destinationResetID) }
             pendingFlushWork?.cancel()
             pendingFlushWork = nil
             dirty = false

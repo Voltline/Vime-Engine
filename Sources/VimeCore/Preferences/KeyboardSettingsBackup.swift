@@ -12,9 +12,11 @@ public nonisolated enum KeyboardSettingsBackup {
     public static let maximumBytes = 32 << 20
 
     enum Failure: LocalizedError {
-        case unreadable, newerVersion, tooLarge, incomplete(Error)
+        case unreadable, newerVersion, tooLarge, pendingJapaneseDeletion, incomplete(Error)
         var errorDescription: String? {
             switch self {
+            case .pendingJapaneseDeletion:
+                String(localized: "日语学习记录仍在等待删除。请先打开日语键盘输入一次，再重新恢复备份。")
             case .unreadable: String(localized: "无法读取这个文件。请选择 Vime 导出的设置备份。")
             case .tooLarge: String(localized: "备份超过 32 MB，无法导出。请分开导出词库和设置。")
             case .incomplete(let error): String(localized: "恢复未完成，部分记录可能已经合并。请保留备份，稍后重试。") + " " + error.localizedDescription
@@ -93,7 +95,9 @@ public nonisolated enum KeyboardSettingsBackup {
                               chineseDictionary: try chinese.entries().isEmpty ? nil : chinese.exportData())
         if let learning {
             archive.chineseLearnedWords = try learning.chinese.backupData()
-            archive.candidatePreferences = try learning.preferences?.checkedBackupData()
+            if !KeyboardLearningResetRequests(defaults: defaults).japaneseResetPending {
+                archive.candidatePreferences = try learning.preferences?.checkedBackupData()
+            }
             archive.koreanLearning = try learning.korean.checkedBackupData()
         }
         let encoder = JSONEncoder()
@@ -130,12 +134,19 @@ public nonisolated enum KeyboardSettingsBackup {
         // Chinese section cannot leave the Japanese words half restored.
         let japaneseWords = try archive.japaneseDictionary.map { try japanese.prepareImport($0) }
         let chineseWords = try archive.chineseDictionary.map { try chinese.prepareImport($0) }
+        let requests = KeyboardLearningResetRequests(defaults: defaults)
         // Learning is checked too, so a damaged part stops the restore here.
         if let learning {
             if let data = archive.chineseLearnedWords, !ChineseLearnedWords.isReadableBackup(data) { throw Failure.unreadable }
             if let data = archive.candidatePreferences {
                 guard let preferences = learning.preferences else { throw CocoaError(.fileWriteNoPermission) }
-                guard preferences.backupEntryCount(data) != nil else { throw Failure.unreadable }
+                guard let count = preferences.backupEntryCount(data) else { throw Failure.unreadable }
+                // The next Japanese conversion would discard these preferences.
+                // Stop before merging any other language. Leave deletions intact.
+                if count > 0 && (requests.japaneseResetPending ||
+                    preferences.backupConflictsWithForgets(data, queued: requests.japaneseForgets)) {
+                    throw Failure.pendingJapaneseDeletion
+                }
             }
             if let data = archive.koreanLearning, KoreanPersonalLearningStore.backupWordCount(data) == nil { throw Failure.unreadable }
         }
@@ -151,7 +162,7 @@ public nonisolated enum KeyboardSettingsBackup {
                     if preferences.persistenceError != nil { throw CocoaError(.fileWriteUnknown) }
                 }
                 if let data = archive.koreanLearning {
-                    summary.learnedRecords += try learning.korean.restoreChecked(data)
+                    summary.learnedRecords += try learning.korean.restoreChecked(data, destinationResetID: requests.chineseAndGlobalID)
                 }
             }
             if let japaneseWords { try japanese.save(japaneseWords.merged); summary.japaneseWords = japaneseWords.added }
