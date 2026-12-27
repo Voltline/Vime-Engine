@@ -181,3 +181,49 @@ extension ChineseLearnedProvenanceTests {
         XCTAssertEqual(Set(try words.words().map(\.text)), ["茶店", "早点"])
     }
 }
+
+extension ChineseLearnedProvenanceTests {
+    private func pendingStore() throws -> ChineseLearnedWords {
+        let root = try directory()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        let suite = root.lastPathComponent
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        let pending = root.appendingPathComponent("pending")
+        try FileManager.default.createDirectory(at: pending, withIntermediateDirectories: false)
+        return ChineseLearnedWords(userDirectory: root.appendingPathComponent("data"), pendingDirectory: pending, defaults: defaults)
+    }
+
+    func testGlobalDiscardCannotResurrectAHeldImport() throws {
+        let words = try pendingStore()
+        let held = words.pendingDirectory.appendingPathComponent("1.held")
+        try Data("茶\tcha\t1\n".utf8).write(to: held)
+        XCTAssertTrue(words.hasStoredRecords)
+        words.discardPending()
+        XCTAssertTrue(try words.words(resetPending: true).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: held.path))
+    }
+
+    func testHeldFileConflictPreventsIncompleteBackupAndCanRetry() throws {
+        let words = try pendingStore()
+        let held = words.pendingDirectory.appendingPathComponent("1.held")
+        let active = words.pendingDirectory.appendingPathComponent("1.txt")
+        try Data("茶\tcha\t1\n".utf8).write(to: held)
+        try Data("水\tshui\t1\n".utf8).write(to: active)
+        XCTAssertThrowsError(try words.backupData())
+        XCTAssertTrue(FileManager.default.fileExists(atPath: held.path))
+        XCTAssertTrue(words.applyPending())
+        XCTAssertEqual(Set(try words.words().map(\.text)), ["水", "茶"])
+    }
+
+    func testResetStopsWhenPendingLearningCannotBeRemoved() throws {
+        let words = try pendingStore()
+        let requests = KeyboardLearningResetRequests(defaults: words.defaults)
+        let pending = words.pendingDirectory
+        try Data("茶\tcha\t1\tvime-learned\n".utf8).write(to: pending.appendingPathComponent("1.txt"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: pending.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: pending.path) }
+        guard !FileManager.default.isWritableFile(atPath: pending.path) else { throw XCTSkip("Requires file permissions") }
+        XCTAssertThrowsError(try words.clearLearned(requests: requests))
+        XCTAssertFalse(requests.chinese.isPending)
+    }
+}
