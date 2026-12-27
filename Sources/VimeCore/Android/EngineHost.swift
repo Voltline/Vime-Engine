@@ -47,6 +47,7 @@ public final class EngineHost {
     /// The composition's keys still left while the stepwise swipe works on a
     /// composition, nil otherwise.
     var deleteStepsKeys: String?
+    let hitTracker = HitTracker()
     private(set) var privateInput = false
     /// Changes with every field the keyboard opens in.
     private(set) var inputField = 0
@@ -64,15 +65,27 @@ public final class EngineHost {
             old.reset(preservingContext: false)
             old.releaseInactiveResources()
         }
-        tokens = []
-        expandedTokens = []
-        leftContext = ""
+        clearFieldState()
         privateInput = enabled
-        calibrationBackspace(bulk: true)
         releaseModelTransientBuffers()
     }
 
     public init() {}
+
+    private func clearGestures() {
+        kanaToggle = nil
+        deleteStepsTaken.removeAll()
+        deleteStepsKeys = nil
+        calibrationBackspace(bulk: true)
+    }
+
+    private func clearFieldState() {
+        clearGestures()
+        tokens = []
+        expandedTokens = []
+        leftContext = ""
+        KeyboardSentMessage.shared.forget()
+    }
 
     // MARK: Configuration
 
@@ -85,6 +98,10 @@ public final class EngineHost {
         if languageChanged, let old = sessions[self.language] {
             if old.isComposing { edits = old.confirmAll() }
             old.releaseLanguageModels()
+        }
+        if languageChanged || nextLayout != chineseLayout {
+            clearGestures()
+            expandedTokens = []
         }
         self.language = nextLanguage
         kanaToggle = nil
@@ -118,21 +135,30 @@ public final class EngineHost {
     public func observeDocument(_ json: String) {
         guard !privateInput else { return }
         guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        let doc = obj["doc"] as? String ?? ""
-        let before = obj["before"] as? String ?? ""
-        let after = obj["after"] as? String ?? ""
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            leftContext = ""
+            KeyboardSentMessage.shared.forget()
+            return
+        }
+        leftContext = obj["before"] as? String ?? ""
+        // A missing field does not mean that the editor has become empty.
+        guard let doc = obj["doc"] as? String, let before = obj["before"] as? String,
+              let after = obj["after"] as? String else {
+            KeyboardSentMessage.shared.forget()
+            return
+        }
         let ownDeletion = (obj["ownDeletion"] as? Bool) ?? false
-        leftContext = before
         KeyboardSentMessage.shared.observe(document: doc, before: before, after: after, ownDeletion: ownDeletion)
     }
 
     /// A new text field: drop the composition and per-field state.
     public func startInput() -> String {
-        kanaToggle = nil
         finishLearningFeedback()
         inputField += 1
-        leftContext = ""
+        clearFieldState()
+        for (id, inactive) in sessions where id != language {
+            inactive.reset(preservingContext: false)
+        }
         syncExclusionPolicy()
         _ = JapaneseCandidateWorker.LanguageModelStorage.shared.resumeAfterPressure()
         session.reset(preservingContext: false)
@@ -189,6 +215,7 @@ public final class EngineHost {
 
     public func releaseInactiveResources() {
         finishLearningFeedback()
+        clearFieldState()
         for session in sessions.values { session.releaseInactiveResources() }
         RimeEngine.keyboardDidHide()
         releaseModelTransientBuffers()
