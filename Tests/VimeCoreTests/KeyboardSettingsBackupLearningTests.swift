@@ -208,3 +208,55 @@ extension KeyboardSettingsBackupLearningTests {
         XCTAssertEqual(try target.learning.chinese.words().first?.text, text)
     }
 }
+
+extension KeyboardSettingsBackupLearningTests {
+    func testUnreadablePreferencesFailLearningExportOnly() throws {
+        let source = device("source")
+        try FileManager.default.createDirectory(at: source.preferenceDirectory, withIntermediateDirectories: true)
+        let file = source.preferenceDirectory.appendingPathComponent("VimeSelectionFrequency.json")
+        let damaged = Data("incomplete".utf8)
+        try damaged.write(to: file)
+        XCTAssertThrowsError(try make(source))
+        XCTAssertNoThrow(try make(source, learning: false))
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+    }
+
+    func testUnreadableKoreanStoreFailsLearningExportOnly() throws {
+        let source = device("source")
+        let file = root.appendingPathComponent("source/KoreanPersonalLearning.json")
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try make(source))
+        XCTAssertNoThrow(try make(source, learning: false))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertNoThrow(try make(source))
+    }
+
+    func testFailedPreferenceRestoreCannotResurrectForgottenEntries() throws {
+        let source = device("source")
+        let history = try XCTUnwrap(source.learning.preferences)
+        history.record(reading: "オチャ", surface: "お茶")
+        let archive = try XCTUnwrap(history.backupData())
+        for action in ["clear", "forget", "externalClear"] {
+            let target = device(action)
+            let prefs = try XCTUnwrap(target.learning.preferences)
+            try FileManager.default.createDirectory(at: target.preferenceDirectory, withIntermediateDirectories: true)
+            let lock = target.preferenceDirectory.appendingPathComponent("VimeSelectionFrequency.json.lock")
+            try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: false)
+            XCTAssertEqual(prefs.restoreBackup(archive), 0)
+            XCTAssertNotNil(prefs.persistenceError)
+            try FileManager.default.removeItem(at: lock)
+            switch action {
+            case "clear": prefs.clear()
+            case "forget": prefs.forget([(reading: "オチャ", surface: "お茶")])
+            default:
+                CandidatePreferenceMemory(directory: target.preferenceDirectory).clear()
+                prefs.refreshIfChanged()
+                prefs.record(reading: "パン", surface: "パン")
+                prefs.flush()
+            }
+            XCTAssertNil(prefs.persistenceError)
+            let disk = CandidatePreferenceMemory(directory: target.preferenceDirectory)
+            XCTAssertEqual(disk.learnedConversionCount, action == "externalClear" ? 1 : 0, action)
+        }
+    }
+}

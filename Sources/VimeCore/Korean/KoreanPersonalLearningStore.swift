@@ -51,6 +51,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     /// The file is there but could not be read or set aside. Nothing is
     /// written over it until a later read succeeds or the user clears it.
     private var keepsFile = false
+    private var damagedSource = false
     private var pendingFlushWork: DispatchWorkItem?
     /// Writes queued on `ioQueue` whose new mtime is not recorded yet: the
     /// file changing under them is the store's own write, not another process's.
@@ -84,12 +85,27 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
 
     /// Unloads in-memory tables after flushing pending writes.
     func release() {
-        flushIfNeeded()
         lock.lock()
+        if dirty || writesInFlight > 0 {
+            // Retain pending learning until persistence succeeds. A rapid
+            // switch back to Korean must not read the pre-flush snapshot.
+            lock.unlock()
+            ioQueue.async { [self] in
+                flushIfNeeded()
+                lock.lock()
+                if !dirty { unloadLocked() }
+                lock.unlock()
+            }
+        } else {
+            unloadLocked()
+            lock.unlock()
+        }
+    }
+
+    private func unloadLocked() {
         loaded = false
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
-        lock.unlock()
     }
 
     /// Records a reset request ID without reading disk while Korean is unloaded.
@@ -119,6 +135,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lock.lock()
         loaded = true
         keepsFile = false
+        damagedSource = false
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
         dirty = false
@@ -137,6 +154,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lock.lock()
         loaded = true
         keepsFile = false
+        damagedSource = false
         words.removeAll(keepingCapacity: false)
         bigrams.removeAll(keepingCapacity: false)
         dirty = false
@@ -195,33 +213,28 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             lock.unlock()
             return
         }
-        pendingFlushWork?.cancel()
-        pendingFlushWork = nil
-        dirty = false
-        let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
-        let url = fileURL
+        dirty = true
         lock.unlock()
-        if let url {
-            ioQueue.sync { Self.write(archive, to: url) }
-            lock.lock()
-            let (exists, mtime) = Self.diskState(at: url)
-            lastLoadedExisted = exists
-            lastLoadedMtime = mtime
-            lock.unlock()
-        }
+        flushSync()
     }
 
     // MARK: Backup
 
     /// The learned words and next-word pairs, for a settings backup; nil when none.
-    public func backupData() -> Data? {
+    public func backupData() -> Data? { try? checkedBackupData() }
+
+    func checkedBackupData() throws -> Data? {
         reloadIfModified()
         lock.lock()
         ensureLoadedLocked()
+        guard !keepsFile, !damagedSource else {
+            lock.unlock()
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let archive = Archive(resetID: nil, words: Array(words.values), bigrams: Array(bigrams.values))
         lock.unlock()
         guard !archive.words.isEmpty || !archive.bigrams.isEmpty else { return nil }
-        return try? JSONEncoder().encode(archive)
+        return try JSONEncoder().encode(archive)
     }
 
     /// The words of a backup this store would keep, or nil when the data is
@@ -229,7 +242,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     public static func backupWordCount(_ data: Data) -> Int? { backupRecords(data)?.words.count }
 
     private static func backupRecords(_ data: Data) -> (words: [WordRecord], bigrams: [BigramRecord])? {
-        guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else { return nil }
+        guard let archive = try? JSONDecoder().decode(Archive.self, from: data), archive.version == 1 else { return nil }
         let active = LearningExclusionPolicy.isActive()
         let words = archive.words.compactMap { record -> WordRecord? in
             guard record.count > 0, record.surface.count <= 20, HangulComposer.isHangul(record.surface),
@@ -287,6 +300,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             pendingFlushWork?.cancel()
             pendingFlushWork = nil
             dirty = false
+            damagedSource = false
             (lastLoadedExisted, lastLoadedMtime) = Self.diskState(at: url)
             return words.keys.filter { oldWords[$0] == nil }.count
         }
@@ -469,24 +483,10 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
     }
 
     func flushSync() {
-        lock.lock()
-        pendingFlushWork?.cancel()
-        pendingFlushWork = nil
-        guard dirty, !keepsFile, let url = fileURL else {
-            lock.unlock()
-            return
-        }
-        let archive = Archive(resetID: lastResetID, words: Array(words.values), bigrams: Array(bigrams.values))
-        dirty = false
-        lock.unlock()
-        ioQueue.sync { Self.write(archive, to: url) }
-        lock.lock()
-        let (exists, mtime) = Self.diskState(at: url)
-        lastLoadedExisted = exists
-        lastLoadedMtime = mtime
-        lock.unlock()
+        ioQueue.sync { flushIfNeeded() }
     }
 
+    /// Both synchronous and delayed writes take the same path on ioQueue.
     private func flushIfNeeded() {
         lock.lock()
         pendingFlushWork?.cancel()
@@ -509,15 +509,19 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         dirty = false
         writesInFlight += 1
         lock.unlock()
-        ioQueue.async { [self] in
-            Self.write(archive, to: url)
-            let (newExists, newMtime) = Self.diskState(at: url)
+        do {
+            try Self.persist(archive, to: url)
+            let state = Self.diskState(at: url)
             lock.lock()
-            lastLoadedExisted = newExists
-            lastLoadedMtime = newMtime
-            writesInFlight -= 1
-            lock.unlock()
+            (lastLoadedExisted, lastLoadedMtime) = state
+            damagedSource = false
+        } catch {
+            lock.lock()
+            // Do not spin on persistent I/O errors. Retry at the next flush.
+            dirty = true
         }
+        writesInFlight -= 1
+        lock.unlock()
     }
 
     private func scheduleFlushLocked() {
@@ -542,6 +546,7 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
         lastLoadedExisted = exists
         lastLoadedMtime = mtime
         keepsFile = false
+        damagedSource = false
         guard exists else { return }
         let data: Data
         do { data = try Data(contentsOf: url) } catch CocoaError.fileReadNoSuchFile { return } catch {
@@ -549,10 +554,13 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             return
         }
         guard let archive = try? JSONDecoder().decode(Archive.self, from: data) else {
+            damagedSource = true
             // Learning starts over, but the damaged file is not lost with it.
             do { try data.write(to: Self.damagedCopy(of: url), options: .atomic) } catch { keepsFile = true }
             return
         }
+        // A newer schema can still decode successfully. Leave its file intact.
+        guard archive.version == 1 else { keepsFile = true; return }
         lastResetID = archive.resetID
         // The file is read back as data: a repeated key (two spellings of one
         // canonically equal word, say) keeps its higher count instead of crashing.
@@ -596,10 +604,6 @@ public nonisolated final class KoreanPersonalLearningStore: @unchecked Sendable 
             .prefix(Self.maxBigrams - 32 - (newcomer == nil ? 0 : 1))
         bigrams = Dictionary(uniqueKeysWithValues: keep.map { ($0.0, $0.1) })
         if let newcomer { bigrams[newest] = newcomer }
-    }
-
-    private static func write(_ archive: Archive, to url: URL) {
-        try? persist(archive, to: url)
     }
 
     private static func persist(_ archive: Archive, to url: URL) throws {

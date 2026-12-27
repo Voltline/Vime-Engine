@@ -93,8 +93,8 @@ public nonisolated enum KeyboardSettingsBackup {
                               chineseDictionary: try chinese.entries().isEmpty ? nil : chinese.exportData())
         if let learning {
             archive.chineseLearnedWords = try learning.chinese.backupData()
-            archive.candidatePreferences = learning.preferences?.backupData()
-            archive.koreanLearning = learning.korean.backupData()
+            archive.candidatePreferences = try learning.preferences?.checkedBackupData()
+            archive.koreanLearning = try learning.korean.checkedBackupData()
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
