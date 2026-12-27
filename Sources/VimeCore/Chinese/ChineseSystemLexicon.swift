@@ -15,6 +15,9 @@ public nonisolated enum ChineseSystemLexicon {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var storage = Storage()
 
+    // Changes at request start, even for a no-op replacement. A slow name
+    // conversion must not restore entries after a newer update or clear.
+    nonisolated(unsafe) private static var request: UInt64 = 0
     nonisolated(unsafe) private static var version: UInt64 = 0
     static var revision: UInt64 { lock.withLock { version } }
 
@@ -54,6 +57,12 @@ public nonisolated enum ChineseSystemLexicon {
     ]
 
     public static func update(replacements: [(shortcut: String, phrase: String)], contacts: [String]) {
+        update(replacements: replacements, contacts: contacts, keysForName: pinyinKeys(for:))
+    }
+
+    static func update(replacements: [(shortcut: String, phrase: String)], contacts: [String],
+                       keysForName: (String) -> [String]) {
+        let ticket = lock.withLock { request &+= 1; return request }
         var repMap: [String: [String]] = [:]
         var seenRep = Set<String>()
         var repCount = 0
@@ -84,7 +93,7 @@ public nonisolated enum ChineseSystemLexicon {
                   !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
                   seenNames.insert(name).inserted else { continue }
 
-            let keys = pinyinKeys(for: name)
+            let keys = keysForName(name)
             guard !keys.isEmpty else { continue }
             for key in keys {
                 var list = contactMap[key, default: []]
@@ -97,6 +106,7 @@ public nonisolated enum ChineseSystemLexicon {
         }
 
         lock.withLock {
+            guard ticket == request else { return }
             guard storage.replacementsByCode != repMap || storage.contactsByCode != contactMap else { return }
             version &+= 1
             storage = Storage(replacementsByCode: repMap, contactsByCode: contactMap)
@@ -104,7 +114,7 @@ public nonisolated enum ChineseSystemLexicon {
     }
 
     static func clear() {
-        lock.withLock { version &+= 1; storage = Storage() }
+        lock.withLock { request &+= 1; version &+= 1; storage = Storage() }
     }
 
     /// System text replacements matching `letters` (placed with user phrases at the lead).
