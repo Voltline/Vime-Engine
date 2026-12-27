@@ -85,3 +85,58 @@ final class EngineHostFieldTests: XCTestCase {
     }
 }
 #endif
+
+#if VIME_HOST_TEST
+extension EngineHostFieldTests {
+    func testStepwiseDeletionPreservesPendingAndCompletedGlides() async throws {
+        guard let data = ProcessInfo.processInfo.environment["VIME_RIME_DATA"] else { throw XCTSkip("Requires Rime data") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            RimeEngine.closeUserDictionaries()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        RimeEngine.reopenUserDictionaries()
+        let engine = RimeEngine(data: URL(fileURLWithPath: data), userDirectory: folder,
+                                resetRequests: .init(defaults: .standard), permitsLearning: false)
+        let input = ChineseInputSession(engine: engine, exclusionsApply: { false })
+        let host = EngineHost()
+        host.language = .chinese
+        host.sessions[.chinese] = input
+        host.leftContext = "tea"
+        let centers = Dictionary(uniqueKeysWithValues: "abcdefghijklmnopqrstuvwxyz".enumerated().map {
+            ($0.element, CGPoint(x: $0.offset % 10 * 40, y: $0.offset / 10 * 50))
+        })
+        let layout = GlideTypingClassifier.Layout(centers: centers, keySize: CGSize(width: 40, height: 50))
+        func glide() {
+            input.glidePinyin("nihao".compactMap { centers[$0] }, layout: layout, lexicon: GlideLexicon(text: "nihao\t200\n"))
+        }
+        glide()
+        XCTAssertTrue(input.hasPendingGlide)
+        _ = host.deleteStepsBegin()
+        _ = host.deleteStep(-2)
+        XCTAssertEqual(host.leftContext, "tea")
+        XCTAssertFalse(input.hasPendingGlide)
+        input.reset()
+        glide()
+        for _ in 0..<500 where input.hasPendingGlide || !input.candidatesAreCurrent {
+            try await Task.sleep(for: .milliseconds(4))
+        }
+        XCTAssertEqual(input.raw, "nihao")
+        _ = host.deleteStepsBegin()
+        _ = host.deleteStep(-4)
+        XCTAssertEqual(host.deleteStepsTaken, [.keys("nihao")])
+        _ = host.deleteStep(1)
+        XCTAssertEqual(input.raw, "nihao")
+        input.reset()
+        _ = input.type("nihao")
+        _ = input.moveCaret(toPreeditOffset: 2)
+        _ = host.deleteStepsBegin()
+        _ = host.deleteStep(-4)
+        XCTAssertEqual(input.raw, "hao")
+        XCTAssertEqual(host.deleteStepsTaken, [.keys("i"), .keys("n")])
+        _ = host.deleteStep(2)
+        XCTAssertEqual(input.raw, "nihao")
+    }
+}
+#endif

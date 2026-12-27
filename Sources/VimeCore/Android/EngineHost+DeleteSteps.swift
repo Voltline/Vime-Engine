@@ -18,7 +18,8 @@ extension EngineHost {
     public func deleteStepsBegin() -> String {
         kanaToggle = nil
         deleteStepsTaken = []
-        deleteStepsKeys = session.isComposing ? session.raw : nil
+        let pending = (session as? ChineseInputSession)?.hasPendingGlide == true
+        deleteStepsKeys = session.isComposing || pending ? session.raw : nil
         session.invalidateLearningFeedback()
         return deleteStepsState([])
     }
@@ -29,23 +30,35 @@ extension EngineHost {
         kanaToggle = nil
         var edits: [KeyboardEdit] = []
         if count < 0 {
-            for _ in 0 ..< -count {
+            for _ in 0 ..< count.magnitude {
                 if let keys = deleteStepsKeys {
+                    if (session as? ChineseInputSession)?.hasPendingGlide == true {
+                        edits += session.backspace()
+                        continue
+                    }
                     guard !keys.isEmpty, session.isComposing else { break }
                     let before = session.raw
                     edits += session.backspace()
                     let after = session.raw
-                    // Japanese and Korean apply the backspace at once; Chinese
-                    // applies it later, so its last key is the one taken.
+                    // Ordinary Chinese backspaces are queued. A middle edit
+                    // or a decoded glide changes the keys synchronously.
                     let taken: String
                     if session is ChineseInputSession {
-                        taken = String(keys.last!)
-                    } else if after.count < before.count, before.hasPrefix(after) {
-                        taken = String(before.dropFirst(after.count))
+                        if after.count < keys.count {
+                            let head = keys.commonPrefix(with: after).count
+                            let tail = after.count - head
+                            guard keys.hasSuffix(after.suffix(tail)) else { break }
+                            taken = String(keys.dropFirst(head).dropLast(tail))
+                            deleteStepsKeys = after
+                        } else if !session.candidatesAreCurrent {
+                            taken = String(keys.suffix(1))
+                            deleteStepsKeys = String(keys.dropLast())
+                        } else { break }
                     } else {
-                        taken = ""
+                        taken = after.count < before.count && before.hasPrefix(after)
+                            ? String(before.dropFirst(after.count)) : ""
+                        deleteStepsKeys = String(keys.dropLast(max(taken.count, 1)))
                     }
-                    deleteStepsKeys = String(keys.dropLast(max(taken.count, 1)))
                     deleteStepsTaken.append(.keys(taken))
                 } else {
                     // Only what the field shows can be given back.
@@ -62,7 +75,11 @@ extension EngineHost {
                 switch item {
                 case .keys(let keys):
                     if !keys.isEmpty { edits += session.type(keys) }
-                    deleteStepsKeys?.append(contentsOf: keys)
+                    if let remaining = deleteStepsKeys, session.raw.count == remaining.count + keys.count {
+                        deleteStepsKeys = session.raw
+                    } else {
+                        deleteStepsKeys?.append(contentsOf: keys)
+                    }
                 case .text(let text):
                     edits += session.insertLiteral(text)
                     leftContext += text
