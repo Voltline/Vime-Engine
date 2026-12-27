@@ -75,6 +75,30 @@ final class CoreMLCompileCacheTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: abandoned.path))
     }
 
+    func testCompilesBeyondOneSetAreCleared() throws {
+        defaults.set("install|os", forKey: CoreMLCompileCache.markerKey)
+        for i in 0..<CoreMLCompileCache.maximumCompiledBundles { try bundle("F\(i).bundle", age: 3600) }
+        XCTAssertTrue(CoreMLCompileCache.prune(caches: caches, owner: "install|os", defaults: defaults).isEmpty)
+        try bundle("Extra.bundle", age: 3600)
+        XCTAssertFalse(CoreMLCompileCache.prune(caches: caches, owner: "install|os", defaults: defaults).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    func testOwnerKeepsTheInstallWithoutKeptCopies() {
+        let a = CoreMLCompileCache.owner(system: "s", models: ["m"], install: "/A/Vime.app")
+        XCTAssertNotEqual(a, CoreMLCompileCache.owner(system: "s", models: ["m"], install: "/B/Vime.app"))
+        XCTAssertNotEqual(a, CoreMLCompileCache.owner(system: "s", models: ["m"]))
+    }
+
+    func testUnwritableRootKeepsNoCopies() throws {
+        XCTAssertNil(CoreMLCompileCache.writableRoot(nil))
+        let file = caches.appendingPathComponent("file")
+        try Data([1]).write(to: file)
+        XCTAssertNil(CoreMLCompileCache.writableRoot(file.appendingPathComponent("models")))
+        let models = caches.appendingPathComponent("models/com.Voltline.Vime.Keyboard")
+        XCTAssertEqual(CoreMLCompileCache.writableRoot(models), models)
+    }
+
     func testNothingToDoWithoutCache() {
         XCTAssertTrue(CoreMLCompileCache.prune(caches: caches, owner: "a|b", defaults: defaults).isEmpty)
     }

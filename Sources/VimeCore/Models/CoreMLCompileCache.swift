@@ -38,16 +38,35 @@ nonisolated enum CoreMLCompileCache {
     /// Prefix of a copy being made; renamed to its digest once complete.
     static let partialPrefix = ".partial-"
 
-    /// Where kept copies go: the App Group's Library/Caches on iOS. Off (nil)
-    /// on macOS unless a test sets it; the Mac loads models from where they are.
+    /// Where kept copies go: the App Group's Library/Caches on iOS, in a
+    /// folder of each program's own (the app's eval runner loads models too,
+    /// and its cleanup must not remove the keyboard's copies). Off (nil) on
+    /// macOS unless a test sets it; the Mac loads models from where they are.
     nonisolated(unsafe) static var modelsRoot: URL? = {
         #if os(iOS)
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)?
             .appendingPathComponent("Library/Caches/\(modelsFolderName)", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "app", isDirectory: true)
         #else
         nil
         #endif
     }()
+
+    /// `modelsRoot` when it can be written, found once per process by
+    /// `pruneOnce`. A keyboard without full access cannot write to the App
+    /// Group: its models then load from the bundle, and the cache is tied to
+    /// the install again, so a new install still clears it.
+    nonisolated(unsafe) private(set) static var keptRoot: URL?
+
+    /// One set of compiles: four functions for each of the two models. More
+    /// means compiles for an old path stayed behind; they are cleared.
+    static let maximumCompiledBundles = 8
+
+    static func writableRoot(_ root: URL?, fileManager: FileManager = .default) -> URL? {
+        guard let root, (try? fileManager.createDirectory(at: root, withIntermediateDirectories: true)) != nil,
+              fileManager.isWritableFile(atPath: root.path) else { return nil }
+        return root
+    }
 
     private static let lock = NSLock()
     nonisolated(unsafe) private static var pruned = false
@@ -56,8 +75,10 @@ nonisolated enum CoreMLCompileCache {
         lock.lock(); defer { lock.unlock() }
         guard !pruned else { return }
         pruned = true
+        keptRoot = writableRoot(modelsRoot)
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
-        let removed = prune(caches: caches, models: modelsRoot, owner: currentOwner(bundle: bundle), defaults: .standard)
+        let removed = prune(caches: caches, models: modelsRoot,
+                            owner: currentOwner(bundle: bundle, keepsCopies: keptRoot != nil), defaults: .standard)
         if !removed.isEmpty {
             Logger(subsystem: "com.Voltline.Vime", category: "LanguageModel")
                 .info("Removed \(removed.count, privacy: .public) stale Core ML compile cache item(s)")
@@ -65,18 +86,20 @@ nonisolated enum CoreMLCompileCache {
     }
 
     /// The system and the bundled models the cache was compiled for. An
-    /// install that changes neither keeps the cache.
-    static func currentOwner(bundle: Bundle = .main) -> String {
+    /// install that changes neither keeps the cache, as long as the models
+    /// load from kept copies; otherwise the install path is part of it.
+    static func currentOwner(bundle: Bundle = .main, keepsCopies: Bool) -> String {
         let digests = VimeKVBatchLanguageModel.Variant.allCases.compactMap { variant -> String? in
             guard let url = bundle.url(forResource: variant.manifestResource, withExtension: "json"),
                   let data = try? Data(contentsOf: url) else { return nil }
             return digest(data)
         }
-        return owner(system: ProcessInfo.processInfo.operatingSystemVersionString, models: digests)
+        return owner(system: ProcessInfo.processInfo.operatingSystemVersionString, models: digests,
+                     install: keepsCopies ? nil : bundle.bundlePath)
     }
 
-    static func owner(system: String, models: [String]) -> String {
-        (["3", system] + models.sorted()).joined(separator: "|")
+    static func owner(system: String, models: [String], install: String? = nil) -> String {
+        (["4", system] + models.sorted() + (install.map { ["install:" + $0] } ?? [])).joined(separator: "|")
     }
 
     static func digest(_ data: Data) -> String {
@@ -120,6 +143,21 @@ nonisolated enum CoreMLCompileCache {
                 if abandoned(url), (try? fileManager.removeItem(at: url)) != nil { removed.append(url) }
             }
         }
+        // Should compiles for an old path pile up anyway (a kept copy that
+        // moved after all), clear them: at worst one compile per install,
+        // as before the copies.
+        var compiled = 0
+        for root in roots {
+            guard let walker = fileManager.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                      options: [.skipsHiddenFiles]) else { continue }
+            for case let url as URL in walker where url.pathExtension == "bundle" {
+                walker.skipDescendants()
+                if !url.lastPathComponent.contains(".tmp.") { compiled += 1 }
+            }
+        }
+        if compiled > maximumCompiledBundles {
+            for root in roots where (try? fileManager.removeItem(at: root)) != nil { removed.append(root) }
+        }
         if let models, let children = try? fileManager.contentsOfDirectory(at: models, includingPropertiesForKeys: [.contentModificationDateKey]) {
             for url in children where url.lastPathComponent.hasPrefix(partialPrefix) && abandoned(url) {
                 if (try? fileManager.removeItem(at: url)) != nil { removed.append(url) }
@@ -132,7 +170,7 @@ nonisolated enum CoreMLCompileCache {
     /// made now if missing, or `bundled` when there is no kept copy (no
     /// `root`, or the copy failed). A copy is never remade over one that
     /// exists: Core ML would compile a new copy again even at the same path.
-    static func stableModelURL(bundled: URL, digest: String, root: URL? = modelsRoot,
+    static func stableModelURL(bundled: URL, digest: String, root: URL? = keptRoot,
                                fileManager: FileManager = .default) -> URL {
         guard let root else { return bundled }
         let folder = root.appendingPathComponent(String(digest.prefix(32)), isDirectory: true)
