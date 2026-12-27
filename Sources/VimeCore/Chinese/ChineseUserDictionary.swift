@@ -46,7 +46,8 @@ public nonisolated final class ChineseUserDictionaryStore {
     private let defaults: UserDefaults
     private let url: URL
     private var revision: String?
-    private var loaded = false
+    private enum Snapshot { case empty, current, fallback }
+    private var snapshot = Snapshot.empty
     private var cached: [ChineseUserPhrase] = []
     private var index: [String: [ChineseUserPhrase]] = [:]
 
@@ -59,8 +60,24 @@ public nonisolated final class ChineseUserDictionaryStore {
     }
 
     public func entries() throws -> [ChineseUserPhrase] {
+        try entries(at: defaults.string(forKey: Self.revisionKey))
+    }
+
+    // Only typing may reuse a previous revision after a failed read.
+    // Explicit reads (including backup and import) must retry or report the failure.
+    private func lookupEntries() -> [ChineseUserPhrase] {
         let current = defaults.string(forKey: Self.revisionKey)
-        if loaded && current == revision { return cached }
+        if snapshot == .fallback && current == revision { return cached }
+        do { return try entries(at: current) }
+        catch {
+            snapshot = .fallback
+            revision = current
+            return cached
+        }
+    }
+
+    private func entries(at current: String?) throws -> [ChineseUserPhrase] {
+        if snapshot == .current && current == revision { return cached }
         let values: [ChineseUserPhrase]
         if FileManager.default.fileExists(atPath: url.path) {
             let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
@@ -75,7 +92,7 @@ public nonisolated final class ChineseUserDictionaryStore {
     /// it again until the app saves.
     /// `{date}` and `{time}` in a phrase are filled in for `date`.
     func phrases(spelledBy input: String, at date: Date = Date()) -> [ChineseUserPhrase] {
-        if (try? entries()) == nil { loaded = true; revision = defaults.string(forKey: Self.revisionKey) }
+        _ = lookupEntries()
         return (index[input] ?? []).map { phrase in
             guard PhraseTemplate.containsVariable(phrase.text) else { return phrase }
             var filled = phrase
@@ -86,7 +103,7 @@ public nonisolated final class ChineseUserDictionaryStore {
     static let templateLocale = Locale(identifier: "zh_Hans_CN")
 
     private func remember(_ values: [ChineseUserPhrase], revision: String?) {
-        cached = values; self.revision = revision; loaded = true
+        cached = values; self.revision = revision; snapshot = .current
         var index: [String: [ChineseUserPhrase]] = [:]
         for phrase in values { for spelling in Set(phrase.spellings) { index[spelling, default: []].append(phrase) } }
         self.index = index
@@ -104,8 +121,11 @@ public nonisolated final class ChineseUserDictionaryStore {
             .split(whereSeparator: { $0 == " " || $0 == "'" || $0 == "’" || $0 == "\t" })
         var result: [String] = []
         for word in words {
-            guard word.allSatisfy({ ("a"..."z").contains($0) }), let split = split(String(word)) else { return nil }
+            // split() considers at most six letters per syllable. Bound its DP before allocation.
+            guard word.utf8.count <= 6 * (maximum - result.count),
+                  word.allSatisfy({ ("a"..."z").contains($0) }), let split = split(String(word)) else { return nil }
             result += split
+            if result.count > maximum { return nil }
         }
         return (1...maximum).contains(result.count) ? result : nil
     }
@@ -131,7 +151,9 @@ public nonisolated final class ChineseUserDictionaryStore {
         guard entry.pinyin.utf8.count <= 512, let syllables = syllables(entry.pinyin) else { throw Failure.invalidPinyin }
         entry.pinyin = syllables.joined(separator: " ")
         guard entry.text.utf8.count <= 2048 else { throw Failure.invalidText }
-        entry.text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        let trimmed = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.text = trimmed.precomposedStringWithCanonicalMapping
+        guard entry.text == trimmed, entry.text.utf8.count <= 2048 else { throw Failure.invalidText }
         guard (1...128).contains(entry.text.count),
               !entry.text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
         else { throw Failure.invalidText }
@@ -140,6 +162,10 @@ public nonisolated final class ChineseUserDictionaryStore {
 
     static func decode(_ data: Data) throws -> [ChineseUserPhrase] {
         guard data.count <= maximumBytes else { throw Failure.tooLarge }
+        return try decodeArchive(data)
+    }
+
+    private static func decodeArchive(_ data: Data) throws -> [ChineseUserPhrase] {
         guard let archive = try? JSONDecoder().decode(Archive.self, from: data), archive.version == 1 else { throw Failure.invalidArchive }
         guard archive.entries.count <= maximumEntries else { throw Failure.tooLarge }
         return try validated(archive.entries)
@@ -186,7 +212,9 @@ public nonisolated final class ChineseUserDictionaryStore {
         let data = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
         let parsed: (entries: [ChineseUserPhrase], skipped: Int)
         if data.first(where: { !Character(UnicodeScalar($0)).isWhitespace }) == UInt8(ascii: "{") {
-            parsed = (try Self.decode(data), 0)
+            // Earlier exports could exceed the storage limit solely due to indentation.
+            // The import limit above and compact merged size below still apply.
+            parsed = (try Self.decodeArchive(data), 0)
         } else {
             guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
                 throw Failure.invalidArchive
@@ -213,7 +241,13 @@ public nonisolated final class ChineseUserDictionaryStore {
 
     public func exportData() throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(Archive(entries: try entries()))
+        let archive = Archive(entries: try entries())
+        let formatted = try encoder.encode(archive)
+        if formatted.count <= Self.maximumBytes { return formatted }
+        encoder.outputFormatting = [.sortedKeys]
+        let compact = try encoder.encode(archive)
+        guard compact.count <= Self.maximumBytes else { throw Failure.tooLarge }
+        return compact
     }
 
     /// "phrase<TAB>pin yin" lines, which Rime and Vime both read.

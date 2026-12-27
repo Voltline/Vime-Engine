@@ -37,8 +37,8 @@ final class KeyboardSettingsBackupLearningTests: XCTestCase {
                                          pendingDirectory: directory.appendingPathComponent("RimePending"), defaults: defaults),
             preferences: CandidatePreferenceMemory(directory: preferences),
             korean: KoreanPersonalLearningStore(directory: directory))
-        return Device(defaults: defaults, japanese: JapaneseUserDictionaryStore(directory: directory),
-                      chinese: ChineseUserDictionaryStore(directory: directory), learning: learning,
+        return Device(defaults: defaults, japanese: JapaneseUserDictionaryStore(directory: directory, defaults: defaults),
+                      chinese: ChineseUserDictionaryStore(directory: directory, defaults: defaults), learning: learning,
                       preferenceDirectory: preferences)
     }
 
@@ -258,5 +258,62 @@ extension KeyboardSettingsBackupLearningTests {
             let disk = CandidatePreferenceMemory(directory: target.preferenceDirectory)
             XCTAssertEqual(disk.learnedConversionCount, action == "externalClear" ? 1 : 0, action)
         }
+    }
+}
+
+extension KeyboardSettingsBackupLearningTests {
+    func testLargeChineseDictionaryFitsAndRestoresEarlierPrettyPrintedBackup() throws {
+        let source = device("large"), destination = device("restored")
+        let body = String(repeating: "a" + String(repeating: "\u{301}", count: 4), count: 117)
+        try source.chinese.save((0..<1024).map { .init(pinyin: "cha", text: body + String($0)) })
+        let entries = try source.chinese.entries()
+        let pretty = JSONEncoder()
+        pretty.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let old = try pretty.encode(ChineseUserDictionaryStore.Archive(entries: entries))
+        XCTAssertGreaterThan(old.count, ChineseUserDictionaryStore.maximumBytes)
+        XCTAssertLessThanOrEqual(try source.chinese.exportData().count, ChineseUserDictionaryStore.maximumBytes)
+        XCTAssertEqual(try destination.chinese.importFile(old).added, 1024)
+        _ = try restore(make(source, learning: false), to: device("backup"))
+    }
+
+    func testLookupFallbackDoesNotAuthorizeAnExportAfterReadFailure() throws {
+        let d = device("stale")
+        try d.chinese.save([.init(pinyin: "cha", text: "茶")])
+        try d.japanese.save([.init(reading: "ちゃ", surface: "茶")])
+        let directory = root.appendingPathComponent("stale")
+        let cn = directory.appendingPathComponent("ChineseUserDictionary.json")
+        let jp = directory.appendingPathComponent("UserDictionary.json")
+        let goodCN = try Data(contentsOf: cn), goodJP = try Data(contentsOf: jp)
+        try Data().write(to: cn)
+        try Data().write(to: jp)
+        d.defaults.set("external", forKey: ChineseUserDictionaryStore.revisionKey)
+        d.defaults.set("external", forKey: JapaneseUserDictionaryStore.revisionKey)
+        for _ in 0..<2 {
+            XCTAssertEqual(d.chinese.phrases(spelledBy: "cha").count, 1)
+            XCTAssertEqual(d.japanese.nativeEntries().words.count, 1)
+        }
+        XCTAssertThrowsError(try d.chinese.exportData())
+        XCTAssertThrowsError(try d.japanese.exportData())
+        try goodCN.write(to: cn)
+        try goodJP.write(to: jp)
+        XCTAssertEqual(try d.chinese.entries().count, 1)
+        XCTAssertEqual(try d.japanese.entries().count, 1)
+    }
+
+    func testNormalizedSizeCheckedBeforeReplacingEitherDictionary() throws {
+        let d = device("normalize")
+        let large = String(repeating: "a" + String(repeating: "\u{0344}", count: 6), count: 100)
+        XCTAssertLessThan(large.utf8.count, 2048)
+        XCTAssertGreaterThan(large.precomposedStringWithCanonicalMapping.utf8.count, 2048)
+        XCTAssertThrowsError(try d.chinese.save([.init(pinyin: "cha", text: large)]))
+        XCTAssertThrowsError(try d.japanese.save([.init(reading: "ちゃ", surface: large)]))
+    }
+
+    func testLongPinyinIsSkippedWithoutLosingOtherRows() throws {
+        let d = device("import")
+        let result = try d.learning.chinese.importFile(Data(("茶\tcha\n果\t" + String(repeating: "a", count: 512) + "\n").utf8))
+        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(ChineseUserDictionaryStore.syllables(String(repeating: "zhuang", count: 16))?.count, 16)
     }
 }
