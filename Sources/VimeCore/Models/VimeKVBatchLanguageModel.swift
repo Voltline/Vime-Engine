@@ -196,16 +196,7 @@ nonisolated final class VimeKVBatchLanguageModel {
         let name = (batch.resource as NSString).deletingPathExtension
         guard let modelURL = bundle.url(forResource: name, withExtension: "mlmodelc")
         else { throw VimeLanguageModel.Failure.resources }
-        #if os(iOS)
-        CoreMLCompileCache.pruneOnce(bundle: bundle)
-        #endif
-        #if os(iOS) || os(macOS)
-        // A kept copy at a path that outlives installs, so Core ML's compile
-        // (about 80 MB a function) is not written again after each install.
-        self.modelURL = CoreMLCompileCache.stableModelURL(bundled: modelURL, digest: manifestDigest)
-        #else
         self.modelURL = modelURL
-        #endif
         modelVersion = "\(variant.releaseName)-kvbatch-v4-" + batch.variant.name
         self.computeUnits = computeUnits
         maximumBatch = scoreRange[1]
