@@ -15,9 +15,14 @@ import os
 /// beside the new ones. A keyboard ended by the system in the middle of a
 /// compile also leaves its unfinished `.tmp` bundle.
 ///
-/// So the models load from a copy kept in Caches under a folder named by the
-/// model's manifest digest (`stableModelURL`), made once and kept across
-/// installs. A clone on the same volume, the copy writes almost nothing.
+/// The keyboard's own data container moves to a new path with each install
+/// too (PluginKitPlugin/<new UUID>), so a copy kept there compiles again
+/// just the same. The models load instead from a copy kept in the App
+/// Group's Library/Caches, whose path stays across installs, under a folder
+/// named by the model's manifest digest (`stableModelURL`), made once and
+/// never remade. On the same volume the copy is a clone and writes almost
+/// nothing. Without the App Group (a keyboard without full access cannot
+/// write there) the models load from the bundle as before.
 ///
 /// Once per process, before the first model loads: when the system or the
 /// bundled models changed, the whole compile cache and the kept copies go
@@ -33,13 +38,12 @@ nonisolated enum CoreMLCompileCache {
     /// Prefix of a copy being made; renamed to its digest once complete.
     static let partialPrefix = ".partial-"
 
-    /// Where kept copies go: Caches on iOS, so the system can purge them
-    /// together with the compiles they key. Off (nil) on macOS unless a test
-    /// sets it; the Mac loads models from where they are.
+    /// Where kept copies go: the App Group's Library/Caches on iOS. Off (nil)
+    /// on macOS unless a test sets it; the Mac loads models from where they are.
     nonisolated(unsafe) static var modelsRoot: URL? = {
         #if os(iOS)
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(modelsFolderName, isDirectory: true)
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: KeyboardPreferences.appGroup)?
+            .appendingPathComponent("Library/Caches/\(modelsFolderName)", isDirectory: true)
         #else
         nil
         #endif
@@ -72,7 +76,7 @@ nonisolated enum CoreMLCompileCache {
     }
 
     static func owner(system: String, models: [String]) -> String {
-        (["2", system] + models.sorted()).joined(separator: "|")
+        (["3", system] + models.sorted()).joined(separator: "|")
     }
 
     static func digest(_ data: Data) -> String {
@@ -94,7 +98,11 @@ nonisolated enum CoreMLCompileCache {
         if defaults.string(forKey: markerKey) != owner {
             // The copies go too: a compile left behind for one of them would be
             // gone, and a kept copy for an old model is never used again.
-            if let models, fileManager.fileExists(atPath: models.path) { roots.append(models) }
+            // Test builds kept their copies in the extension's own Caches; none are used now.
+            let unused = caches.appendingPathComponent(modelsFolderName, isDirectory: true)
+            for folder in [models, unused].compactMap({ $0 }) where fileManager.fileExists(atPath: folder.path) {
+                if !roots.contains(folder) { roots.append(folder) }
+            }
             for root in roots where (try? fileManager.removeItem(at: root)) != nil { removed.append(root) }
             defaults.set(owner, forKey: markerKey)
             return removed
