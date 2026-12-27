@@ -234,9 +234,18 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// A merge stopped for a key: the rest waits until the keyboard has
     /// hidden, so Rime does not restart between keys.
     nonisolated(unsafe) private static var learnedWordsWaitForHide = false
-    private struct SavedInput {
+    private final class SavedInput {
         let text: String
         let caret: Int?
+        let choices: OpaquePointer?
+
+        init(text: String, caret: Int?, choices: OpaquePointer? = nil) {
+            self.text = text
+            self.caret = caret
+            self.choices = choices
+        }
+
+        deinit { vime_rime_free_choices(choices) }
     }
 
     private var closedInput: SavedInput?
@@ -724,13 +733,24 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         guard vime_rime_is_composing(session) else { return nil }
         var raw = vime_rime_snapshot(session, 0)
         defer { vime_rime_snapshot_free(&raw) }
-        return raw.input.map { SavedInput(text: String(cString: $0), caret: Self.caret(raw)) }
+        return raw.input.map { SavedInput(text: String(cString: $0), caret: Self.caret(raw), choices: vime_rime_save_choices(session)) }
     }
 
     private func lookUpAgain(_ input: SavedInput?) {
         guard let input else { return }
+        if input.choices != nil { vime_rime_clear(session) }
         _ = vime_rime_set_input(session, input.text)
-        if let caret = input.caret { vime_rime_set_caret(session, caret) }
+        if let choices = input.choices {
+            if !vime_rime_restore_choices(session, choices) {
+                // A different schema may no longer offer this word. Fall back
+                // to raw input rather than leaving a partly restored selection.
+                vime_rime_clear(session)
+                _ = vime_rime_set_input(session, input.text)
+            }
+            vime_rime_set_caret(session, input.caret ?? input.text.utf8.count)
+        } else if let caret = input.caret {
+            vime_rime_set_caret(session, caret)
+        }
     }
 
     private static var currentStart: Int {

@@ -140,3 +140,53 @@ extension RimeCompositionContinuityTests {
         XCTAssertEqual(engine.sendAndWait(.setTaiwanForms(true)).caret, 2)
     }
 }
+
+extension RimeCompositionContinuityTests {
+    private func partial(_ engine: RimeEngine) throws -> RimeState {
+        _ = engine.sendAndWait(.type("nihaoshijie"))
+        let menu = engine.sendAndWait(.setCaret(2))
+        let index = try XCTUnwrap(menu.candidates.firstIndex { $0.genuine == "你" })
+        let result = engine.sendAndWait(.select(index))
+        XCTAssertTrue(result.preedit.hasPrefix("你"))
+        XCTAssertNil(result.commit)
+        return result
+    }
+
+    func testReopenPreservesChosenPrefixAndSuffixMenu() throws {
+        let engine = try engine()
+        let before = try partial(engine)
+        RimeEngine.closeUserDictionaries()
+        RimeEngine.reopenUserDictionaries()
+        let after = engine.sendAndWait(.setCandidateLimit(12))
+        XCTAssertEqual(after.preedit, before.preedit)
+        XCTAssertEqual(after.candidates.first?.text, before.candidates.first?.text)
+        XCTAssertNil(after.commit)
+    }
+
+    func testPartialSelectionSurvivesFailedSpellingAndSchemaChanges() throws {
+        let engine = try engine()
+        let before = try partial(engine)
+        for operation: RimeEngine.Command in [.selectSpelling(input: "cha", text: "面包"), .setFuzzy(.retroflex),
+                                             .setTraditional(true), .setTaiwanForms(true)] {
+            let restored = engine.sendAndWait(operation)
+            XCTAssertEqual(restored.preedit, before.preedit)
+            XCTAssertNil(restored.commit)
+        }
+    }
+
+    func testReopenRestoresMultipleChoicesAndInnerCaret() throws {
+        let engine = try engine()
+        _ = try partial(engine)
+        let menu = engine.sendAndWait(.setCaret(5))
+        let choice = try XCTUnwrap(menu.candidates.firstIndex { $0.genuine == "好" })
+        let result = engine.sendAndWait(.select(choice))
+        XCTAssertTrue(result.preedit.hasPrefix("你好"))
+        let before = engine.sendAndWait(.setCaret(8))
+        RimeEngine.closeUserDictionaries()
+        let after = engine.sendAndWait(.setCaret(8))
+        XCTAssertEqual(after.preedit, before.preedit)
+        XCTAssertEqual(after.caret, before.caret)
+        XCTAssertEqual(after.candidates.first?.text, before.candidates.first?.text)
+        XCTAssertNil(after.commit)
+    }
+}
