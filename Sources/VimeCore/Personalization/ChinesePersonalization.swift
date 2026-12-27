@@ -103,11 +103,15 @@ import Foundation
     /// Learns a kept, explicitly confirmed word. The caller has checked the
     /// field, the learning permission and the exclusion list.
     func learnSemantic(_ word: String, day: Int = ChineseSemanticProfile.dayNumber()) {
-        guard options.semantic, field() != nil, currentSemantic, let table = semanticTable, var profile = semanticProfile,
+        guard options.semantic, field() != nil, currentSemantic, let table = semanticTable,
               (2...4).contains(word.count), word.unicodeScalars.allSatisfy({ $0.properties.isIdeographic }),
               let vector = table.vector(word) else { return }
         if day != semanticSeenDay { semanticSeen = []; semanticSeenDay = day }
         guard semanticSeen.insert(ChineseSemanticTable.hash(word)).inserted else { return }
+        // Another live session may have learned since this one opened.
+        // Rebase only at confirmation, keeping per-key scoring in memory.
+        guard var profile = ChineseSemanticProfileStore.loadForUpdate(from: defaults, fingerprint: table.fingerprint,
+                                                                      day: day) else { return }
         profile.learn(vector, day: day)
         semanticProfile = profile
         ChineseSemanticProfileStore.save(profile, to: defaults)
@@ -122,6 +126,10 @@ import Foundation
 
     func kept(_ features: ChineseSpellingFeatures, day: Double) {
         guard options.spelling, field() != nil, features.syllableCount > 0, current else { return }
+        if let stored = defaults.data(forKey: key) {
+            guard let latest = ChineseSpellingHabit(data: stored) else { return }
+            habit = latest
+        }
         habit.record(features.form, syllables: features.syllableCount, day: day)
         if let data = habit.data { defaults.set(data, forKey: key) }
     }

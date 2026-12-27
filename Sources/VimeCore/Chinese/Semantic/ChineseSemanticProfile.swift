@@ -34,11 +34,21 @@ nonisolated struct ChineseSemanticProfile: Codable, Equatable, Sendable {
         self.day = day
     }
 
+    fileprivate var validSnapshot: Bool {
+        // The persisted day comes from a calendar, and every confirmation
+        // contributes at most one unit to a component of the daily sum.
+        guard Int32(exactly: day) != nil, todayCount >= 0, words >= todayCount, words < Int.max,
+              pastWeight.isFinite, pastWeight >= 0, pastWeight <= Double(words),
+              past.count == ChineseSemanticTable.dimensions, today.count == past.count else { return false }
+        return today.allSatisfy { $0.isFinite && abs($0) <= Float(todayCount) }
+            && past.allSatisfy { $0.isFinite && abs($0) <= Float(words) }
+    }
+
     var isEmpty: Bool { pastWeight == 0 && todayCount == 0 }
 
     private static func unit(_ v: [Float]) -> [Float]? {
         let norm = v.reduce(Float(0)) { $0 + $1 * $1 }.squareRoot()
-        return norm > 1e-10 ? v.map { $0 / norm } : nil
+        return norm.isFinite && norm > 1e-10 ? v.map { $0 / norm } : nil
     }
 
     private static func decay(_ days: Int) -> Double { days > 0 ? pow(0.5, Double(days) / halfLife) : 1 }
@@ -48,13 +58,15 @@ nonisolated struct ChineseSemanticProfile: Codable, Equatable, Sendable {
     /// Folds finished days into the past when `now` is a later day.
     private mutating func roll(to now: Int) {
         guard now > day else { return }
-        let fade = Float(Self.decay(now - day))
+        let delta = now.subtractingReportingOverflow(day)
+        let decay = Self.decay(delta.overflow ? Int.max : delta.partialValue)
+        let fade = Float(decay)
         past = past.map { $0 * fade }
-        pastWeight *= Self.decay(now - day)
+        pastWeight *= decay
         if let direction = Self.unit(today) {
-            let weight = Float(todayWeight) * Float(Self.decay(now - day))
+            let weight = Float(todayWeight) * Float(decay)
             past = zip(past, direction).map { $0 + $1 * weight }
-            pastWeight += todayWeight * Self.decay(now - day)
+            pastWeight += todayWeight * decay
         }
         today = Array(repeating: 0, count: today.count)
         todayCount = 0
@@ -64,9 +76,9 @@ nonisolated struct ChineseSemanticProfile: Codable, Equatable, Sendable {
     /// Adds one confirmed word's direction on day `now`; a day before the
     /// current one (the clock moved back) counts as the current one.
     mutating func learn(_ direction: [Float], day now: Int) {
-        guard direction.count == today.count else { return }
+        guard direction.count == today.count, let unit = Self.unit(direction),
+              words < Int.max, todayCount < Int.max else { return }
         roll(to: now)
-        guard let unit = Self.unit(direction) else { return }
         today = zip(today, unit).map(+)
         todayCount += 1
         words += 1
@@ -99,10 +111,17 @@ nonisolated enum ChineseSemanticProfileStore {
     static let key = "m8.semantic.profile.v1"
 
     static func load(from defaults: UserDefaults, fingerprint: Data, day: Int) -> ChineseSemanticProfile {
-        if let data = defaults.data(forKey: key),
-           let profile = try? JSONDecoder().decode(ChineseSemanticProfile.self, from: data),
-           profile.fingerprint == fingerprint {
-            return profile
+        loadForUpdate(from: defaults, fingerprint: fingerprint, day: day)
+            ?? ChineseSemanticProfile(fingerprint: fingerprint, day: day)
+    }
+
+    /// Missing data or a new table starts a fresh profile. Leave unreadable
+    /// state intact until an explicit clear, just as for spelling habits.
+    static func loadForUpdate(from defaults: UserDefaults, fingerprint: Data, day: Int) -> ChineseSemanticProfile? {
+        if let data = defaults.data(forKey: key) {
+            guard let profile = try? JSONDecoder().decode(ChineseSemanticProfile.self, from: data),
+                  profile.validSnapshot else { return nil }
+            if profile.fingerprint == fingerprint { return profile }
         }
         return ChineseSemanticProfile(fingerprint: fingerprint, day: day)
     }

@@ -35,12 +35,12 @@ nonisolated final class ChineseSemanticTable: @unchecked Sendable {
         guard let data = try? Data(contentsOf: url, options: .alwaysMapped), data.count >= Self.headerSize,
               Array(data.prefix(4)) == Self.magic else { return nil }
         func u32(_ at: Int) -> Int { Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt32.self) }.littleEndian) }
-        func u64(_ at: Int) -> Int { Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt64.self) }.littleEndian) }
+        func u64(_ at: Int) -> Int? { Int(exactly: data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: at, as: UInt64.self) }.littleEndian) }
         let dims = Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 12, as: UInt16.self) }.littleEndian)
         let count = u32(8)
         let fingerprint = data.subdata(in: 16..<32)
-        let hashOffset = u64(32), rowOffset = u64(40), total = u64(48)
-        guard u32(4) == 1, dims == Self.dimensions, data[14] == 2, total == data.count, fingerprint == expected,
+        guard let hashOffset = u64(32), let rowOffset = u64(40), let total = u64(48),
+              u32(4) == 1, dims == Self.dimensions, data[14] == 2, total == data.count, fingerprint == expected,
               count > 0, hashOffset == Self.headerSize, rowOffset == hashOffset + 8 * count,
               rowOffset + count * (4 + dims) == total else { return nil }
         self.data = data
@@ -72,6 +72,7 @@ nonisolated final class ChineseSemanticTable: @unchecked Sendable {
             else { return nil }
             let row = rowOffset + low * rowSize
             let scale = Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: row, as: UInt32.self)))
+            guard scale.isFinite, scale > 0, scale <= Float.greatestFiniteMagnitude / 128 else { return nil }
             return (0..<Self.dimensions).map { Float(Int8(bitPattern: bytes[row + 4 + $0])) * scale }
         }
     }

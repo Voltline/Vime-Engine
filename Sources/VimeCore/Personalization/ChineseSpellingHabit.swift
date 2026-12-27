@@ -54,7 +54,7 @@ nonisolated struct ChineseSpellingHabit: Equatable, Sendable {
             next.longPos *= long; next.longNeg *= long
             next.shortPos *= recent; next.shortNeg *= recent
             next.lastDay = max(lastDay, day)
-            next.rawUpdates += 1
+            if next.rawUpdates < Int.max { next.rawUpdates += 1 }
             self = next
         }
 
