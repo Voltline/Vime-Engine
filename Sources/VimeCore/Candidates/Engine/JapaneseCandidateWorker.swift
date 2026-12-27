@@ -215,13 +215,10 @@ public final class JapaneseCandidateWorker {
             }
             guard !attempted else { return }
             attempted = true
-            #if os(iOS)
-            CoreMLCompileCache.pruneOnce()
-            #endif
+            let resourceBundle = Self.testBundle ?? .main
             let log = Logger(subsystem: "com.Voltline.Vime", category: "LanguageModel")
             let started = ProcessInfo.processInfo.systemUptime
             do {
-                let resourceBundle = Self.testBundle ?? .main
                 var japaneseV6: JapaneseLanguageModelV6?, chinese: ChineseLanguageModel?
                 try autoreleasepool {
                     switch language {
