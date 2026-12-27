@@ -201,19 +201,35 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
     init(directory: URL?) {
         self.directory = directory
         self.snapshot = Snapshot()
-        guard let url = directory?.appendingPathComponent("state.json") else { return }
+        guard let directory, var decoded = readStoredSnapshot(in: directory) else { return }
+        dirty = decoded.migrate()
+        snapshot = decoded
+    }
+
+    /// Runs on `ioQueue` except in `init`.
+    private func readStoredSnapshot(in directory: URL) -> Snapshot? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if var decoded = try? stateFile.read(url, limit: Self.fileLimit, decode: { data in
+        return try? stateFile.read(directory.appendingPathComponent("state.json"), limit: Self.fileLimit, decode: { data in
             let stored = try decoder.decode(Snapshot.self, from: data)
             guard (1...Snapshot.currentVersion).contains(stored.version) else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             return stored
-        }) {
-            dirty = decoded.migrate()
-            snapshot = decoded
-        }
+        })
+    }
+
+    /// Another keyboard process saved first. Carry on from its file rather
+    /// than stop saving for the rest of this process; the samples since the
+    /// last save here are dropped. A damaged or newer file stays untouched.
+    private func adoptStoredSnapshot(in directory: URL) {
+        guard var decoded = readStoredSnapshot(in: directory) else { return }
+        let migrated = decoded.migrate()
+        lock.lock()
+        snapshot = decoded
+        dirty = migrated
+        updatesSinceFlush = 0
+        lock.unlock()
     }
 
     // MARK: - Query
@@ -391,7 +407,7 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
         updatesSinceFlush = 0
         // Submit under the same lock as reset so snapshots cannot overtake one another.
         ioQueue.async { [self] in
-            guard !stateFile.requiresReload else { return }
+            guard !stateFile.requiresReload else { return adoptStoredSnapshot(in: directory) }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
@@ -400,7 +416,7 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
                                    limit: Self.fileLimit)
             } catch {
                 // Retry a transient failure with the newest snapshot on the next flush.
-                guard !stateFile.requiresReload else { return }
+                guard !stateFile.requiresReload else { return adoptStoredSnapshot(in: directory) }
                 lock.lock()
                 dirty = true
                 lock.unlock()

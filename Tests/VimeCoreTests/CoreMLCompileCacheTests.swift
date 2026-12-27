@@ -226,7 +226,7 @@ final class CoreMLCompileCacheTests: XCTestCase {
 }
 
 extension CoreMLCompileCacheTests {
-    func testIncompleteKeptCopiesFallBackWithoutChangingBundledWeights() throws {
+    func testDamagedKeptCopiesAreReplacedWithoutChangingBundledWeights() throws {
         let fm = FileManager.default
         let source = try fakeModel(in: "Install")
         let models = caches.appendingPathComponent("models")
@@ -248,7 +248,8 @@ extension CoreMLCompileCacheTests {
                 try fm.removeItem(at: weights)
                 try fm.createDirectory(at: weights, withIntermediateDirectories: false)
             }
-            XCTAssertEqual(load(), source)
+            XCTAssertEqual(load(), kept)
+            XCTAssertEqual(try Data(contentsOf: weights), Data(repeating: 7, count: 64))
             XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("weights/weight.bin")), Data(repeating: 7, count: 64))
         }
     }

@@ -353,7 +353,7 @@ extension KeyboardSettingsBackupLearningTests {
         }
     }
 
-    func testPendingJapaneseResetDoesNotExportDeletedPreferencesOrAcceptDoomedRestore() throws {
+    func testPendingJapaneseResetDoesNotExportDeletedPreferencesAndRestoresTheRest() throws {
         let d = device("pending")
         let preferences = try XCTUnwrap(d.learning.preferences)
         preferences.record(reading: "チャ", surface: "茶")
@@ -365,21 +365,23 @@ extension KeyboardSettingsBackupLearningTests {
         decoder.dateDecodingStrategy = .iso8601
         let archive = try decoder.decode(KeyboardSettingsBackup.Archive.self, from: make(d))
         XCTAssertNil(archive.candidatePreferences)
-        XCTAssertThrowsError(try restore(data, to: d))
+        // Someone who never types Japanese never runs the clear; the rest of
+        // the backup still comes back.
+        XCTAssertNoThrow(try restore(data, to: d))
         requests.japanese.complete(try XCTUnwrap(requests.japanese.requestID))
         XCTAssertNoThrow(try restore(data, to: d))
     }
 }
 
 extension KeyboardSettingsBackupLearningTests {
-    func testQueuedJapaneseForgetBlocksOnlyOverlappingRestoreBeforeAnyWrites() throws {
+    func testQueuedJapaneseForgetSkipsOnlyOverlappingPreferences() throws {
         let source = device("queued-source"), destination = device("queued-destination")
         try learn(source)
         let backup = try make(source)
         let requests = KeyboardLearningResetRequests(defaults: destination.defaults)
         requests.queueJapaneseForgets([("フンイキ", "雰囲気")])
-        XCTAssertThrowsError(try restore(backup, to: destination))
-        XCTAssertTrue(try destination.learning.chinese.words().isEmpty)
+        XCTAssertNoThrow(try restore(backup, to: destination))
+        XCTAssertFalse(try destination.learning.chinese.words().isEmpty)
         requests.removeJapaneseForgets(requests.japaneseForgets)
         requests.queueJapaneseForgets([("チャ", "茶")])
         XCTAssertNoThrow(try restore(backup, to: destination))

@@ -135,17 +135,19 @@ public nonisolated enum KeyboardSettingsBackup {
         let japaneseWords = try archive.japaneseDictionary.map { try japanese.prepareImport($0) }
         let chineseWords = try archive.chineseDictionary.map { try chinese.prepareImport($0) }
         let requests = KeyboardLearningResetRequests(defaults: defaults)
+        var restoresPreferences = archive.candidatePreferences != nil
         // Learning is checked too, so a damaged part stops the restore here.
         if let learning {
             if let data = archive.chineseLearnedWords, !ChineseLearnedWords.isReadableBackup(data) { throw Failure.unreadable }
             if let data = archive.candidatePreferences {
                 guard let preferences = learning.preferences else { throw CocoaError(.fileWriteNoPermission) }
                 guard let count = preferences.backupEntryCount(data) else { throw Failure.unreadable }
-                // The next Japanese conversion would discard these preferences.
-                // Stop before merging any other language. Leave deletions intact.
+                // The next Japanese conversion would discard these preferences,
+                // and someone who never types Japanese never runs it. Leave the
+                // deletions intact and restore everything else.
                 if count > 0 && (requests.japaneseResetPending ||
                     preferences.backupConflictsWithForgets(data, queued: requests.japaneseForgets)) {
-                    throw Failure.pendingJapaneseDeletion
+                    restoresPreferences = false
                 }
             }
             if let data = archive.koreanLearning, KoreanPersonalLearningStore.backupWordCount(data) == nil { throw Failure.unreadable }
@@ -157,7 +159,7 @@ public nonisolated enum KeyboardSettingsBackup {
                 if let data = archive.chineseLearnedWords {
                     summary.learnedRecords += try learning.chinese.restoreBackup(data)
                 }
-                if let data = archive.candidatePreferences, let preferences = learning.preferences {
+                if restoresPreferences, let data = archive.candidatePreferences, let preferences = learning.preferences {
                     summary.learnedRecords += preferences.restoreBackup(data)
                     if preferences.persistenceError != nil { throw CocoaError(.fileWriteUnknown) }
                 }

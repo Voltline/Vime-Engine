@@ -172,14 +172,18 @@ nonisolated enum CoreMLCompileCache {
 
     /// The kept copy of `bundled` for the model with manifest `digest`,
     /// made now if missing, or `bundled` when there is no kept copy (no
-    /// `root`, or the copy failed). A copy is never remade over one that
-    /// exists: Core ML would compile a new copy again even at the same path.
+    /// `root`, or the copy failed). A whole copy is never remade: Core ML
+    /// would compile a new copy again even at the same path. A damaged one
+    /// is replaced, or every later launch would load from the bundle.
     static func stableModelURL(bundled: URL, digest: String, root: URL? = keptRoot,
                                fileManager: FileManager = .default) -> URL {
         guard let root else { return bundled }
         let folder = root.appendingPathComponent(String(digest.prefix(32)), isDirectory: true)
         let kept = folder.appendingPathComponent(bundled.lastPathComponent, isDirectory: true)
-        if fileManager.fileExists(atPath: kept.path) { return usableCopy() }
+        if fileManager.fileExists(atPath: kept.path) {
+            if usableCopy() == kept { return kept }
+            try? fileManager.removeItem(at: kept)
+        }
         // Cache eviction can leave a directory with only some of its files.
         // Compare metadata only, without paging the weights into memory.
         func usableCopy() -> URL {

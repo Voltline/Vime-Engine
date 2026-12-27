@@ -56,6 +56,19 @@ final class CalibrationStorageTests: XCTestCase {
         XCTAssertEqual(KeyHitCalibration(directory: directory).currentSnapshot().summary.committedSamples, 2)
     }
 
+    func testInstanceThatLostAConflictKeepsSavingFromTheNewerFile() throws {
+        let earlier = KeyHitCalibration(directory: directory)
+        let later = KeyHitCalibration(directory: directory)
+        sample(later)
+        later.flushSync()
+        sample(earlier)
+        earlier.flushSync()
+        XCTAssertEqual(earlier.currentSnapshot().summary.committedSamples, 1)
+        sample(earlier)
+        earlier.flushSync()
+        XCTAssertEqual(KeyHitCalibration(directory: directory).currentSnapshot().summary.committedSamples, 2)
+    }
+
     func testMigrationAndNewObservationsSurviveReload() throws {
         let old = Data(#"{"version":2,"updatedAt":"2026-01-01T00:00:00Z","buckets":{"portrait":{"a":{"dx":0.1,"count":8}}},"summary":{}}"#.utf8)
         try old.write(to: file)
