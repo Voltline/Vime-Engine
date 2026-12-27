@@ -50,3 +50,93 @@ final class ChineseInterruptedMergeTests: XCTestCase {
         _ = engine.sendAndWait(.clear)
     }
 }
+
+final class RimeCompositionContinuityTests: XCTestCase {
+    private func engine() throws -> RimeEngine {
+        guard let data = ProcessInfo.processInfo.environment["VIME_RIME_DATA"] else { throw XCTSkip("Requires Rime data") }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = directory.lastPathComponent
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock {
+            RimeEngine.closeUserDictionaries()
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let requests = KeyboardLearningResetRequests(defaults: defaults)
+        requests.request()
+        RimeEngine.reopenUserDictionaries()
+        let engine = RimeEngine(data: URL(fileURLWithPath: data), userDirectory: directory, resetRequests: requests)
+        _ = engine.sendAndWait(.clear)
+        return engine
+    }
+
+    func testNextKeyAfterCloseResumesAtCaret() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        XCTAssertEqual(engine.sendAndWait(.setCaret(2)).caret, 2)
+        RimeEngine.closeUserDictionaries()
+        XCTAssertEqual(engine.sendAndWait(.type("men")).input, "nimenhao")
+    }
+
+    func testReopeningAheadOfBackspaceKeepsCaret() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        _ = engine.sendAndWait(.setCaret(2))
+        RimeEngine.closeUserDictionaries()
+        RimeEngine.reopenUserDictionaries()
+        XCTAssertEqual(engine.sendAndWait(.backspace).input, "nhao")
+    }
+
+    func testChangingFuzzySchemaRetainsCaret() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        _ = engine.sendAndWait(.setCaret(2))
+        XCTAssertEqual(engine.sendAndWait(.setFuzzy(.retroflex)).caret, 2)
+        XCTAssertEqual(engine.sendAndWait(.type("men")).input, "nimenhao")
+    }
+
+    func testSpellingMissDoesNotCreateAnInput() throws {
+        let engine = try engine()
+        let state = engine.sendAndWait(.selectSpelling(input: "cha", text: "面包"))
+        XCTAssertFalse(state.isComposing)
+        XCTAssertNil(state.commit)
+    }
+
+    func testSpellingMissRetainsCaretAndCandidates() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        let before = engine.sendAndWait(.setCaret(2))
+        let after = engine.sendAndWait(.selectSpelling(input: "cha", text: "面包"))
+        XCTAssertEqual(after.input, before.input)
+        XCTAssertEqual(after.caret, before.caret)
+        XCTAssertEqual(after.candidates.first?.text, before.candidates.first?.text)
+    }
+
+    func testClosedInputReplacementDoesNotInheritOldCaret() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        _ = engine.sendAndWait(.setCaret(2))
+        RimeEngine.closeUserDictionaries()
+        _ = engine.sendAndWait(.setInput("cha"))
+        XCTAssertFalse(RimeEngine.userDictionaryIsOpen())
+        XCTAssertEqual(engine.sendAndWait(.type("dian")).input, "chadian")
+    }
+}
+
+extension RimeCompositionContinuityTests {
+    func testSpellingHitStillCommitsAndClearsInput() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("shenme"))
+        let result = engine.sendAndWait(.selectSpelling(input: "nihao", text: "你好"))
+        XCTAssertEqual(result.commit, "你好")
+        XCTAssertFalse(result.isComposing)
+    }
+
+    func testScriptChangesKeepTheExistingCaret() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        _ = engine.sendAndWait(.setCaret(2))
+        XCTAssertEqual(engine.sendAndWait(.setTraditional(true)).caret, 2)
+        XCTAssertEqual(engine.sendAndWait(.setTaiwanForms(true)).caret, 2)
+    }
+}
