@@ -45,7 +45,7 @@ public nonisolated final class ChineseUserDictionaryStore {
     static let revisionKey = "vime.chineseUserDictionaryRevision"
     private let defaults: UserDefaults
     private let url: URL
-    private var file = UserDictionaryFile()
+    private var file = VersionedStoreFile()
     private var revision: String?
     private enum Snapshot { case empty, current, fallback }
     private var snapshot = Snapshot.empty
@@ -79,7 +79,7 @@ public nonisolated final class ChineseUserDictionaryStore {
 
     private func entries(at current: String?) throws -> [ChineseUserPhrase] {
         if snapshot == .current && current == revision { return cached }
-        let values = try file.read(url, limit: Self.maximumBytes, decode: Self.decode)
+        let values = try file.read(url, limit: Self.maximumBytes, decode: Self.decode) ?? []
         remember(values, revision: current)
         return values
     }
