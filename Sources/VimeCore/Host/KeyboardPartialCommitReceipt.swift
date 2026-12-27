@@ -17,7 +17,7 @@ public nonisolated struct KeyboardPartialCommitReceipt {
 
     public init?(document: String, before: String?, after: String?, selection: String?,
           ownedMark: String?, edits: [KeyboardEdit], preedit: KeyboardPreedit?) {
-        guard selection?.isEmpty != false, !edits.isEmpty else { return nil }
+        guard !document.isEmpty, selection?.isEmpty != false, !edits.isEmpty else { return nil }
         var text = ""
         for (index, edit) in edits.enumerated() {
             switch edit {
@@ -43,7 +43,9 @@ public nonisolated struct KeyboardPartialCommitReceipt {
     }
 
     public init?(replacement: KeyboardTextReplacement) {
-        guard !replacement.anchor.hasSelection, let before = replacement.anchor.before,
+        guard !replacement.anchor.document.isEmpty, !replacement.anchor.hasSelection,
+              !replacement.committedSuffix.isEmpty || replacement.markedText?.isEmpty == false,
+              let before = replacement.anchor.before,
               before.hasSuffix(replacement.committedSuffix),
               replacement.committedSuffix.count + (replacement.markedText?.count ?? 0) <= KeyboardCalculation.maximumCharacters else { return nil }
         document = replacement.anchor.document

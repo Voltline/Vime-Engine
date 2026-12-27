@@ -303,3 +303,56 @@ final class RimeSmokeTests: XCTestCase {
         }
     }
 }
+
+extension RimeSmokeTests {
+    func testSavedChoicesAreIndependentOfSourceAndDoNotCommit() throws {
+        let source = vime_rime_create_session()
+        defer { vime_rime_destroy_session(source) }
+        type("nihaoma", into: source)
+        XCTAssertNil(vime_rime_save_choices(source))
+        let menu = snapshot(source)
+        XCTAssertTrue(vime_rime_select_candidate(source, try XCTUnwrap(menu.candidates.firstIndex(of: "你好"))))
+        let choices = try XCTUnwrap(vime_rime_save_choices(source))
+        defer { vime_rime_free_choices(choices) }
+        vime_rime_clear(source)
+        let target = vime_rime_create_session()
+        defer { vime_rime_destroy_session(target) }
+        type("cha", into: target)
+        XCTAssertFalse(vime_rime_restore_choices(target, choices))
+        XCTAssertEqual(snapshot(target).input, "cha")
+        vime_rime_clear(target)
+        type("nihaoma", into: target)
+        XCTAssertTrue(vime_rime_restore_choices(target, choices))
+        let resumed = snapshot(target)
+        XCTAssertNil(resumed.commit)
+        XCTAssertEqual(resumed.candidates.first, "吗")
+        XCTAssertTrue(vime_rime_select_candidate(target, 0))
+        XCTAssertEqual(snapshot(target).commit, "你好吗")
+        XCTAssertNil(snapshot(target).commit)
+    }
+
+    func testReplayNonLeadingChoiceAtMiddleCaret() throws {
+        let source = vime_rime_create_session()
+        defer { vime_rime_destroy_session(source) }
+        type("nihao", into: source)
+        vime_rime_set_caret(source, 2)
+        let index = try XCTUnwrap(snapshot(source).candidates.firstIndex(of: "泥"))
+        XCTAssertGreaterThan(index, 0)
+        XCTAssertTrue(vime_rime_select_candidate(source, index))
+        let choices = try XCTUnwrap(vime_rime_save_choices(source))
+        defer { vime_rime_free_choices(choices) }
+        vime_rime_clear(source)
+        for _ in 0..<10 {
+            let target = vime_rime_create_session()
+            defer { vime_rime_destroy_session(target) }
+            type("nihao", into: target)
+            XCTAssertTrue(vime_rime_restore_choices(target, choices))
+            vime_rime_set_caret(target, 5)
+            let resumed = snapshot(target)
+            XCTAssertNil(resumed.commit)
+            XCTAssertTrue(vime_rime_select_candidate(target, try XCTUnwrap(resumed.candidates.firstIndex(of: "好"))))
+            XCTAssertEqual(snapshot(target).commit, "泥好")
+            XCTAssertNil(snapshot(target).commit)
+        }
+    }
+}

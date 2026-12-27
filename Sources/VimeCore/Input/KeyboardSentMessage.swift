@@ -14,7 +14,11 @@ public final class KeyboardSentMessage {
     /// The most of a sent message kept (its end, where the next sentence follows).
     static let limit = 64
 
-    private struct Snapshot { let document: String; let before: String?; let after: String? }
+    private struct Snapshot {
+        let document: String
+        let ending: String?
+        let at: TimeInterval
+    }
     private var snapshot: Snapshot?
     private var sent: (text: String, document: String, at: TimeInterval)?
 
@@ -22,19 +26,34 @@ public final class KeyboardSentMessage {
     /// that held text and is now empty, without Vime deleting it, was sent.
     public func observe(document: String, before: String?, after: String?, ownDeletion: Bool,
                  now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard !document.isEmpty, before != nil || after != nil else { forget(); return }
+        if let sent, sent.document != document || !Self.recent(sent.at, now: now) { self.sent = nil }
         if let previous = snapshot, previous.document == document, !ownDeletion,
-           before == "", after == "",
-           let text = previous.before?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-           (previous.after ?? "").allSatisfy(\.isWhitespace) {
-            sent = (String(text.suffix(Self.limit)), document, now)
+           before == "", after == "", Self.recent(previous.at, now: now),
+           let ending = previous.ending {
+            sent = (ending, document, now)
         }
-        if let sent, sent.document != document { self.sent = nil }
-        snapshot = Snapshot(document: document, before: before, after: after)
+        // Retain only a possible ending. An unavailable tail cannot establish
+        // that the caret was at the end of a complete message.
+        var ending: String?
+        if let before, let after, after.allSatisfy(\.isWhitespace),
+           let last = before.lastIndex(where: { !$0.isWhitespace }) {
+            let trimmed = before[...last].drop(while: \.isWhitespace)
+            ending = String(trimmed.suffix(Self.limit))
+        }
+        snapshot = Snapshot(document: document, ending: ending, at: now)
+    }
+
+    private static func recent(_ time: TimeInterval, now: TimeInterval) -> Bool {
+        now >= time && now - time < lifetime
     }
 
     /// The message last sent from the field `observe` saw last, while it is recent.
     func text(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> String? {
-        guard let sent, sent.document == snapshot?.document, now - sent.at < Self.lifetime else { return nil }
+        guard let sent, sent.document == snapshot?.document, Self.recent(sent.at, now: now) else {
+            self.sent = nil
+            return nil
+        }
         return sent.text
     }
 

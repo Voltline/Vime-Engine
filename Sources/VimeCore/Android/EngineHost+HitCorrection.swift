@@ -24,7 +24,6 @@ extension EngineHost {
         static let maxDeletedStack = 3
     }
 
-    nonisolated(unsafe) static let hitTracker = HitTracker()
     var hitCalibration: KeyHitCalibration { KeyHitCalibration.shared }
 
     private struct LetterBody { let letter: Character; let body: CGRect }
@@ -187,7 +186,7 @@ extension EngineHost {
 
     /// recordCalibratedLetterTap: `{"letter","raw","x","y","body":[..],"calibrated","corrected","bucket","prolonged","pad"}`.
     public func letterTapDone(_ json: String) {
-        guard let data = json.data(using: .utf8),
+        guard !privateInput, let data = json.data(using: .utf8),
               let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let letter = (input["letter"] as? String)?.first, let rawLetter = (input["raw"] as? String)?.first,
               let rect = input["body"] as? [Any], rect.count == 4 else { return }
@@ -198,7 +197,7 @@ extension EngineHost {
         let bucket = Self.bucket(input)
         let (prolonged, korean) = padFlags(input)
         let now = Date().timeIntervalSince1970
-        let tracker = Self.hitTracker
+        let tracker = hitTracker
 
         // A tap that fixes the key just backspaced: a 1–3 key roll-back.
         if let entry = tracker.deletedStack.last,
@@ -221,7 +220,7 @@ extension EngineHost {
 
     /// recordCalibrationBackspace.
     public func calibrationBackspace(bulk: Bool) {
-        let tracker = Self.hitTracker
+        let tracker = hitTracker
         if bulk { tracker.pendingTaps.removeAll(); tracker.deletedStack.removeAll(); return }
         if let popped = tracker.pendingTaps.popLast() {
             tracker.deletedStack.append((popped, Date().timeIntervalSince1970))
@@ -233,7 +232,8 @@ extension EngineHost {
 
     /// recordCalibrationEdits: taps of a committed word or phrase teach their keys.
     func recordCalibrationEdits(_ edits: [KeyboardEdit]) {
-        let tracker = Self.hitTracker
+        guard !privateInput else { return }
+        let tracker = hitTracker
         guard !tracker.pendingTaps.isEmpty else { return }
         let committed = edits.contains { edit in
             switch edit {
@@ -256,8 +256,8 @@ extension EngineHost {
 
     /// releaseInactiveResources: the keyboard went away.
     public func flushCalibration() {
-        Self.hitTracker.pendingTaps.removeAll()
-        Self.hitTracker.deletedStack.removeAll()
+        hitTracker.pendingTaps.removeAll()
+        hitTracker.deletedStack.removeAll()
         hitCalibration.flushAsync()
     }
 

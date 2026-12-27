@@ -168,3 +168,36 @@ extension PersonalizationTests {
         XCTAssertEqual(ordered(original, .spelling), original)
     }
 }
+
+extension PersonalizationTests {
+    @MainActor func testLearningResetRetiresOldSpellingAndCorrectionState() throws {
+        let root = try directory()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let requests = KeyboardLearningResetRequests(defaults: defaults)
+        func open(_ id: String) -> ChinesePersonalization {
+            ChinesePersonalization(options: .init(spelling: true, corrections: true, resetID: id),
+                                   defaults: defaults, directory: root, field: { "field" })
+        }
+        let initial = requests.chineseAndGlobalID
+        let old = open(initial)
+        let short = try XCTUnwrap(ChineseSpellingFeatures(letters: "nh", preedit: "n h"))
+        for i in 0..<10 {
+            old.kept(short, day: 1)
+            old.keptSkip(.init(kind: .spelling, fingerprint: i, document: "field", expected: "早餐"), text: "早餐")
+        }
+        XCTAssertTrue(old.findsMore(short, day: 1))
+        XCTAssertTrue(old.shouldSwap(.spelling))
+        requests.chinese.request()
+        XCTAssertFalse(old.findsMore(short, day: 1))
+        XCTAssertFalse(old.shouldSwap(.spelling))
+        let fresh = open(requests.chineseAndGlobalID)
+        old.kept(short, day: 1)
+        XCTAssertNil(defaults.data(forKey: "m8.active.forms.v1"))
+        fresh.kept(short, day: 1)
+        let saved = try XCTUnwrap(defaults.data(forKey: "m8.active.forms.v1"))
+        _ = open(initial)
+        XCTAssertEqual(defaults.data(forKey: "m8.active.forms.v1"), saved)
+        XCTAssertEqual(defaults.string(forKey: "m8.active.reset"), requests.chineseAndGlobalID)
+    }
+}

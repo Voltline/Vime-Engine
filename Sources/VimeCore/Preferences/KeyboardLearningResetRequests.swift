@@ -17,6 +17,12 @@ public nonisolated struct KeyboardLearningResetRequests: @unchecked Sendable {
     public var chinese: KeyboardLearningResetRequests { KeyboardLearningResetRequests(defaults: defaults, prefix: "vime.chineseLearningReset") }
     /// Requests that clear only what Japanese input learned.
     public var japanese: KeyboardLearningResetRequests { KeyboardLearningResetRequests(defaults: defaults, prefix: "vime.japaneseLearningReset") }
+    var chineseAndGlobalID: String {
+        [requestID, chinese.requestID].map { $0 ?? "" }.joined(separator: "|")
+    }
+
+    var japaneseResetPending: Bool { isPending || japanese.isPending }
+
     var requestKey: String { prefix + ".request" }
     var completedKey: String { prefix + ".completed" }
     var requestID: String? { defaults.string(forKey: requestKey) }

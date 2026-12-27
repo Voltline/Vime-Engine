@@ -107,6 +107,13 @@ bool vime_rime_select_schema(VimeRimeSession session, const char *schema);
 bool vime_rime_process_key(VimeRimeSession session, int32_t keycode, int32_t mask);
 /// Index into the whole candidate list.
 bool vime_rime_select_candidate(VimeRimeSession session, size_t index);
+// A value-only snapshot of selected, non-final segments. It owns no Rime
+// objects or dictionary handles. Restore only onto the same raw input.
+typedef struct VimeRimeChoices VimeRimeChoices;
+VimeRimeChoices *vime_rime_save_choices(VimeRimeSession session);
+bool vime_rime_restore_choices(VimeRimeSession session, const VimeRimeChoices *choices);
+void vime_rime_free_choices(VimeRimeChoices *choices);
+
 bool vime_rime_set_input(VimeRimeSession session, const char *input);
 void vime_rime_clear(VimeRimeSession session);
 /// Moves the caret to `position` in the raw input (clamped to its length):

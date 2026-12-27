@@ -76,7 +76,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// between is in both, and applying it twice gives the same words.
     /// Tests merge in `betweenReads`, after the first read and before the second.
     func words(resetPending: Bool = false, betweenReads: () throws -> Void) throws -> [ChineseLearnedWord] {
-        releaseHeldFiles()
+        try releaseHeldFiles()
         let waiting = try checkedPendingFiles().compactMap { file -> String? in
             do { return try String(contentsOf: file, encoding: .utf8) }
             // The keyboard may just have merged this batch into the database.
@@ -149,16 +149,20 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     /// under a name it does not read before the reset is requested, and
     /// renamed after: merged any earlier, the reset would delete them too.
     public func clearLearned(requests: KeyboardLearningResetRequests) throws {
+        try releaseHeldFiles()
+        let before = revision
         let imported = try words(resetPending: isResetPending(requests)).filter { !$0.wasLearned }
         Self.heldLock.lock(); defer { Self.heldLock.unlock() }
+        // A concurrent import or deletion changes which words must survive.
+        guard before == revision else { throw Failure.unreadable }
         if !imported.isEmpty {
             try write(imported.map { "\($0.text)\t\($0.pinyin)\t\($0.commits)\n" }.joined(), as: Self.heldExtension)
         }
-        discardPending()
+        try discardActiveFiles()
         requests.chinese.request()
         // The keyboard must see the request before the files.
         requests.synchronize()
-        renameHeldFiles()
+        try renameHeldFiles()
     }
 
     /// Removes the imported words that were never chosen.
@@ -170,20 +174,19 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     private static let heldExtension = "held"
 
     /// Files a `clearLearned` that never finished left behind.
-    private func releaseHeldFiles() {
+    private func releaseHeldFiles() throws {
         Self.heldLock.lock(); defer { Self.heldLock.unlock() }
-        renameHeldFiles()
+        try renameHeldFiles()
     }
 
-    private func renameHeldFiles() {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path)) ?? []
-        let held = names.filter { $0.hasSuffix("." + Self.heldExtension) }
-        guard !held.isEmpty else { return }
-        for name in held {
-            let file = pendingDirectory.appendingPathComponent(name)
-            try? FileManager.default.moveItem(at: file, to: file.deletingPathExtension().appendingPathExtension("txt"))
+    private func renameHeldFiles() throws {
+        let held = try files(withExtension: Self.heldExtension)
+        var changed = false
+        defer { if changed { defaults.set(UUID().uuidString, forKey: Self.revisionKey) } }
+        for file in held {
+            try FileManager.default.moveItem(at: file, to: file.deletingPathExtension().appendingPathExtension("txt"))
+            changed = true
         }
-        defaults.set(UUID().uuidString, forKey: Self.revisionKey)
     }
 
     /// Rime's text export: phrase, pinyin and how often it was chosen. Lines
@@ -279,8 +282,23 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
 
     /// Changes waiting are dropped with the dictionary they were meant for.
     public func discardPending() {
-        for file in pendingFiles() { try? FileManager.default.removeItem(at: file) }
-        defaults.set(UUID().uuidString, forKey: Self.revisionKey)
+        Self.heldLock.lock(); defer { Self.heldLock.unlock() }
+        // A global clear also retires imports staged by an interrupted language-only reset.
+        for file in (try? files(withExtension: Self.heldExtension)) ?? [] {
+            try? FileManager.default.removeItem(at: file)
+        }
+        try? discardActiveFiles()
+    }
+
+    private func discardActiveFiles() throws {
+        defer { defaults.set(UUID().uuidString, forKey: Self.revisionKey) }
+        var failure: Error?
+        for file in try checkedPendingFiles() {
+            do { try FileManager.default.removeItem(at: file) }
+            catch CocoaError.fileNoSuchFile { continue } // Already merged by the keyboard.
+            catch { failure = error }
+        }
+        if let failure { throw failure }
     }
 
     /// Lines in one waiting file. The keyboard merges a file in one go
@@ -289,6 +307,7 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     static let pendingFileLines = 2_000
 
     private func leave(_ lines: String) throws {
+        Self.heldLock.lock(); defer { Self.heldLock.unlock() }
         try write(lines, as: "txt")
         defaults.set(UUID().uuidString, forKey: Self.revisionKey)
     }
@@ -306,17 +325,24 @@ public nonisolated struct ChineseLearnedWords: @unchecked Sendable {
     }
 
     /// Whether anything learned may be stored, without reading the database.
-    public var hasStoredRecords: Bool { FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty }
+    public var hasStoredRecords: Bool {
+        FileManager.default.fileExists(atPath: database.path) || !pendingFiles().isEmpty
+            || (try? files(withExtension: Self.heldExtension).isEmpty) == false
+    }
 
     func pendingFiles() -> [URL] {
         (try? checkedPendingFiles()) ?? []
     }
 
     func checkedPendingFiles() throws -> [URL] {
+        try files(withExtension: "txt")
+    }
+
+    private func files(withExtension suffix: String) throws -> [URL] {
         let names: [String]
         do { names = try FileManager.default.contentsOfDirectory(atPath: pendingDirectory.path) }
-        catch CocoaError.fileReadNoSuchFile { return [] }
-        return names.filter { $0.hasSuffix(".txt") }.sorted().map { pendingDirectory.appendingPathComponent($0) }
+        catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile { return [] }
+        return names.filter { $0.hasSuffix("." + suffix) }.sorted().map { pendingDirectory.appendingPathComponent($0) }
     }
 
     // MARK: Keyboard

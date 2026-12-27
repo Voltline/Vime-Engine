@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -349,6 +350,73 @@ bool vime_rime_process_key(VimeRimeSession session, int32_t keycode, int32_t mas
 bool vime_rime_select_candidate(VimeRimeSession session, size_t index) {
     return guarded([&] { return bool(api()->select_candidate(session, index)); });
 }
+
+struct VimeRimeChoices {
+    struct Choice {
+        size_t start, end, menu_end, index, count;
+        std::string genuine;
+    };
+    std::string input;
+    std::vector<Choice> segments;
+};
+
+VimeRimeChoices *vime_rime_save_choices(VimeRimeSession session) {
+    std::unique_ptr<VimeRimeChoices> saved;
+    const bool ok = guarded([&] {
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *ctx = owner ? owner->context() : nullptr;
+        if (!ctx || !ctx->composition().GetConfirmedPosition()) return false;
+        saved = std::make_unique<VimeRimeChoices>();
+        saved->input = ctx->input();
+        for (const auto &seg : ctx->composition()) {
+            if (seg.status < rime::Segment::kSelected || seg.end >= saved->input.size()) break;
+            auto candidate = seg.GetSelectedCandidate();
+            if (!candidate || !seg.menu) break;
+            auto genuine = rime::Candidate::GetGenuineCandidate(candidate);
+            if (!genuine) break;
+            saved->segments.push_back({seg.start, seg.end, seg.start + seg.length,
+                                       seg.selected_index, seg.menu->candidate_count(), genuine->text()});
+        }
+        return !saved->segments.empty();
+    });
+    return ok ? saved.release() : nullptr;
+}
+
+void vime_rime_free_choices(VimeRimeChoices *choices) { delete choices; }
+
+bool vime_rime_restore_choices(VimeRimeSession session, const VimeRimeChoices *choices) {
+    return guarded([&] {
+        auto owner = rime::Service::instance().GetSession(session);
+        auto *ctx = owner ? owner->context() : nullptr;
+        if (!ctx || !choices || ctx->input() != choices->input) return false;
+        // Recreate the menu that was visible at each selection. Segment::Close
+        // shortens a partial selection, but length retains its original span.
+        for (const auto &part : choices->segments) {
+            ctx->set_caret_pos(part.menu_end);
+            if (!ctx->HasMenu()) return false;
+            const auto &seg = ctx->composition().back();
+            if (seg.start != part.start || seg.end < part.end || part.end >= ctx->input().size())
+                return false;
+            auto matches = [&](size_t index) {
+                auto candidate = seg.GetCandidateAt(index);
+                if (!candidate || candidate->end() != part.end) return false;
+                auto genuine = rime::Candidate::GetGenuineCandidate(candidate);
+                return genuine && genuine->text() == part.genuine;
+            };
+            // Dictionary order can change between sessions. Never select by
+            // rank alone or replay a final segment (which would commit).
+            size_t index = part.index;
+            if (!matches(index)) {
+                index = 0;
+                while (index < part.count && !matches(index)) ++index;
+                if (index == part.count) return false;
+            }
+            if (!ctx->Select(index)) return false;
+        }
+        return true;
+    });
+}
+
 
 bool vime_rime_set_input(VimeRimeSession session, const char *input) {
     return guarded([&] { return bool(api()->set_input(session, input)); });

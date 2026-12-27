@@ -61,3 +61,59 @@ final class KoreanLearningFileTests: XCTestCase {
         XCTAssertEqual(Set(store.allWords().map(\.surface)), ["학교", "사람", "시간"])
     }
 }
+
+extension KoreanLearningFileTests {
+    func testUnknownArchiveVersionIsNotRewrittenOrImported() throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        json["version"] = 2
+        let future = try JSONSerialization.data(withJSONObject: json)
+        try future.write(to: file)
+        XCTAssertNil(KoreanPersonalLearningStore.backupWordCount(future))
+        let store = KoreanPersonalLearningStore(directory: directory)
+        XCTAssertThrowsError(try store.restoreChecked(future))
+        _ = store.record(word: "친구", exclusionsActive: false)
+        store.flushSync()
+        XCTAssertEqual(try Data(contentsOf: file), future)
+    }
+
+    func testFlushCanRetryAfterTemporaryDirectoryFailure() throws {
+        let folder = directory.appendingPathComponent("offline")
+        try Data([1]).write(to: folder)
+        let store = KoreanPersonalLearningStore(directory: folder)
+        XCTAssertTrue(store.record(word: "학교", exclusionsActive: false))
+        store.flushSync()
+        try FileManager.default.removeItem(at: folder)
+        store.flushSync()
+        XCTAssertEqual(KoreanPersonalLearningStore(directory: folder).frequency(of: "학교"), 1)
+    }
+
+    func testFlushRespectsExternalClear() {
+        let keyboard = KoreanPersonalLearningStore(directory: directory)
+        _ = keyboard.record(word: "친구", exclusionsActive: false)
+        KoreanPersonalLearningStore(directory: directory).clearAllAndPersist()
+        keyboard.flushSync()
+        XCTAssertTrue(KoreanPersonalLearningStore(directory: directory).allWords().isEmpty)
+    }
+}
+
+extension KoreanLearningFileTests {
+    func testReleaseThenImmediateNewLearningKeepsBothWords() {
+        let store = KoreanPersonalLearningStore(directory: directory)
+        _ = store.record(word: "친구", exclusionsActive: false)
+        store.release()
+        _ = store.record(word: "하늘", exclusionsActive: false)
+        store.flushSync()
+        let reopened = KoreanPersonalLearningStore(directory: directory)
+        XCTAssertEqual(reopened.frequency(of: "친구"), 1)
+        XCTAssertEqual(reopened.frequency(of: "하늘"), 1)
+    }
+
+    func testDamagedArchiveCannotBeExportedAsAnEmptyStore() throws {
+        let original = try damage()
+        let store = KoreanPersonalLearningStore(directory: directory)
+        XCTAssertThrowsError(try store.checkedBackupData())
+        XCTAssertEqual(try Data(contentsOf: copy), original)
+        store.clearAllAndPersist()
+        XCTAssertNil(try store.checkedBackupData())
+    }
+}

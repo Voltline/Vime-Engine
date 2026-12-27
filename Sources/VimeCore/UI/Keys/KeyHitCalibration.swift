@@ -185,6 +185,9 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(label: "com.Voltline.Vime.KeyHitCalibration.io", qos: .utility)
     private let directory: URL?
+    // Confined to ioQueue after initialization. No file access during hit testing.
+    private var stateFile = VersionedStoreFile()
+    private static let fileLimit = 1 << 20
     private var snapshot: Snapshot
     private var updatesSinceFlush = 0
     private var dirty = false
@@ -197,17 +200,36 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
 
     init(directory: URL?) {
         self.directory = directory
+        self.snapshot = Snapshot()
+        guard let directory, var decoded = readStoredSnapshot(in: directory) else { return }
+        dirty = decoded.migrate()
+        snapshot = decoded
+    }
+
+    /// Runs on `ioQueue` except in `init`.
+    private func readStoredSnapshot(in directory: URL) -> Snapshot? {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let url = directory?.appendingPathComponent("state.json"),
-           let data = try? Data(contentsOf: url),
-           var decoded = try? decoder.decode(Snapshot.self, from: data) {
-            let migrated = decoded.migrate()
-            self.snapshot = decoded
-            self.dirty = migrated
-        } else {
-            self.snapshot = Snapshot()
-        }
+        return try? stateFile.read(directory.appendingPathComponent("state.json"), limit: Self.fileLimit, decode: { data in
+            let stored = try decoder.decode(Snapshot.self, from: data)
+            guard (1...Snapshot.currentVersion).contains(stored.version) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return stored
+        })
+    }
+
+    /// Another keyboard process saved first. Carry on from its file rather
+    /// than stop saving for the rest of this process; the samples since the
+    /// last save here are dropped. A damaged or newer file stays untouched.
+    private func adoptStoredSnapshot(in directory: URL) {
+        guard var decoded = readStoredSnapshot(in: directory) else { return }
+        let migrated = decoded.migrate()
+        lock.lock()
+        snapshot = decoded
+        dirty = migrated
+        updatesSinceFlush = 0
+        lock.unlock()
     }
 
     // MARK: - Query
@@ -361,13 +383,13 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
 
     func reset() {
         lock.lock()
+        defer { lock.unlock() }
         snapshot = Snapshot()
-        dirty = true
+        dirty = false
         updatesSinceFlush = 0
-        lock.unlock()
         guard let directory else { return }
-        ioQueue.async {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent("state.json"))
+        ioQueue.async { [self] in
+            try? stateFile.removeForReset(directory.appendingPathComponent("state.json"))
             // Test builds kept a tap log here; clear it too.
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("observations.jsonl"))
         }
@@ -378,40 +400,33 @@ public nonisolated final class KeyHitCalibration: @unchecked Sendable {
     public func flushAsync() {
         guard let directory else { return }
         lock.lock()
-        guard dirty else { lock.unlock(); return }
+        defer { lock.unlock() }
+        guard dirty else { return }
         let stateCopy = snapshot
         dirty = false
         updatesSinceFlush = 0
-        lock.unlock()
-
-        ioQueue.async {
-            Self.writeToDisk(directory: directory, state: stateCopy)
+        // Submit under the same lock as reset so snapshots cannot overtake one another.
+        ioQueue.async { [self] in
+            guard !stateFile.requiresReload else { return adoptStoredSnapshot(in: directory) }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            do {
+                try stateFile.save(encoder.encode(stateCopy), to: directory.appendingPathComponent("state.json"),
+                                   limit: Self.fileLimit)
+            } catch {
+                // Retry a transient failure with the newest snapshot on the next flush.
+                guard !stateFile.requiresReload else { return adoptStoredSnapshot(in: directory) }
+                lock.lock()
+                dirty = true
+                lock.unlock()
+            }
         }
     }
 
-    /// Synchronous flush for deterministic unit tests.
     func flushSync() {
-        guard let directory else { return }
-        lock.lock()
-        let stateCopy = snapshot
-        dirty = false
-        updatesSinceFlush = 0
-        lock.unlock()
-        ioQueue.sync {
-            Self.writeToDisk(directory: directory, state: stateCopy)
-        }
-    }
-
-    private static func writeToDisk(directory: URL, state: Snapshot) {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(state) {
-            try? data.write(to: directory.appendingPathComponent("state.json"), options: .atomic)
-        }
+        flushAsync()
+        ioQueue.sync {}
     }
 
     // MARK: - Helpers

@@ -27,6 +27,25 @@ import Foundation
     private var habit: ChineseSpellingHabit
     private var skipped: [ChineseCorrectionKind: Set<Int>] = [:]
     private let key = "m8.active.forms.v1"
+    private static let epoch = "m8.active.reset"
+    private static let semanticEpoch = "m8.semantic.reset"
+
+    // A reset may arrive while a keyboard still holds an old profile, or
+    // between taking a settings snapshot and constructing this instance.
+    private static func matchesRequests(_ options: Options, in defaults: UserDefaults) -> Bool {
+        let requests = KeyboardLearningResetRequests(defaults: defaults)
+        let global = requests.requestID, chinese = requests.chinese.requestID
+        guard global != nil || chinese != nil else { return true }
+        return options.resetID == [global ?? "", chinese ?? ""].joined(separator: "|")
+    }
+
+    private var current: Bool {
+        defaults.string(forKey: Self.epoch) == options.resetID && Self.matchesRequests(options, in: defaults)
+    }
+
+    private var currentSemantic: Bool {
+        current && defaults.string(forKey: ChineseInputSession.semanticClearKey) == options.semanticClearID
+    }
     var selection: (CandidateSelectionToken, Skip)?
     /// Semantic nomination: the table (nil when missing or built for another
     /// model), the profile, and this round's swap for the metrics.
@@ -45,17 +64,25 @@ import Foundation
         self.options = options
         self.defaults = defaults
         self.field = field
-        let epoch = "m8.active.reset"
-        if defaults.string(forKey: epoch) != options.resetID {
+        guard Self.matchesRequests(options, in: defaults) else {
+            habit = ChineseSpellingHabit()
+            semanticTable = nil
+            return
+        }
+        if defaults.string(forKey: Self.epoch) != options.resetID {
             defaults.removeObject(forKey: key)
-            defaults.set(options.resetID, forKey: epoch)
+            defaults.set(options.resetID, forKey: Self.epoch)
         }
         habit = defaults.data(forKey: key).flatMap(ChineseSpellingHabit.init(data:)) ?? ChineseSpellingHabit()
         // A learning reset, or the app's clear button, removes the profile.
-        let semanticEpoch = "m8.semantic.reset", semanticReset = "\(options.resetID ?? "")|\(options.semanticClearID ?? "")"
-        if defaults.string(forKey: semanticEpoch) != semanticReset {
+        guard defaults.string(forKey: ChineseInputSession.semanticClearKey) == options.semanticClearID else {
+            semanticTable = nil
+            return
+        }
+        let semanticReset = "\(options.resetID ?? "")|\(options.semanticClearID ?? "")"
+        if defaults.string(forKey: Self.semanticEpoch) != semanticReset {
             ChineseSemanticProfileStore.clear(in: defaults)
-            defaults.set(semanticReset, forKey: semanticEpoch)
+            defaults.set(semanticReset, forKey: Self.semanticEpoch)
         }
         semanticTable = options.semantic ? Self.tableProvider() : nil
         if let semanticTable {
@@ -69,22 +96,16 @@ import Foundation
 
     /// The profile direction to nominate with, or nil (off, no table, short evidence).
     func semanticDirection(day: Int = ChineseSemanticProfile.dayNumber()) -> [Float]? {
-        guard options.semantic, field() != nil else { return nil }
+        guard options.semantic, field() != nil, currentSemantic else { return nil }
         return semanticProfile?.direction(day: day)
     }
 
     /// Learns a kept, explicitly confirmed word. The caller has checked the
     /// field, the learning permission and the exclusion list.
     func learnSemantic(_ word: String, day: Int = ChineseSemanticProfile.dayNumber()) {
-        guard options.semantic, let table = semanticTable, var profile = semanticProfile,
+        guard options.semantic, field() != nil, currentSemantic, let table = semanticTable, var profile = semanticProfile,
               (2...4).contains(word.count), word.unicodeScalars.allSatisfy({ $0.properties.isIdeographic }),
               let vector = table.vector(word) else { return }
-        // Cleared in the app since this began: learn nothing until the
-        // keyboard reads its options again and starts afresh.
-        guard defaults.string(forKey: ChineseInputSession.semanticClearKey) == options.semanticClearID else {
-            semanticProfile = nil
-            return
-        }
         if day != semanticSeenDay { semanticSeen = []; semanticSeenDay = day }
         guard semanticSeen.insert(ChineseSemanticTable.hash(word)).inserted else { return }
         profile.learn(vector, day: day)
@@ -100,13 +121,13 @@ import Foundation
     }
 
     func kept(_ features: ChineseSpellingFeatures, day: Double) {
-        guard options.spelling, field() != nil, features.syllableCount > 0 else { return }
+        guard options.spelling, field() != nil, features.syllableCount > 0, current else { return }
         habit.record(features.form, syllables: features.syllableCount, day: day)
         if let data = habit.data { defaults.set(data, forKey: key) }
     }
 
     func findsMore(_ features: ChineseSpellingFeatures, day: Double) -> Bool {
-        guard options.spelling, field() != nil, !features.fullSyllables, features.syllableCount > 0 else { return false }
+        guard options.spelling, field() != nil, !features.fullSyllables, features.syllableCount > 0, current else { return false }
         return habit.favors(features.form, syllables: features.syllableCount, day: day)
     }
 
@@ -117,14 +138,14 @@ import Foundation
 
     @discardableResult func keptSkip(_ skip: Skip, text: String) -> Bool {
         guard options.corrections, field() == skip.document, text == skip.expected,
-              (skipped[skip.kind]?.count ?? 0) < minimum else { return false }
+              (skipped[skip.kind]?.count ?? 0) < minimum, current else { return false }
         return skipped[skip.kind, default: []].insert(skip.fingerprint).inserted
     }
 
     func accepted(_ kind: ChineseCorrectionKind) { skipped[kind] = nil }
 
     func shouldSwap(_ kind: ChineseCorrectionKind) -> Bool {
-        options.corrections && (skipped[kind]?.count ?? 0) >= minimum && field() != nil
+        options.corrections && (skipped[kind]?.count ?? 0) >= minimum && field() != nil && current
     }
 
     func placeCorrection(_ slots: inout [ChineseCandidateList.Slot], candidates: [RimeCandidate],

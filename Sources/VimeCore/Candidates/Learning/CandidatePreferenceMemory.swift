@@ -205,7 +205,7 @@ public nonisolated final class CandidatePreferenceMemory {
         do {
             let latest = try readArchive()
             if latest.epoch != epoch {
-                pendingEvents = [:]; pendingForgets = []; recent = []; dirty = false
+                pendingEvents = [:]; pendingForgets = []; pendingRestore = []; recent = []; dirty = false
             }
             epoch = latest.epoch
             entries = latest.entries.filter { !forgotten($0.value) }
@@ -636,6 +636,7 @@ public nonisolated final class CandidatePreferenceMemory {
         pendingForgets.formUnion(keys)
         entries = entries.filter { !forgotten($0.value) }
         pendingEvents = pendingEvents.filter { !forgotten($0.value) }
+        pendingRestore.removeAll { keys.contains(forgetKey($0.reading, $0.surface)) }
         recent.removeAll { keys.contains(forgetKey($0.reading, $0.surface)) }
         rebuildIndex(); dirty = true; flush()
     }
@@ -644,15 +645,24 @@ public nonisolated final class CandidatePreferenceMemory {
     // MARK: Backup
 
     /// Every stored preference, for a settings backup; nil when there are none.
-    public func backupData() -> Data? {
+    public func backupData() -> Data? { try? checkedBackupData() }
+
+    func checkedBackupData() throws -> Data? {
         flush()
+        guard persistenceError == nil else { throw CocoaError(.fileReadCorruptFile) }
         guard !entries.isEmpty else { return nil }
-        return try? JSONEncoder().encode(Archive(epoch: nil, entries: entries))
+        return try JSONEncoder().encode(Archive(epoch: nil, entries: entries))
     }
 
     /// The preferences in a backup that this store would keep, or nil when
     /// the data is not a preference archive. Reads without changing anything.
     public func backupEntryCount(_ data: Data) -> Int? { backupEntries(data)?.count }
+
+    func backupConflictsWithForgets(_ data: Data, queued: [[String]]) -> Bool {
+        guard !queued.isEmpty, let restored = backupEntries(data) else { return false }
+        let pending = Set(queued)
+        return restored.contains { pending.contains([$0.reading, $0.surface]) }
+    }
 
     private func backupEntries(_ data: Data) -> [Entry]? {
         guard data.count <= Policy.maximumFileBytes,
@@ -675,6 +685,7 @@ public nonisolated final class CandidatePreferenceMemory {
     }
     func clear() {
         entries = [:]; populations = [:]; recent = []; pendingEvents = [:]; pendingForgets = []
+        pendingRestore = []
         epoch = UUID(); pendingClear = true; dirty = true; flush()
     }
 }

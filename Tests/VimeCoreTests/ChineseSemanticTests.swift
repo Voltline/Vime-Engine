@@ -201,3 +201,39 @@ final class ChineseSemanticTests: XCTestCase {
         XCTAssertFalse(ChineseSemanticNomination.accepts([-10]))
     }
 }
+
+extension ChineseSemanticTests {
+    @MainActor func testActiveProfileCannotOutliveClearOrRewriteFreshLearning() throws {
+        let root = try directory()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { defaults.removePersistentDomain(forName: root.lastPathComponent) }
+        let url = root.appendingPathComponent("sample.bin")
+        let words = ["早餐", "花茶", "面包", "牛奶", "饼干", "布丁", "酸奶", "奶酪", "蛋糕"]
+        try Self.table(Dictionary(uniqueKeysWithValues: words.map { ($0, Self.axis(0)) })).write(to: url)
+        let previous = ChinesePersonalization.tableProvider
+        ChinesePersonalization.tableProvider = { ChineseSemanticTable(url: url, expected: Self.fingerprint) }
+        defer { ChinesePersonalization.tableProvider = previous }
+        let requests = KeyboardLearningResetRequests(defaults: defaults)
+        func open() -> ChinesePersonalization {
+            ChinesePersonalization(options: .init(spelling: false, corrections: false, semantic: true,
+                resetID: requests.chineseAndGlobalID, semanticClearID: defaults.string(forKey: ChineseInputSession.semanticClearKey)),
+                defaults: defaults, directory: root, field: { "field" })
+        }
+        let initial = open()
+        for word in words.prefix(8) { initial.learnSemantic(word, day: 10) }
+        XCTAssertNotNil(initial.semanticDirection(day: 10))
+        ChineseInputSession.clearSemanticProfile(in: defaults)
+        XCTAssertNil(initial.semanticDirection(day: 10))
+        let old = open()
+        for word in words.prefix(8) { old.learnSemantic(word, day: 11) }
+        XCTAssertNotNil(old.semanticDirection(day: 11))
+        requests.request()
+        XCTAssertNil(old.semanticDirection(day: 11))
+        let fresh = open()
+        fresh.learnSemantic(words[0], day: 11)
+        let saved = try XCTUnwrap(defaults.data(forKey: ChineseSemanticProfileStore.key))
+        old.learnSemantic(words[8], day: 11)
+        XCTAssertEqual(defaults.data(forKey: ChineseSemanticProfileStore.key), saved)
+        XCTAssertNil(open().semanticDirection(day: 11))
+    }
+}

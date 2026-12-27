@@ -86,7 +86,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         /// A key the user pressed, which only a showing keyboard sends.
         var isKeystroke: Bool {
             switch self {
-            case .type, .backspace, .select, .space, .commitInput, .commitComposition, .setCaret: true
+            case .type, .backspace, .select, .selectSpelling, .space, .commitInput, .commitComposition, .setCaret: true
             default: false
             }
         }
@@ -234,7 +234,21 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// A merge stopped for a key: the rest waits until the keyboard has
     /// hidden, so Rime does not restart between keys.
     nonisolated(unsafe) private static var learnedWordsWaitForHide = false
-    private var closedInput: String?
+    private final class SavedInput {
+        let text: String
+        let caret: Int?
+        let choices: OpaquePointer?
+
+        init(text: String, caret: Int?, choices: OpaquePointer? = nil) {
+            self.text = text
+            self.caret = caret
+            self.choices = choices
+        }
+
+        deinit { vime_rime_free_choices(choices) }
+    }
+
+    private var closedInput: SavedInput?
 
     /// `userDirectory` holds the user dictionary. The first engine in a
     /// process decides it; Rime cannot switch directories while running.
@@ -618,8 +632,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
             let original = currentInput()
             _ = vime_rime_set_input(session, input)
             let found = snapshot().candidates.firstIndex { $0.genuine == text && $0.coversInput }
-            if let found { _ = vime_rime_select_candidate(session, shown[found]) }
-            else if let original { _ = vime_rime_set_input(session, original) }
+            if let found, shown.indices.contains(found), select(shown: shown[found]) { break }
+            if let original { lookUpAgain(original) }
+            else { vime_rime_clear(session) }
         case .setFuzzy(let value):
             guard value != fuzzy else { break }
             let input = currentInput()
@@ -652,7 +667,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         }
         guard session != 0 else { return false }
         selectSchema()
-        if let input = closedInput { _ = vime_rime_set_input(session, input) }
+        lookUpAgain(closedInput)
         reopens = false
         closedInput = nil
         return true
@@ -661,9 +676,16 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// What a command that may not open the dictionaries leaves for the
     /// session that opens them next.
     private func holdWhileClosed(_ command: Command) {
+        // A deferred command publishes no menu. Its input or options may
+        // differ from the last snapshot, so none of its indices are valid.
+        if command != .finishLearning {
+            shown.removeAll(keepingCapacity: true)
+            split = nil
+            abbreviations = nil
+        }
         switch command {
         case .clear: closedInput = nil
-        case .setInput(let input): closedInput = input.isEmpty ? nil : input
+        case .setInput(let input): closedInput = input.isEmpty ? nil : SavedInput(text: input, caret: nil)
         case .setCandidateLimit(let value): limit = max(1, value)
         case .setTraditional(let value): traditional = value
         case .setTaiwanForms(let value): taiwanForms = value
@@ -714,18 +736,28 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         vime_rime_set_option(session, "simplification", !traditional)
     }
 
-    private func currentInput() -> String? {
+    private func currentInput() -> SavedInput? {
         guard vime_rime_is_composing(session) else { return nil }
         var raw = vime_rime_snapshot(session, 0)
         defer { vime_rime_snapshot_free(&raw) }
-        return raw.input.map { String(cString: $0) }
+        return raw.input.map { SavedInput(text: String(cString: $0), caret: Self.caret(raw), choices: vime_rime_save_choices(session)) }
     }
 
-    private func lookUpAgain(_ input: String?) {
+    private func lookUpAgain(_ input: SavedInput?) {
         guard let input else { return }
-        let caret = Self.snapshot(session, limit: 0).0.caret
-        _ = vime_rime_set_input(session, input)
-        if let caret { vime_rime_set_caret(session, caret) }
+        if input.choices != nil { vime_rime_clear(session) }
+        _ = vime_rime_set_input(session, input.text)
+        if let choices = input.choices {
+            if !vime_rime_restore_choices(session, choices) {
+                // A different schema may no longer offer this word. Fall back
+                // to raw input rather than leaving a partly restored selection.
+                vime_rime_clear(session)
+                _ = vime_rime_set_input(session, input.text)
+            }
+            vime_rime_set_caret(session, input.caret ?? input.text.utf8.count)
+        } else if let caret = input.caret {
+            vime_rime_set_caret(session, caret)
+        }
     }
 
     private static var currentStart: Int {
@@ -821,18 +853,19 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
 
     /// Chooses a `shown` entry: Rime's own candidate, or an initial-typed
     /// word, chosen under the spelling that found it.
-    private func select(shown entry: Int) {
-        guard entry < 0 else { _ = vime_rime_select_candidate(session, entry); return }
-        guard let abbreviations, abbreviations.texts.indices.contains(-1 - entry) else { return }
+    @discardableResult
+    private func select(shown entry: Int) -> Bool {
+        guard entry < 0 else { return vime_rime_select_candidate(session, entry) }
+        guard let abbreviations, abbreviations.texts.indices.contains(-1 - entry) else { return false }
         let text = abbreviations.texts[-1 - entry]
         let original = currentInput()
         _ = vime_rime_set_input(session, abbreviations.spelling)
         let (state, found) = Self.snapshot(session, limit: limit)
         if let index = state.candidates.firstIndex(where: { $0.genuine == text && $0.coversInput }) {
-            _ = vime_rime_select_candidate(session, found[index])
-        } else if let original {
-            _ = vime_rime_set_input(session, original)
+            if vime_rime_select_candidate(session, found[index]) { return true }
         }
+        lookUpAgain(original)
+        return false
     }
 
     /// Nine-key words typed by their initials, put after Rime's first
@@ -907,11 +940,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         let original = currentInput()
         _ = vime_rime_set_input(session, split.spelling)
         let (state, shown) = Self.snapshot(session, limit: limit)
-        if let found = state.candidates.firstIndex(where: { $0.genuine == split.texts[index] }) {
-            _ = vime_rime_select_candidate(session, shown[found])
-        } else if let original {
-            _ = vime_rime_set_input(session, original)
-        }
+        if let found = state.candidates.firstIndex(where: { $0.genuine == split.texts[index] }),
+           vime_rime_select_candidate(session, shown[found]) { return }
+        lookUpAgain(original)
     }
 
     /// The session's state and Rime's index for each candidate it shows.

@@ -37,8 +37,10 @@ public nonisolated final class JapaneseUserDictionaryStore {
     static let revisionKey = "vime.userDictionaryRevision"
     private let defaults: UserDefaults
     private let url: URL
+    private var file = VersionedStoreFile()
     private var revision: String?
-    private var loaded = false
+    private enum Snapshot { case empty, current, fallback }
+    private var snapshot = Snapshot.empty
     private var cached: [JapaneseUserDictionaryEntry] = []
     private var cachedNative: (words: [DicdataElement], shortcuts: [DicdataElement])?
     /// Phrases with `{date}` or `{time}` are filled in again on every request.
@@ -58,15 +60,26 @@ public nonisolated final class JapaneseUserDictionaryStore {
     }
 
     public func entries() throws -> [JapaneseUserDictionaryEntry] {
+        try entries(at: defaults.string(forKey: Self.revisionKey))
+    }
+
+    // Only typing may reuse a previous revision after a failed read.
+    // Explicit reads (including backup and import) must retry or report the failure.
+    private func lookupEntries() -> [JapaneseUserDictionaryEntry] {
         let current = defaults.string(forKey: Self.revisionKey)
-        if loaded && current == revision { return cached }
-        let values: [JapaneseUserDictionaryEntry]
-        if FileManager.default.fileExists(atPath: url.path) {
-            let handle = try FileHandle(forReadingFrom: url); defer { try? handle.close() }
-            let data = try handle.read(upToCount: Self.maximumBytes + 1) ?? Data()
-            values = try Self.decode(data)
-        } else { values = [] }
-        cached = values; cachedNative = nil; revision = current; loaded = true
+        if snapshot == .fallback && current == revision { return cached }
+        do { return try entries(at: current) }
+        catch {
+            snapshot = .fallback
+            revision = current
+            return cached
+        }
+    }
+
+    private func entries(at current: String?) throws -> [JapaneseUserDictionaryEntry] {
+        if snapshot == .current && current == revision { return cached }
+        let values = try file.read(url, limit: Self.maximumBytes, decode: Self.decode) ?? []
+        cached = values; cachedNative = nil; revision = current; snapshot = .current
         return values
     }
 
@@ -82,7 +95,9 @@ public nonisolated final class JapaneseUserDictionaryStore {
         }) else { throw Failure.invalidReading }
         entry.reading = reading
         guard entry.surface.utf8.count <= 2048 else { throw Failure.invalidSurface }
-        entry.surface = entry.surface.trimmingCharacters(in: .whitespacesAndNewlines).precomposedStringWithCanonicalMapping
+        let trimmed = entry.surface.trimmingCharacters(in: .whitespacesAndNewlines)
+        entry.surface = trimmed.precomposedStringWithCanonicalMapping
+        guard entry.surface == trimmed, entry.surface.utf8.count <= 2048 else { throw Failure.invalidSurface }
         guard (1...128).contains(entry.surface.count), !entry.surface.unicodeScalars.contains(where: {
             CharacterSet.controlCharacters.contains($0)
         }) else { throw Failure.invalidSurface }
@@ -111,11 +126,15 @@ public nonisolated final class JapaneseUserDictionaryStore {
         let values = try Self.validated(values)
         let data = try JSONEncoder().encode(Archive(entries: values))
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        do { try file.save(data, to: url, limit: Self.maximumBytes) }
+        catch {
+            // A retry must read the winner even before its defaults notification arrives.
+            snapshot = .empty
+            throw error
+        }
         let token = UUID().uuidString
         defaults.set(token, forKey: Self.revisionKey)
-        cached = values; cachedNative = nil; revision = token; loaded = true
+        cached = values; cachedNative = nil; revision = token; snapshot = .current
     }
     func importData(_ data: Data) throws { try save(try entries() + Self.decode(data)) }
     /// Any format `JapaneseUserDictionaryInterchange` reads. Entries Vime cannot
@@ -147,14 +166,7 @@ public nonisolated final class JapaneseUserDictionaryStore {
     static let templateLocale = Locale(identifier: "ja_JP")
 
     func nativeEntries() -> (words: [DicdataElement], shortcuts: [DicdataElement]) {
-        let entries: [JapaneseUserDictionaryEntry]
-        do { entries = try self.entries() }
-        catch {
-            // A corrupt external file must not cause repeated disk work on typing.
-            // Keep the last good worker snapshot until the App publishes a new revision.
-            loaded = true; revision = defaults.string(forKey: Self.revisionKey)
-            entries = cached
-        }
+        let entries = lookupEntries()
         let now = Date()
         // Variables change at most once a second; typing asks on every key.
         let second = Int(now.timeIntervalSince1970.rounded(.down))

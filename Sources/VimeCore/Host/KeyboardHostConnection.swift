@@ -27,9 +27,12 @@ public final class KeyboardHostConnection {
     private let adjustInsertionPosition: (Int) -> Void
     private let deleteToLineStart: () -> String
     private let undoAnchor: () -> KeyboardUndoAnchor?
-    private var deletedLine: (text: String, anchor: KeyboardUndoAnchor?)?
+    private var deletedLine: (text: String, anchor: KeyboardUndoAnchor)?
     public var onUndoAvailabilityChange: ((Bool) -> Void)?
-    var canUndoLineDeletion: Bool { deletedLine != nil && deletedLine?.anchor == undoAnchor() }
+    var canUndoLineDeletion: Bool {
+        guard let deletedLine else { return false }
+        return deletedLine.anchor == undoAnchor()
+    }
     private var markedPreedit: KeyboardPreedit?
     public var markedText: String? { markedPreedit?.text }
 
@@ -76,7 +79,13 @@ public final class KeyboardHostConnection {
     /// once. Never loop on a proxy context that may lag behind remote writes.
     @discardableResult
     public func replaceText(_ replacement: KeyboardTextReplacement) -> Bool {
+        // Unmarking leaves the caret at the marked selection. Deleting a
+        // whole suffix from a middle caret would remove unrelated text.
+        if let mark = markedPreedit {
+            guard mark.selectedRange == NSRange(location: mark.text.utf16.count, length: 0) else { return false }
+        }
         guard let snapshot = undoAnchor(), snapshot.selection?.isEmpty != false,
+              !snapshot.document.isEmpty,
               snapshot.document == replacement.anchor.document,
               !replacement.anchor.hasSelection,
               snapshot.after == replacement.anchor.after,
@@ -84,7 +93,8 @@ public final class KeyboardHostConnection {
               let before = snapshot.before, let expected = replacement.anchor.before else { return false }
         let mark = markedText ?? ""
         let committed = !mark.isEmpty && before.hasSuffix(mark) ? String(before.dropLast(mark.count)) : before
-        guard committed == expected, committed.hasSuffix(replacement.committedSuffix),
+        guard !mark.isEmpty || !replacement.committedSuffix.isEmpty,
+              committed == expected, committed.hasSuffix(replacement.committedSuffix),
               replacement.committedSuffix.count + mark.count <= KeyboardCalculation.maximumCharacters else { return false }
         // Commit the owned mark before deleting the known expression. An empty
         // setMarkedText can be deferred remotely; deleting a live marked range
@@ -126,7 +136,11 @@ public final class KeyboardHostConnection {
             case .moveCursor(let horizontal, let vertical): moveCursor(horizontal, vertical)
             case .deleteToLineStart:
                 let removed = deleteToLineStart()
-                if !removed.isEmpty { deletedLine = (removed, undoAnchor()); onUndoAvailabilityChange?(true) }
+                if !removed.isEmpty, let anchor = undoAnchor(), !anchor.document.isEmpty,
+                   anchor.selection?.isEmpty != false {
+                    deletedLine = (removed, anchor)
+                    onUndoAvailabilityChange?(true)
+                }
             case .undoLineDeletion:
                 if canUndoLineDeletion, let deletedLine { insertText(deletedLine.text) }
                 discardDeletionUndo()

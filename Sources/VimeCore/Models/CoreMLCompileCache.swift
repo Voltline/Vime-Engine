@@ -135,12 +135,14 @@ nonisolated enum CoreMLCompileCache {
             guard let modified else { return false }
             return now.timeIntervalSince(modified) > abandonedAge
         }
+        var compiling = false
         for root in roots {
             guard let walker = fileManager.enumerator(at: root, includingPropertiesForKeys: [.contentModificationDateKey],
                                                       options: [.skipsHiddenFiles]) else { continue }
             for case let url as URL in walker where url.lastPathComponent.contains(".tmp.") {
                 walker.skipDescendants()
                 if abandoned(url), (try? fileManager.removeItem(at: url)) != nil { removed.append(url) }
+                else { compiling = true }
             }
         }
         // Should compiles for an old path pile up anyway (a kept copy that
@@ -155,7 +157,9 @@ nonisolated enum CoreMLCompileCache {
                 if !url.lastPathComponent.contains(".tmp.") { compiled += 1 }
             }
         }
-        if compiled > maximumCompiledBundles {
+        // Whole-root cleanup must not discard a fresh compile. Retry on
+        // the next launch once the temporary bundles have settled.
+        if !compiling, compiled > maximumCompiledBundles {
             for root in roots where (try? fileManager.removeItem(at: root)) != nil { removed.append(root) }
         }
         if let models, let children = try? fileManager.contentsOfDirectory(at: models, includingPropertiesForKeys: [.contentModificationDateKey]) {
@@ -168,14 +172,34 @@ nonisolated enum CoreMLCompileCache {
 
     /// The kept copy of `bundled` for the model with manifest `digest`,
     /// made now if missing, or `bundled` when there is no kept copy (no
-    /// `root`, or the copy failed). A copy is never remade over one that
-    /// exists: Core ML would compile a new copy again even at the same path.
+    /// `root`, or the copy failed). A whole copy is never remade: Core ML
+    /// would compile a new copy again even at the same path. A damaged one
+    /// is replaced, or every later launch would load from the bundle.
     static func stableModelURL(bundled: URL, digest: String, root: URL? = keptRoot,
                                fileManager: FileManager = .default) -> URL {
         guard let root else { return bundled }
         let folder = root.appendingPathComponent(String(digest.prefix(32)), isDirectory: true)
         let kept = folder.appendingPathComponent(bundled.lastPathComponent, isDirectory: true)
-        if fileManager.fileExists(atPath: kept.path) { return kept }
+        if fileManager.fileExists(atPath: kept.path) {
+            if usableCopy() == kept { return kept }
+            try? fileManager.removeItem(at: kept)
+        }
+        // Cache eviction can leave a directory with only some of its files.
+        // Compare metadata only, without paging the weights into memory.
+        func usableCopy() -> URL {
+            guard let paths = try? fileManager.subpathsOfDirectory(atPath: bundled.path), !paths.isEmpty else {
+                return bundled
+            }
+            for path in paths {
+                guard let source = try? fileManager.attributesOfItem(atPath: bundled.appendingPathComponent(path).path),
+                      let copy = try? fileManager.attributesOfItem(atPath: kept.appendingPathComponent(path).path),
+                      let kind = source[.type] as? FileAttributeType, copy[.type] as? FileAttributeType == kind,
+                      kind == .typeDirectory || (kind == .typeRegular && source[.size] as? NSNumber == copy[.size] as? NSNumber)
+                else { return bundled }
+            }
+            return kept
+        }
+
         let partial = root.appendingPathComponent(partialPrefix + UUID().uuidString, isDirectory: true)
         do {
             try fileManager.createDirectory(at: partial, withIntermediateDirectories: true)
@@ -185,7 +209,7 @@ nonisolated enum CoreMLCompileCache {
                 // Another process kept its copy first, or an older folder lacks this model.
                 if fileManager.fileExists(atPath: kept.path) {
                     try? fileManager.removeItem(at: partial)
-                    return kept
+                    return usableCopy()
                 }
                 try fileManager.moveItem(at: partial.appendingPathComponent(bundled.lastPathComponent), to: kept)
                 try? fileManager.removeItem(at: partial)
@@ -195,7 +219,7 @@ nonisolated enum CoreMLCompileCache {
             return kept
         } catch {
             try? fileManager.removeItem(at: partial)
-            if fileManager.fileExists(atPath: kept.path) { return kept }
+            if fileManager.fileExists(atPath: kept.path) { return usableCopy() }
             Logger(subsystem: "com.Voltline.Vime", category: "LanguageModel")
                 .error("Keeping a model copy failed (\(String(describing: error), privacy: .public)); loading from the bundle")
             return bundled

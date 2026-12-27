@@ -699,8 +699,8 @@ public final class ChineseInputSession: KeyboardInputSession {
             commitIsForgettable = false
             pendingCommitInput = ""
             lastCommitUndo = nil
-            if literalBuffer != nil {
-                let edits = commitLiteralBuffer()
+            if literalBuffer != nil || !vBuffer.isEmpty {
+                let edits = literalBuffer != nil ? commitLiteralBuffer() : commitVBuffer(lead: false)
                 suppressesEnglishCompletions = Self.isEnglishWordText(text)
                 return edits + [.insert(text)]
             }
@@ -1283,6 +1283,10 @@ public final class ChineseInputSession: KeyboardInputSession {
         cancelGlides()
         glideWords.removeAll()
         traditional = enabled
+        if !vBuffer.isEmpty {
+            refreshVBufferCandidates()
+            announceCandidates()
+        }
         clearGeneration()
         enqueue(.setTraditional(enabled))
     }
@@ -1306,7 +1310,16 @@ public final class ChineseInputSession: KeyboardInputSession {
 
     public func setCorrectionSpellingHints(_ enabled: Bool) { spellingHints = enabled }
 
-    public func setRadicalLookup(_ enabled: Bool) { radicalLookupEnabled = enabled }
+    public func setRadicalLookup(_ enabled: Bool) {
+        guard enabled != radicalLookupEnabled else { return }
+        radicalLookupEnabled = enabled
+        guard isRadicalLookup, literalBuffer == nil, vBuffer.isEmpty else { return }
+        roundKey = nil
+        if received == sent {
+            publish(state)
+            announceCandidates()
+        }
+    }
 
     public func setChineseLayout(_ layout: ChineseKeyboardLayout, shuangpin scheme: ShuangpinScheme = .flypy) {
         let nextNineKey = layout == .nineKey
@@ -1320,6 +1333,14 @@ public final class ChineseInputSession: KeyboardInputSession {
         guard nextNineKey != nineKey || nextKeyed?.schema != keyed?.schema else { return }
         cancelGlides()
         glideWords.removeAll()
+        // The schema change drops Rime's composition. Its local numeric
+        // and literal overlays must not survive with a stale selection token.
+        if literalBuffer != nil || !vBuffer.isEmpty {
+            literalBuffer = nil
+            vBuffer = ""
+            refreshVBufferCandidates()
+            roundKey = nil
+        }
         let wasRanking = usesModel
         nineKey = nextNineKey
         keyed = nextKeyed
@@ -1329,8 +1350,13 @@ public final class ChineseInputSession: KeyboardInputSession {
     }
 
     public func setSpecialConversionFormats(date: ChineseSpecialConversions.DateFormat, time: ChineseSpecialConversions.TimeFormat) {
+        guard specialDateFormat != date || specialTimeFormat != time else { return }
         specialDateFormat = date
         specialTimeFormat = time
+        guard !specials.isEmpty, state.isComposing, state.caret == nil, candidatesAreCurrent,
+              literalBuffer == nil, vBuffer.isEmpty, !isRadicalLookup else { return }
+        show(shownCandidates, order: order)
+        announceCandidates()
     }
 
     public func setExpandedCandidates(_ enabled: Bool) {
@@ -2387,8 +2413,9 @@ public final class ChineseInputSession: KeyboardInputSession {
         cancelGlides()
         guard !english, literalBuffer == nil, vBuffer.isEmpty, state.isComposing || !echo.isEmpty else { return nil }
         let edits = settle()
-        guard state.isComposing, echo.isEmpty, let layout = caretLayout,
-              let stop = layout.stops.min(by: { abs($0.display - offset) < abs($1.display - offset) }) else { return nil }
+        guard state.isComposing, echo.isEmpty, let layout = caretLayout else { return nil }
+        let bounded = min(max(offset, 0), layout.text.utf16.count)
+        guard let stop = layout.stops.min(by: { abs($0.display - bounded) < abs($1.display - bounded) }) else { return nil }
         let end = state.input.count
         let target = min(stop.key, end)
         guard target != (state.caret ?? end) else { return edits }
