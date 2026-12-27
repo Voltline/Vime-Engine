@@ -86,7 +86,7 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         /// A key the user pressed, which only a showing keyboard sends.
         var isKeystroke: Bool {
             switch self {
-            case .type, .backspace, .select, .space, .commitInput, .commitComposition, .setCaret: true
+            case .type, .backspace, .select, .selectSpelling, .space, .commitInput, .commitComposition, .setCaret: true
             default: false
             }
         }
@@ -676,6 +676,13 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
     /// What a command that may not open the dictionaries leaves for the
     /// session that opens them next.
     private func holdWhileClosed(_ command: Command) {
+        // A deferred command publishes no menu. Its input or options may
+        // differ from the last snapshot, so none of its indices are valid.
+        if command != .finishLearning {
+            shown.removeAll(keepingCapacity: true)
+            split = nil
+            abbreviations = nil
+        }
         switch command {
         case .clear: closedInput = nil
         case .setInput(let input): closedInput = input.isEmpty ? nil : SavedInput(text: input, caret: nil)
@@ -933,11 +940,9 @@ public nonisolated final class RimeEngine: @unchecked Sendable {
         let original = currentInput()
         _ = vime_rime_set_input(session, split.spelling)
         let (state, shown) = Self.snapshot(session, limit: limit)
-        if let found = state.candidates.firstIndex(where: { $0.genuine == split.texts[index] }) {
-            _ = vime_rime_select_candidate(session, shown[found])
-        } else {
-            lookUpAgain(original)
-        }
+        if let found = state.candidates.firstIndex(where: { $0.genuine == split.texts[index] }),
+           vime_rime_select_candidate(session, shown[found]) { return }
+        lookUpAgain(original)
     }
 
     /// The session's state and Rime's index for each candidate it shows.

@@ -190,3 +190,62 @@ extension RimeCompositionContinuityTests {
         XCTAssertNil(after.commit)
     }
 }
+
+extension RimeCompositionContinuityTests {
+    func testCorrectionSelectionAfterCloseIsAUserAction() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("niha"))
+        RimeEngine.closeUserDictionaries()
+        let chosen = engine.sendAndWait(.selectSpelling(input: "nihao", text: "你好"))
+        XCTAssertEqual(chosen.commit, "你好")
+        XCTAssertEqual(engine.sendAndWait(.type("cha")).input, "cha")
+    }
+
+    func testDeferredClearInvalidatesVowelSplitMenu() throws {
+        let engine = try engine()
+        let state = engine.sendAndWait(.type("ei"))
+        let index = try XCTUnwrap(state.candidates.lastIndex(where: { !$0.coversInput }))
+        RimeEngine.closeUserDictionaries()
+        _ = engine.sendAndWait(.clear)
+        XCTAssertFalse(RimeEngine.userDictionaryIsOpen())
+        let selected = engine.sendAndWait(.select(index))
+        XCTAssertFalse(selected.isComposing)
+        XCTAssertNil(selected.commit)
+    }
+
+    func testDeferredInputDoesNotReusePreviouslyVisibleMenu() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("nihao"))
+        RimeEngine.closeUserDictionaries()
+        _ = engine.sendAndWait(.setInput("cha"))
+        let stale = engine.sendAndWait(.select(0))
+        XCTAssertNil(stale.commit)
+        XCTAssertEqual(stale.input, "cha")
+        XCTAssertEqual(engine.sendAndWait(.select(0)).commit, stale.candidates.first?.text)
+    }
+}
+
+extension RimeCompositionContinuityTests {
+    func testDeferredOptionsCannotSelectATextFromAnUnseenMenu() throws {
+        let engine = try engine()
+        _ = engine.sendAndWait(.type("xuexi"))
+        RimeEngine.closeUserDictionaries()
+        for command: RimeEngine.Command in [.setTraditional(true), .setFuzzy(.retroflex), .setCandidateLimit(12)] {
+            _ = engine.sendAndWait(command)
+            XCTAssertFalse(RimeEngine.userDictionaryIsOpen())
+        }
+        let state = engine.sendAndWait(.select(0))
+        XCTAssertEqual(state.input, "xuexi")
+        XCTAssertNil(state.commit)
+        XCTAssertEqual(engine.sendAndWait(.space).commit, state.candidates.first?.text)
+    }
+
+    func testUnchangedMenuRemainsSelectableAfterClosing() throws {
+        let engine = try engine()
+        let menu = engine.sendAndWait(.type("nihao"))
+        RimeEngine.closeUserDictionaries()
+        _ = engine.sendAndWait(.finishLearning)
+        XCTAssertFalse(RimeEngine.userDictionaryIsOpen())
+        XCTAssertEqual(engine.sendAndWait(.select(0)).commit, menu.candidates.first?.text)
+    }
+}
