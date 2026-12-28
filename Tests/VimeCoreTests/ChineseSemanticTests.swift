@@ -237,3 +237,83 @@ extension ChineseSemanticTests {
         XCTAssertNil(open().semanticDirection(day: 11))
     }
 }
+
+extension ChineseSemanticTests {
+    @MainActor func testInterleavedSessionsKeepBothLearningUpdates() throws {
+        let root = try directory()
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { prefs.removePersistentDomain(forName: root.lastPathComponent) }
+        let url = root.appendingPathComponent("table.bin")
+        let words = ["早餐", "花茶", "面包", "牛奶", "饼干", "布丁", "酸奶", "奶酪"]
+        try Self.table(Dictionary(uniqueKeysWithValues: words.map { ($0, Self.axis(0)) })).write(to: url)
+        let previous = ChinesePersonalization.tableProvider
+        ChinesePersonalization.tableProvider = { ChineseSemanticTable(url: url, expected: Self.fingerprint) }
+        defer { ChinesePersonalization.tableProvider = previous }
+        func open() -> ChinesePersonalization {
+            ChinesePersonalization(options: .init(spelling: true, corrections: false, semantic: true, resetID: "a"),
+                defaults: prefs, directory: root, field: { "field" })
+        }
+        let first = open(), second = open()
+        let day = ChineseSemanticProfile.dayNumber()
+        let features = try XCTUnwrap(ChineseSpellingFeatures(letters: "nh", preedit: "n h"))
+        for (i, word) in words.enumerated() {
+            let session = i.isMultiple(of: 2) ? first : second
+            session.learnSemantic(word, day: day)
+            if i < 4 { session.kept(features, day: Double(day)) }
+        }
+        let saved = open()
+        XCTAssertEqual(saved.semanticProfile?.words, 8)
+        XCTAssertNotNil(saved.semanticDirection(day: day))
+        XCTAssertTrue(saved.findsMore(features, day: Double(day)))
+    }
+
+    func testProfileRejectsInconsistentSnapshots() throws {
+        let root = try directory()
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: root.lastPathComponent))
+        defer { prefs.removePersistentDomain(forName: root.lastPathComponent) }
+        var profile = ChineseSemanticProfile(fingerprint: Self.fingerprint, day: 3)
+        profile.learn(Self.axis(0), day: 3)
+        let data = try JSONEncoder().encode(profile)
+        var changes: [String: Any] = ["past": [0], "today": [], "pastWeight": -1, "words": 0, "todayCount": -1]
+        changes["day"] = Int.min
+        for (key, value) in changes {
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            object[key] = value
+            prefs.set(try JSONSerialization.data(withJSONObject: object), forKey: ChineseSemanticProfileStore.key)
+            let loaded = ChineseSemanticProfileStore.load(from: prefs, fingerprint: Self.fingerprint, day: 5)
+            XCTAssertNil(ChineseSemanticProfileStore.loadForUpdate(from: prefs, fingerprint: Self.fingerprint, day: 5))
+            XCTAssertTrue(loaded.isEmpty, key)
+            XCTAssertEqual(loaded.day, 5, key)
+        }
+    }
+
+    func testUnusableDirectionDoesNotAgeOrIncrementProfile() {
+        var profile = ChineseSemanticProfile(fingerprint: Self.fingerprint, day: 3)
+        profile.learn(Self.axis(0), day: 3)
+        let before = profile
+        for value: Float in [0, .infinity, .greatestFiniteMagnitude] {
+            profile.learn(Self.axis(0, value), day: 4)
+            XCTAssertTrue(profile == before)
+        }
+    }
+}
+
+extension ChineseSemanticTests {
+    func testTableRejectsUnreadableOffsetsAndInvalidScales() throws {
+        let url = try directory().appendingPathComponent("t.bin")
+        let original = Self.table(["早餐": Self.axis(0)])
+        for offset in [32, 40, 48] {
+            var data = original
+            data[offset + 7] = 0xff
+            try data.write(to: url, options: .atomic)
+            XCTAssertNil(ChineseSemanticTable(url: url, expected: Self.fingerprint))
+        }
+        for scale: Float in [.nan, .infinity, -1, 0, .greatestFiniteMagnitude] {
+            var data = original
+            withUnsafeBytes(of: scale.bitPattern.littleEndian) { data.replaceSubrange(72..<76, with: $0) }
+            try data.write(to: url, options: .atomic)
+            let table = try XCTUnwrap(ChineseSemanticTable(url: url, expected: Self.fingerprint))
+            XCTAssertNil(table.vector("早餐"))
+        }
+    }
+}
