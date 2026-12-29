@@ -1,9 +1,8 @@
 import Foundation
 
 /// Online single-branch syllable-boundary consensus sliding-[CTX] decoder
-/// for `vimeml-zh-v2-20m` (`rs-p05` and `inc-kl-r2`), aligned with
-/// `reference/inc20m/inc_search.py`, `reference/inc20m/alignment.py`, and
-/// `reference/verify_coreml_incremental.py`.
+/// for `vimeml-zh-v3-20m` (and compatible `inc-kl-r2` / `rs-p05` policies),
+/// aligned with `zh_v3_inc_search.py` and `verify_coreml_incremental_v3.py`.
 ///
 /// Confined to the model queue.
 nonisolated final class ChineseConsensusSlidingDecoder {
@@ -22,6 +21,8 @@ nonisolated final class ChineseConsensusSlidingDecoder {
         var rescoreWeight: Double = 1.6
         var beam: Int = 16
         var topk: Int = 10
+        var rescoreTopK: Int = 0
+        var rescoreSkipMargin: Double = 0.0
 
         static func rsp05ConsS6() -> Policy {
             Policy(name: "rsp05_cons_s6", endMode: .eos, maxActiveSyllables: 6)
@@ -43,13 +44,33 @@ nonisolated final class ChineseConsensusSlidingDecoder {
                    maxActiveSyllables: 7)
         }
 
-        /// Frozen production policy (`cons_s7_cb06`) for `vimeml-zh-v2-20m` (`inc-kl-r2`).
+        static func incKLR2ConsS7B12G4(contID: Int32 = ChineseConstrainedGeneration.contID) -> Policy {
+            Policy(name: "inc_kl_r2_cons_s7_b12_g4",
+                   endMode: .contOrEos(contID: contID, contBias: -0.6),
+                   maxActiveSyllables: 7,
+                   beam: 12,
+                   topk: 10,
+                   rescoreTopK: 4,
+                   rescoreSkipMargin: 3.5)
+        }
+
+        static func incKLR2ConsS6B12G4(contID: Int32 = ChineseConstrainedGeneration.contID) -> Policy {
+            Policy(name: "inc_kl_r2_cons_s6_b12_g4",
+                   endMode: .contOrEos(contID: contID, contBias: -0.6),
+                   maxActiveSyllables: 6,
+                   beam: 12,
+                   topk: 10,
+                   rescoreTopK: 4,
+                   rescoreSkipMargin: 3.5)
+        }
+
+        /// Frozen production policy (`s7_b12_g4`) for `vimeml-zh-v3-20m`.
         /// Validates that the tokenizer encodes `"\u{1D}"` to `CONT_ID = 37`; falls back
         /// safely to `.eos` if a different tokenizer is ever loaded.
         static func productionDefault(tokenizer: VimeSentenceTokenizer) -> Policy {
             if let contID = ChineseConsensusSlidingDecoder.resolveContID(tokenizer: tokenizer),
                contID == ChineseConstrainedGeneration.contID {
-                return incKLR2ConsS7(contID: contID)
+                return incKLR2ConsS7B12G4(contID: contID)
             }
             return rsp05ConsS7()
         }
@@ -77,6 +98,7 @@ nonisolated final class ChineseConsensusSlidingDecoder {
         var committedChars = 0
         var didSlideCommit = false
         var didRollback = false
+        var rescoreSkipped = false
     }
 
     struct StepOutput: Sendable {
@@ -95,6 +117,7 @@ nonisolated final class ChineseConsensusSlidingDecoder {
         let committedKeyPos: Int
         let prevTop1: String
         let prevTailPaths: [[Int32]]
+        let prefixSnapshot: VimeKVBatchLanguageModel.PrefixSnapshot?
     }
 
     let generator: ChineseSentenceGeneration.Storage.Generator
@@ -335,11 +358,13 @@ nonisolated final class ChineseConsensusSlidingDecoder {
                 committedKeyPos = snap.committedKeyPos
                 prevTop1 = snap.prevTop1
                 prevTailPaths = snap.prevTailPaths
+                generator.model.batch.restorePrefixSnapshot(snap.prefixSnapshot)
             } else {
                 committedText = ""
                 committedKeyPos = 0
                 prevTop1 = ""
                 prevTailPaths = []
+                generator.model.batch.forgetPrefix()
             }
             stats.didRollback = true
         }
@@ -355,7 +380,8 @@ nonisolated final class ChineseConsensusSlidingDecoder {
                                  committedKeyPos: committedKeyPos, extraModelScores: [:], stats: stats)
             history.append(Snapshot(rawKeys: rawKeys, keyLen: keyLen, committedText: committedText,
                                     committedKeyPos: committedKeyPos, prevTop1: prevTop1,
-                                    prevTailPaths: prevTailPaths))
+                                    prevTailPaths: prevTailPaths,
+                                    prefixSnapshot: generator.model.batch.capturePrefixSnapshot()))
             return out
         }
 
@@ -420,28 +446,44 @@ nonisolated final class ChineseConsensusSlidingDecoder {
             let fallback = prevTop1.isEmpty ? committedText : prevTop1
             history.append(Snapshot(rawKeys: rawKeys, keyLen: keyLen, committedText: committedText,
                                     committedKeyPos: committedKeyPos, prevTop1: prevTop1,
-                                    prevTailPaths: prevTailPaths))
+                                    prevTailPaths: prevTailPaths,
+                                    prefixSnapshot: generator.model.batch.capturePrefixSnapshot()))
             return StepOutput(top1: fallback, candidates: [], committedText: committedText,
                               committedKeyPos: committedKeyPos, extraModelScores: [:], stats: stats)
         }
 
         let rescoreStart = ProcessInfo.processInfo.systemUptime
-        let cands = ranked.map(\.text)
-        var allTexts = cands
-        var seenTexts = Set(cands)
+        let skipGated = policy.rescoreTopK > 0 && policy.rescoreSkipMargin > 0
+            && (ranked.count <= 1 || (ranked[0].score - ranked[1].score) >= policy.rescoreSkipMargin)
+        let activeRanked: [ChineseConstrainedGeneration.Result]
+        if policy.rescoreTopK > 0 && !skipGated {
+            activeRanked = Array(ranked.prefix(min(policy.rescoreTopK, ranked.count)))
+        } else {
+            activeRanked = ranked
+        }
+        let cands = activeRanked.map(\.text)
+        var allTexts: [String] = skipGated ? [] : cands
+        var seenTexts = Set(allTexts)
         var extraIndices: [(text: String, index: Int)] = []
         for extra in extraRescoreTexts where !extra.isEmpty {
-            if let existing = cands.firstIndex(of: extra) {
+            if let existing = allTexts.firstIndex(of: extra) {
                 extraIndices.append((extra, existing))
             } else if seenTexts.insert(extra).inserted {
                 extraIndices.append((extra, allTexts.count))
                 allTexts.append(extra)
             }
         }
-        let allScores = try? scorer.scores(context: ctx, candidates: allTexts, cancelled: cancelled)
-        // Stopped before the weighing: an unweighed order must not be what
-        // later keys build on (`prevTop1`, the committed text, the snapshot).
-        if allScores == nil, cancelled() { throw ChineseConstrainedGeneration.Failure.cancelled }
+        let allScores: [Double]?
+        if allTexts.isEmpty {
+            allScores = []
+            stats.rescoreSkipped = true
+        } else {
+            if skipGated { stats.rescoreSkipped = true }
+            allScores = try? scorer.scores(context: ctx, candidates: allTexts, cancelled: cancelled)
+            // Stopped before the weighing: an unweighed order must not be what
+            // later keys build on (`prevTop1`, the committed text, the snapshot).
+            if allScores == nil, cancelled() { throw ChineseConstrainedGeneration.Failure.cancelled }
+        }
         stats.rescoreSeconds = ProcessInfo.processInfo.systemUptime - rescoreStart
 
         var extraModelScores: [String: Double] = [:]
@@ -453,9 +495,9 @@ nonisolated final class ChineseConsensusSlidingDecoder {
 
         let prevPrefix = prevTop1.count >= 2 ? String(prevTop1.dropLast()) : ""
         var candidates: [Candidate] = []
-        candidates.reserveCapacity(ranked.count)
-        let fits = allScores.map { $0.count == allTexts.count && $0.prefix(ranked.count).allSatisfy(\.isFinite) } ?? false
-        for (i, item) in ranked.enumerated() {
+        candidates.reserveCapacity(activeRanked.count)
+        let fits = !skipGated && (allScores.map { $0.count == allTexts.count && $0.prefix(activeRanked.count).allSatisfy(\.isFinite) } ?? false)
+        for (i, item) in activeRanked.enumerated() {
             let lm = fits ? allScores![i] : nil
             let raw = item.score + (lm.map { policy.rescoreWeight * $0 } ?? 0.0)
             var eff = raw
@@ -503,7 +545,8 @@ nonisolated final class ChineseConsensusSlidingDecoder {
 
         history.append(Snapshot(rawKeys: rawKeys, keyLen: keyLen, committedText: committedText,
                                 committedKeyPos: committedKeyPos, prevTop1: prevTop1,
-                                prevTailPaths: prevTailPaths))
+                                prevTailPaths: prevTailPaths,
+                                prefixSnapshot: generator.model.batch.capturePrefixSnapshot()))
         return StepOutput(top1: top1, candidates: candidates, committedText: committedText,
                           committedKeyPos: committedKeyPos, extraModelScores: extraModelScores, stats: stats)
     }

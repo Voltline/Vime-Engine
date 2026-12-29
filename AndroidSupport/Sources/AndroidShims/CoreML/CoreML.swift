@@ -218,7 +218,7 @@ public final class MLModel: @unchecked Sendable {
         let prefixLength = prefixLengthArr.dataPointer.assumingMemoryBound(to: Int32.self)[0]
 
         let L = Int(vimeml_num_layers(handle.pointer))
-        let H = Int(vimeml_num_heads(handle.pointer))
+        let H = Int(vimeml_num_kv_heads(handle.pointer))
         let HD = Int(vimeml_head_dim(handle.pointer))
         let outShape = [L, 1, H, Int(T), HD]
         let newKey = try outputArray(named: "new_key", shape: outShape, dataType: .float32, options: options)
@@ -335,7 +335,7 @@ public final class MLModel: @unchecked Sendable {
         let posStride = Int32(position.strides.first?.intValue ?? 1)
 
         let L = Int(vimeml_num_layers(handle.pointer))
-        let H = Int(vimeml_num_heads(handle.pointer))
+        let H = Int(vimeml_num_kv_heads(handle.pointer))
         let HD = Int(vimeml_head_dim(handle.pointer))
 
         let logsumexp = try outputArray(named: "logsumexp", shape: [Int(B)], dataType: .float32, options: options)
@@ -418,7 +418,7 @@ public final class MLModel: @unchecked Sendable {
 
         let V = Int(vimeml_vocab_size(handle.pointer))
         let L = Int(vimeml_num_layers(handle.pointer))
-        let H = Int(vimeml_num_heads(handle.pointer))
+        let H = Int(vimeml_num_kv_heads(handle.pointer))
         let HD = Int(vimeml_head_dim(handle.pointer))
 
         let logits = try outputArray(named: "logits", shape: [Int(B), V], dataType: .float32, options: options)

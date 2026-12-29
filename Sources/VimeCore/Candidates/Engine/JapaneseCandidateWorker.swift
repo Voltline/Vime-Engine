@@ -225,7 +225,7 @@ public final class JapaneseCandidateWorker {
                     case .japanese:
                         japaneseV6 = try JapaneseLanguageModelV6(bundle: resourceBundle, preload: true)
                     case .chinese:
-                        chinese = try ChineseLanguageModel(bundle: resourceBundle, version: .v2, preload: true)
+                        chinese = try ChineseLanguageModel(bundle: resourceBundle, version: .v3, preload: true)
                     }
                 }
                 let version = japaneseV6?.modelVersion ?? chinese?.modelVersion ?? ""

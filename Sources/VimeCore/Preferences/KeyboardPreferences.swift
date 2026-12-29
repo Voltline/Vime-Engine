@@ -299,7 +299,7 @@ public struct KeyboardPreferences {
     /// Which bundled Chinese model (and matching decoding mode) is active:
     /// v2 (task mode + self rescoring, default) or v1 (lm mode fallback).
     var chineseModelVersion: ChineseLanguageModel.Version {
-        get { .v2 }
+        get { .v3 }
         nonmutating set {
             defaults.set(newValue.rawValue, forKey: ChineseLanguageModel.versionPreferenceKey)
         }

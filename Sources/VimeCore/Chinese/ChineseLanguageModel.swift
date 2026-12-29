@@ -1,27 +1,28 @@
 import Foundation
 
-/// The Chinese keyboard's model: VimeML's `vimeml-zh-v2-20m` as the
-/// kvbatch-v4 fp32kv package, with its tokenizer. One instance, held by
-/// `JapaneseCandidateWorker.LanguageModelStorage` like the Japanese model
-/// (never both at once), serves reranking (`scores`), sentence correction
-/// (`tokenScores`, `ChinesePrefixScoring`) and sentence generation (`batch`).
+/// The Chinese keyboard's model: VimeML's `vimeml-zh-v3-20m` (pure fused MQA +
+/// RoPE + QK-norm) as the kvbatch-v5 fp32kv package, with its tokenizer. One
+/// instance, held by `JapaneseCandidateWorker.LanguageModelStorage` like the
+/// Japanese model (never both at once), serves reranking (`scores`), sentence
+/// correction (`tokenScores`, `ChinesePrefixScoring`) and sentence generation
+/// (`batch`).
 ///
 /// Model queue, like the package.
 public nonisolated final class ChineseLanguageModel {
     public enum Version: String, CaseIterable, Sendable {
-        case v2
+        case v3
 
-        var variant: VimeKVBatchLanguageModel.Variant { .v2 }
+        var variant: VimeKVBatchLanguageModel.Variant { .v3 }
         var decodingMode: ChineseConstrainedGeneration.Mode { .task }
-        public var displayVersion: String { "2" }
+        public var displayVersion: String { "3" }
     }
 
     static let tokenizerResource = "VimeChineseTokenizerV1"
     static let vocabulary = 12288
-    static let defaultVersion: Version = .v2
+    static let defaultVersion: Version = .v3
     static let versionPreferenceKey = "vime.chineseModelVersion"
-    public static var configuredVersion: Version { .v2 }
-    static var effectiveVersion: Version { .v2 }
+    public static var configuredVersion: Version { .v3 }
+    static var effectiveVersion: Version { .v3 }
     /// <CTX>, <READ> and <OUT>: the three-task model's markers, never part of a scored sentence.
     static let reservedTokens: Set<Int32> = [4, 5, 6]
 

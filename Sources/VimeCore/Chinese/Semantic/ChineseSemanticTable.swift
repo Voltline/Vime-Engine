@@ -81,7 +81,7 @@ nonisolated final class ChineseSemanticTable: @unchecked Sendable {
     /// `bundle`: FNV-1a 64 of the Chinese model manifest, then of the
     /// tokenizer. Nil when either file is missing.
     static func modelFingerprint(bundle: Bundle) -> Data? {
-        guard let manifest = bundle.url(forResource: "VimeLMManifestZhV2KVBatchV4-fp32kv", withExtension: "json"),
+        guard let manifest = bundle.url(forResource: ChineseLanguageModel.defaultVersion.variant.manifestResource, withExtension: "json"),
               let tokenizer = bundle.url(forResource: ChineseLanguageModel.tokenizerResource, withExtension: "model"),
               let a = try? Data(contentsOf: manifest), let b = try? Data(contentsOf: tokenizer) else { return nil }
         func fnv(_ d: Data) -> UInt64 {
