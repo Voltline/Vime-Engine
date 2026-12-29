@@ -37,6 +37,19 @@ import os
 nonisolated final class VimeKVBatchLanguageModel {
     typealias Cache = VimeKVLanguageModel.Cache
     typealias Tolerance = VimeKVLanguageModel.Tolerance
+    struct V3StateShape: Decodable, Equatable, Sendable {
+        let kv_layers: Int
+        let kv_heads: Int
+        let head_dim: Int
+        let conv_layers: Int
+        let conv_window: Int
+        let d_model: Int
+        let has_qkv_conv: Bool
+        let attn_layers: Int
+        let qkv_window: Int
+        let qkv_width: Int
+    }
+
     private struct Manifest: Decodable {
         struct Variant: Decodable {
             let name: String
@@ -52,41 +65,50 @@ nonisolated final class VimeKVBatchLanguageModel {
             let compiled_files_sha256: [String: String]
             let functions: [String: FunctionSpec]
             let alignment_tolerance: Tolerance
+            let v3_state_shape: V3StateShape?
         }
         let format: String
         let tokenizer_sha256: String
-        let kv_batch_v4: Batch
+        let kv_batch_v4: Batch?
+        let kv_batch_v5: Batch?
     }
 
     enum Function: String, CaseIterable { case logits, scored, score, prefix }
 
     enum Variant: String, CaseIterable, Sendable {
-        case v2
+        case v3
         case jaV6
 
         var manifestResource: String {
             switch self {
-            case .v2: "VimeLMManifestZhV2KVBatchV4-fp32kv"
+            case .v3: "VimeLMManifestZhV3KVBatchV5-fp32kv"
             case .jaV6: "VimeLMManifestJaKVBatchV4-fp32kv"
             }
         }
 
         var manifestFormat: String {
             switch self {
-            case .v2: "vime_ios_lm_zh_kv_batch_v4"
+            case .v3: "vime_ios_lm_zh_v3_kv_batch_v5"
             case .jaV6: "vime_ios_lm_ja_kv_batch_v4"
             }
         }
 
         var releaseName: String {
             switch self {
-            case .v2: "vimeml-zh-v2-20m"
+            case .v3: "vimeml-zh-v3-20m"
             case .jaV6: "vimeml-ja-v6-20m"
+            }
+        }
+
+        var isV5: Bool {
+            switch self {
+            case .v3: true
+            case .jaV6: false
             }
         }
     }
 
-    /// Keys and values shared by every row of a call, (9, 1, 6, P, 64) each,
+    /// Keys and values shared by every row of a call, (L, 1, KVH, P, HD) each,
     /// of which the first `length` slots are real.
     struct Prefix {
         let length: Int
@@ -95,8 +117,17 @@ nonisolated final class VimeKVBatchLanguageModel {
         var capacity: Int { keys.shape[3].intValue }
     }
 
-    static let manifestResource = Variant.v2.manifestResource
-    static let manifestFormat = "vime_ios_lm_zh_kv_batch_v4"
+    /// O(1) snapshot of the cached prefix state for rollback across
+    /// consensus sliding-[CTX] commit boundaries.
+    struct PrefixSnapshot {
+        fileprivate let tokens: [Int32]
+        fileprivate let length: Int
+        fileprivate let keys: MLMultiArray
+        fileprivate let values: MLMultiArray
+    }
+
+    static let manifestResource = Variant.v3.manifestResource
+    static let manifestFormat = Variant.v3.manifestFormat
     /// Most allowed ids in one call.
     static let maximumAllowed = 1024
     static let layers = VimeKVLanguageModel.layers, heads = VimeKVLanguageModel.heads
@@ -115,6 +146,12 @@ nonisolated final class VimeKVBatchLanguageModel {
     let modelVersion: String
     let maximumBatch: Int
     let tolerance: Tolerance
+    let isV5: Bool
+    /// Dynamic KV cache geometry (`kv_batch_v5` reads `v3_state_shape`; `kv_batch_v4` defaults to 9×6×64).
+    let kvLayers: Int
+    let kvHeads: Int
+    let headDim: Int
+    let rowFloatCount: Int
     private let modelURL: URL
     private let computeUnits: MLComputeUnits
     private var models: [Function: MLModel] = [:]
@@ -175,13 +212,14 @@ nonisolated final class VimeKVBatchLanguageModel {
     /// The functions loaded so far.
     var loadedFunctions: Set<Function> { Set(models.keys) }
 
-    init(bundle: Bundle = .main, variant: Variant = .v2, computeUnits: MLComputeUnits = .cpuOnly) throws {
+    init(bundle: Bundle = .main, variant: Variant = .v3, computeUnits: MLComputeUnits = .cpuOnly) throws {
         guard let manifestURL = bundle.url(forResource: variant.manifestResource, withExtension: "json")
         else { throw VimeLanguageModel.Failure.resources }
         let data = try Data(contentsOf: manifestURL)
         let manifest = try JSONDecoder().decode(Manifest.self, from: data)
         manifestDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let batch = manifest.kv_batch_v4
+        let batchOpt = variant.isV5 ? manifest.kv_batch_v5 : manifest.kv_batch_v4
+        guard let batch = batchOpt else { throw VimeLanguageModel.Failure.integrity }
         let batchedFunctions: [Function] = [.logits, .scored, .score]
         guard manifest.format == variant.manifestFormat,
               batch.variant.name == "fp32kv", batch.variant.kv == "fp32", batch.variant.compute == "fp32",
@@ -193,6 +231,21 @@ nonisolated final class VimeKVBatchLanguageModel {
               !batch.compiled_files_sha256.isEmpty,
               batch.compiled_files_sha256.keys.allSatisfy({ !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") })
         else { throw VimeLanguageModel.Failure.integrity }
+        if variant.isV5 {
+            guard let shape = batch.v3_state_shape,
+                  shape.kv_layers > 0, shape.kv_heads > 0, shape.head_dim > 0,
+                  shape.conv_layers == 0, !shape.has_qkv_conv
+            else { throw VimeLanguageModel.Failure.integrity }
+            kvLayers = shape.kv_layers
+            kvHeads = shape.kv_heads
+            headDim = shape.head_dim
+        } else {
+            kvLayers = Self.layers
+            kvHeads = Self.heads
+            headDim = Self.headDimension
+        }
+        rowFloatCount = kvLayers * kvHeads * headDim
+        isV5 = variant.isV5
         let name = (batch.resource as NSString).deletingPathExtension
         guard let modelURL = bundle.url(forResource: name, withExtension: "mlmodelc")
         else { throw VimeLanguageModel.Failure.resources }
@@ -206,7 +259,8 @@ nonisolated final class VimeKVBatchLanguageModel {
         #else
         self.modelURL = modelURL
         #endif
-        modelVersion = "\(variant.releaseName)-kvbatch-v4-" + batch.variant.name
+        let pkgTag = variant.isV5 ? "kvbatch-v5-" : "kvbatch-v4-"
+        modelVersion = "\(variant.releaseName)-\(pkgTag)" + batch.variant.name
         self.computeUnits = computeUnits
         maximumBatch = scoreRange[1]
         tolerance = batch.alignment_tolerance
@@ -232,7 +286,7 @@ nonisolated final class VimeKVBatchLanguageModel {
     func preload(_ function: Function) throws { _ = try model(function) }
 
     /// Bytes the own-cache buffers take.
-    var bufferBytes: Int { 2 * Self.layers * rows * Self.heads * slots * Self.headDimension * 4 }
+    var bufferBytes: Int { 2 * kvLayers * rows * kvHeads * slots * headDim * 4 }
 
     /// Lets a call the calling thread makes stop halfway once `cancelled`
     /// says so, where the runtime can (Android's; Core ML finishes the call).
@@ -282,8 +336,8 @@ nonisolated final class VimeKVBatchLanguageModel {
                     return Prefix(length: shared, keys: kept.prefix.keys, values: kept.prefix.values)
                 }
                 let trimmed = try autoreleasepool {
-                    Prefix(length: shared, keys: try Self.sliced(kept.prefix.keys, count: shared),
-                           values: try Self.sliced(kept.prefix.values, count: shared))
+                    Prefix(length: shared, keys: try sliced(kept.prefix.keys, count: shared),
+                           values: try sliced(kept.prefix.values, count: shared))
                 }
                 self.kept = (tokens, trimmed)
                 return trimmed
@@ -299,34 +353,34 @@ nonisolated final class VimeKVBatchLanguageModel {
             if kept.prefix.keys.shape[3].intValue <= shared + Self.prefixSlack {
                 base = Prefix(length: shared, keys: kept.prefix.keys, values: kept.prefix.values)
             } else {
-                base = Prefix(length: shared, keys: try Self.sliced(kept.prefix.keys, count: shared),
-                              values: try Self.sliced(kept.prefix.values, count: shared))
+                base = Prefix(length: shared, keys: try sliced(kept.prefix.keys, count: shared),
+                              values: try sliced(kept.prefix.values, count: shared))
             }
             let rest = Array(tokens[shared...])
             let output = try prefixCall(rest, after: base)
             prefixTokensRun += rest.count
-            return Prefix(length: tokens.count, keys: try Self.joined(base.keys, shared, output.newKeys),
-                          values: try Self.joined(base.values, shared, output.newValues))
+            return Prefix(length: tokens.count, keys: try joined(base.keys, shared, output.newKeys),
+                          values: try joined(base.values, shared, output.newValues))
         }
         if reusesPrefixes { kept = (tokens, prefix) }
         return prefix
     }
 
-    /// The first `count` slots of `source`, (9, 1, 6, ·, 64).
-    private static func sliced(_ source: MLMultiArray, count: Int) throws -> MLMultiArray {
+    /// The first `count` slots of `source`, (L, 1, KVH, ·, HD).
+    private func sliced(_ source: MLMultiArray, count: Int) throws -> MLMultiArray {
         try copied([(source, count)], total: count)
     }
 
     /// The first `count` slots of `head` then every slot of `tail`, both
-    /// (9, 1, 6, ·, 64): one prefix array.
-    private static func joined(_ head: MLMultiArray, _ count: Int, _ tail: MLMultiArray) throws -> MLMultiArray {
+    /// (L, 1, KVH, ·, HD): one prefix array.
+    private func joined(_ head: MLMultiArray, _ count: Int, _ tail: MLMultiArray) throws -> MLMultiArray {
         let added = tail.shape[3].intValue
         return try copied([(head, count), (tail, added)], total: count + added)
     }
 
-    /// Concatenates the first `slots` along axis 3 from each (9, 1, 6, ·, 64) part.
-    private static func copied(_ parts: [(MLMultiArray, Int)], total: Int) throws -> MLMultiArray {
-        let shape = [layers, 1, heads, total, headDimension].map { NSNumber(value: $0) }
+    /// Concatenates the first `slots` along axis 3 from each (L, 1, KVH, ·, HD) part.
+    private func copied(_ parts: [(MLMultiArray, Int)], total: Int) throws -> MLMultiArray {
+        let shape = [kvLayers, 1, kvHeads, total, headDim].map { NSNumber(value: $0) }
         let array = try MLMultiArray(shape: shape, dataType: .float32)
         let target = array.dataPointer.assumingMemoryBound(to: Float.self)
         let strides = array.strides.map(\.intValue)
@@ -335,15 +389,15 @@ nonisolated final class VimeKVBatchLanguageModel {
             let sourceStrides = source.strides.map(\.intValue)
             source.withUnsafeBufferPointer(ofType: Float.self) { buffer in
                 let base = buffer.baseAddress!
-                for layer in 0..<layers {
-                    for head in 0..<heads {
+                for layer in 0..<kvLayers {
+                    for head in 0..<kvHeads {
                         let input = base.advanced(by: layer * sourceStrides[0] + head * sourceStrides[2])
                         let output = target.advanced(by: layer * strides[0] + head * strides[2] + from * strides[3])
-                        if sourceStrides[4] == 1, sourceStrides[3] == headDimension, strides[3] == headDimension {
-                            output.update(from: input, count: slots * headDimension)
+                        if sourceStrides[4] == 1, sourceStrides[3] == headDim, strides[3] == headDim {
+                            output.update(from: input, count: slots * headDim)
                         } else {
                             for slot in 0..<slots {
-                                for d in 0..<headDimension {
+                                for d in 0..<headDim {
                                     output[slot * strides[3] + d * strides[4]] = input[slot * sourceStrides[3] + d * sourceStrides[4]]
                                 }
                             }
@@ -354,6 +408,19 @@ nonisolated final class VimeKVBatchLanguageModel {
             from += slots
         }
         return array
+    }
+
+    /// Captures the currently cached prefix state for O(1) rollback.
+    func capturePrefixSnapshot() -> PrefixSnapshot? {
+        guard let kept else { return nil }
+        return PrefixSnapshot(tokens: kept.tokens, length: kept.prefix.length,
+                              keys: kept.prefix.keys, values: kept.prefix.values)
+    }
+
+    /// Restores a previously captured prefix snapshot (or forgets if nil).
+    func restorePrefixSnapshot(_ snapshot: PrefixSnapshot?) {
+        guard let snapshot else { kept = nil; return }
+        kept = (snapshot.tokens, Prefix(length: snapshot.length, keys: snapshot.keys, values: snapshot.values))
     }
 
     /// Forgets the prefix kept for the next call (memory pressure, or to measure).
@@ -496,13 +563,13 @@ nonisolated final class VimeKVBatchLanguageModel {
         return try autoreleasepool {
             let output = try promptCall(tokens, allowed: allowed)
             let count = tokens.count
-            let rows = [Float](unsafeUninitializedCapacity: 2 * Self.rowFloats * count) { buffer, initialized in
+            let rows = [Float](unsafeUninitializedCapacity: 2 * rowFloatCount * count) { buffer, initialized in
                 for slot in 0..<count {
-                    let target = buffer.baseAddress!.advanced(by: slot * 2 * Self.rowFloats)
-                    Self.copyNew(output.newKeys, row: 0, slot: slot, to: target)
-                    Self.copyNew(output.newValues, row: 0, slot: slot, to: target.advanced(by: Self.rowFloats))
+                    let target = buffer.baseAddress!.advanced(by: slot * 2 * rowFloatCount)
+                    copyNew(output.newKeys, row: 0, slot: slot, to: target)
+                    copyNew(output.newValues, row: 0, slot: slot, to: target.advanced(by: rowFloatCount))
                 }
-                initialized = 2 * Self.rowFloats * count
+                initialized = 2 * rowFloatCount * count
             }
             let cache = Cache(parent: nil, start: 0, count: count, rows: rows)
             current = (cache.id, Prefix(length: count, keys: output.newKeys, values: output.newValues))
@@ -522,8 +589,8 @@ nonisolated final class VimeKVBatchLanguageModel {
         return try autoreleasepool {
             let output = try promptCall(tokens, allowed: allowed, after: base)
             let total = base.length + tokens.count
-            let fullKeys = try Self.joined(base.keys, base.length, output.newKeys)
-            let fullValues = try Self.joined(base.values, base.length, output.newValues)
+            let fullKeys = try joined(base.keys, base.length, output.newKeys)
+            let fullValues = try joined(base.values, base.length, output.newValues)
             let cache = Cache(parent: nil, start: 0, count: total, rows: [])
             current = (cache.id, Prefix(length: total, keys: fullKeys, values: fullValues))
             return (output.logProbabilities, cache)
@@ -554,7 +621,7 @@ nonisolated final class VimeKVBatchLanguageModel {
         guard let newKeys = output.featureValue(for: "new_key")?.multiArrayValue,
               let newValues = output.featureValue(for: "new_value")?.multiArrayValue,
               newKeys.dataType == .float32, newValues.dataType == .float32,
-              newKeys.shape.map(\.intValue) == [Self.layers, 1, Self.heads, count, Self.headDimension],
+              newKeys.shape.map(\.intValue) == [kvLayers, 1, kvHeads, count, headDim],
               newValues.shape == newKeys.shape
         else { throw VimeLanguageModel.Failure.tensor }
         lap(&outputSeconds)
@@ -562,7 +629,7 @@ nonisolated final class VimeKVBatchLanguageModel {
     }
 
     /// `tokens` after `base` (nothing by default): the log probabilities of
-    /// `allowed` after them, and their keys and values, (9, 1, 6, T, 64) each.
+    /// `allowed` after them, and their keys and values, (L, 1, KVH, T, HD) each.
     private func promptCall(_ tokens: [Int32], allowed: [Int32], after base: Prefix? = nil) throws
         -> (logProbabilities: [Float], newKeys: MLMultiArray, newValues: MLMultiArray) {
         var clock = ProcessInfo.processInfo.systemUptime
@@ -592,7 +659,7 @@ nonisolated final class VimeKVBatchLanguageModel {
               sums.dataType == .float32, logits.dataType == .float32,
               newKeys.dataType == .float32, newValues.dataType == .float32,
               sums.shape.map(\.intValue) == [1], logits.shape.map(\.intValue) == [1, allowed.count],
-              newKeys.shape.map(\.intValue) == [Self.layers, 1, Self.heads, count, Self.headDimension],
+              newKeys.shape.map(\.intValue) == [kvLayers, 1, kvHeads, count, headDim],
               newValues.shape == newKeys.shape
         else { throw VimeLanguageModel.Failure.tensor }
         let scores = Self.logProbabilities(sums: sums, logits: logits, rows: [0], allowed: allowed.count)[0]
@@ -600,11 +667,11 @@ nonisolated final class VimeKVBatchLanguageModel {
         return (scores, newKeys, newValues)
     }
 
-    /// One zeroed slot (9, 1, 6, 1, 64), for an empty prefix or own cache.
+    /// One zeroed slot (L, 1, KVH, 1, HD), for an empty prefix or own cache.
     private func empty() throws -> Prefix {
         if let emptyPrefix { return emptyPrefix }
-        let shape: [NSNumber] = [NSNumber(value: Self.layers), 1, NSNumber(value: Self.heads), 1,
-                                 NSNumber(value: Self.headDimension)]
+        let shape: [NSNumber] = [NSNumber(value: kvLayers), 1, NSNumber(value: kvHeads), 1,
+                                 NSNumber(value: headDim)]
         let prefix = Prefix(length: 0, keys: try VimeKVLanguageModel.zeroed(shape), values: try VimeKVLanguageModel.zeroed(shape))
         emptyPrefix = prefix
         return prefix
@@ -615,22 +682,22 @@ nonisolated final class VimeKVBatchLanguageModel {
     private func prefix(for root: Cache?) throws -> Prefix {
         guard let root else { return try empty() }
         if let current, current.root == root.id { return current.prefix }
-        guard root.rows.count == 2 * Self.rowFloats * root.count else { throw VimeLanguageModel.Failure.tensor }
-        let shape = [Self.layers, 1, Self.heads, root.count, Self.headDimension].map { NSNumber(value: $0) }
+        guard root.rows.count == 2 * rowFloatCount * root.count else { throw VimeLanguageModel.Failure.tensor }
+        let shape = [kvLayers, 1, kvHeads, root.count, headDim].map { NSNumber(value: $0) }
         let keys = try VimeKVLanguageModel.zeroed(shape), values = try VimeKVLanguageModel.zeroed(shape)
-        for (array, half) in [(keys, 0), (values, Self.rowFloats)] {
+        for (array, half) in [(keys, 0), (values, rowFloatCount)] {
             let strides = array.strides.map(\.intValue)
             let step = strides[4]
             let pointer = array.dataPointer.assumingMemoryBound(to: Float.self)
             root.rows.withUnsafeBufferPointer { source in
                 for slot in 0..<root.count {
-                    for layer in 0..<Self.layers {
-                        for head in 0..<Self.heads {
+                    for layer in 0..<kvLayers {
+                        for head in 0..<kvHeads {
                             let target = pointer.advanced(by: layer * strides[0] + head * strides[2] + slot * strides[3])
-                            let from = source.baseAddress!.advanced(by: slot * 2 * Self.rowFloats + half
-                                                                    + (layer * Self.heads + head) * Self.headDimension)
-                            if step == 1 { target.update(from: from, count: Self.headDimension) }
-                            else { for d in 0..<Self.headDimension { target[d * step] = from[d] } }
+                            let from = source.baseAddress!.advanced(by: slot * 2 * rowFloatCount + half
+                                                                    + (layer * kvHeads + head) * headDim)
+                            if step == 1 { target.update(from: from, count: headDim) }
+                            else { for d in 0..<headDim { target[d * step] = from[d] } }
                         }
                     }
                 }
@@ -702,8 +769,8 @@ nonisolated final class VimeKVBatchLanguageModel {
 
         if arrays[count] == nil {
             let rows = NSNumber(value: count)
-            let newShape: [NSNumber] = [NSNumber(value: Self.layers), rows, NSNumber(value: Self.heads), 1,
-                                        NSNumber(value: Self.headDimension)]
+            let newShape: [NSNumber] = [NSNumber(value: kvLayers), rows, NSNumber(value: kvHeads), 1,
+                                        NSNumber(value: headDim)]
             arrays[count] = Arrays(
                 ids: try MLMultiArray(shape: [rows, 1], dataType: .int32),
                 positions: try MLMultiArray(shape: [rows], dataType: .int32),
@@ -723,9 +790,9 @@ nonisolated final class VimeKVBatchLanguageModel {
         // The package reads S = the longest own cache, at least 1; the
         // buffers keep one slot more for the new token.
         let viewSlots = max(needed - 1, 1)
-        let shape = [Self.layers, count, Self.heads, viewSlots, Self.headDimension].map { NSNumber(value: $0) }
-        let strides = [rows * Self.heads * slots * Self.headDimension, Self.heads * slots * Self.headDimension,
-                       slots * Self.headDimension, Self.headDimension, 1].map { NSNumber(value: $0) }
+        let shape = [kvLayers, count, kvHeads, viewSlots, headDim].map { NSNumber(value: $0) }
+        let strides = [rows * kvHeads * slots * headDim, kvHeads * slots * headDim,
+                       slots * headDim, headDim, 1].map { NSNumber(value: $0) }
 
         return try autoreleasepool {
             let keyView = try MLMultiArray(dataPointer: keys!, shape: shape, dataType: .float32, strides: strides)
@@ -744,7 +811,7 @@ nonisolated final class VimeKVBatchLanguageModel {
                   let logits = output.featureValue(for: "allowed_logits")?.multiArrayValue,
                   newKeys.dataType == .float32, newValues.dataType == .float32,
                   sums.dataType == .float32, logits.dataType == .float32,
-                  newKeys.shape.map(\.intValue) == [Self.layers, count, Self.heads, 1, Self.headDimension],
+                  newKeys.shape.map(\.intValue) == [kvLayers, count, kvHeads, 1, headDim],
                   newValues.shape == newKeys.shape,
                   sums.shape.map(\.intValue) == [count], logits.shape.map(\.intValue) == [count, allowed.count]
             else { throw VimeLanguageModel.Failure.tensor }
@@ -754,10 +821,10 @@ nonisolated final class VimeKVBatchLanguageModel {
             results.reserveCapacity(count)
             for (index, item) in items.enumerated() {
                 let row = placed[index]
-                let rowFloats = [Float](unsafeUninitializedCapacity: 2 * Self.rowFloats) { buffer, initialized in
-                    Self.copyNew(newKeys, row: row, slot: 0, to: buffer.baseAddress!)
-                    Self.copyNew(newValues, row: row, slot: 0, to: buffer.baseAddress!.advanced(by: Self.rowFloats))
-                    initialized = 2 * Self.rowFloats
+                let rowFloats = [Float](unsafeUninitializedCapacity: 2 * rowFloatCount) { buffer, initialized in
+                    copyNew(newKeys, row: row, slot: 0, to: buffer.baseAddress!)
+                    copyNew(newValues, row: row, slot: 0, to: buffer.baseAddress!.advanced(by: rowFloatCount))
+                    initialized = 2 * rowFloatCount
                 }
                 let cache = Cache(parent: item.cache, start: item.cache?.length ?? 0, count: 1, rows: rowFloats)
                 // The new slot is in place for this row's children.
@@ -804,7 +871,7 @@ nonisolated final class VimeKVBatchLanguageModel {
     /// Replaces the buffers with empty ones of this size; rows are reloaded as needed.
     private func reserve(rows newRows: Int, slots newSlots: Int) {
         keys?.deallocate(); values?.deallocate()
-        let floats = Self.layers * newRows * Self.heads * newSlots * Self.headDimension
+        let floats = kvLayers * newRows * kvHeads * newSlots * headDim
         keys = .allocate(capacity: floats); keys!.initialize(repeating: 0, count: floats)
         values = .allocate(capacity: floats); values!.initialize(repeating: 0, count: floats)
         rows = newRows; slots = newSlots
@@ -842,7 +909,7 @@ nonisolated final class VimeKVBatchLanguageModel {
             for node in chains[item] {
                 for offset in 0..<node.count where owners[row][node.start - base + offset] != node.id {
                     node.rows.withUnsafeBufferPointer {
-                        write($0.baseAddress!.advanced(by: offset * 2 * Self.rowFloats), row: row,
+                        write($0.baseAddress!.advanced(by: offset * 2 * rowFloatCount), row: row,
                               slot: node.start - base + offset)
                     }
                     owners[row][node.start - base + offset] = node.id
@@ -855,31 +922,31 @@ nonisolated final class VimeKVBatchLanguageModel {
 
     /// One own slot of one row: keys then values, (layer, head, dimension) each.
     private func write(_ source: UnsafePointer<Float>, row: Int, slot: Int) {
-        let layerStride = rows * Self.heads * slots * Self.headDimension
-        let rowStride = Self.heads * slots * Self.headDimension
-        let headStride = slots * Self.headDimension
-        for layer in 0..<Self.layers {
-            for head in 0..<Self.heads {
-                let offset = layer * layerStride + row * rowStride + head * headStride + slot * Self.headDimension
-                let from = (layer * Self.heads + head) * Self.headDimension
-                keys!.advanced(by: offset).update(from: source.advanced(by: from), count: Self.headDimension)
-                values!.advanced(by: offset).update(from: source.advanced(by: Self.rowFloats + from), count: Self.headDimension)
+        let layerStride = rows * kvHeads * slots * headDim
+        let rowStride = kvHeads * slots * headDim
+        let headStride = slots * headDim
+        for layer in 0..<kvLayers {
+            for head in 0..<kvHeads {
+                let offset = layer * layerStride + row * rowStride + head * headStride + slot * headDim
+                let from = (layer * kvHeads + head) * headDim
+                keys!.advanced(by: offset).update(from: source.advanced(by: from), count: headDim)
+                values!.advanced(by: offset).update(from: source.advanced(by: rowFloatCount + from), count: headDim)
             }
         }
     }
 
-    /// Slot `slot` of row `row` of a (9, B, 6, T, 64) output, in (layer, head, dimension) order.
-    private static func copyNew(_ array: MLMultiArray, row: Int, slot: Int, to target: UnsafeMutablePointer<Float>) {
+    /// Slot `slot` of row `row` of a (L, B, KVH, T, HD) output, in (layer, head, dimension) order.
+    private func copyNew(_ array: MLMultiArray, row: Int, slot: Int, to target: UnsafeMutablePointer<Float>) {
         let strides = array.strides.map(\.intValue)
         let slotStride = strides[3], step = strides[4]
         array.withUnsafeBufferPointer(ofType: Float.self) { buffer in
             let base = buffer.baseAddress!
-            for layer in 0..<layers {
-                for head in 0..<heads {
+            for layer in 0..<kvLayers {
+                for head in 0..<kvHeads {
                     let source = base.advanced(by: layer * strides[0] + row * strides[1] + head * strides[2] + slot * slotStride)
-                    let destination = target.advanced(by: (layer * heads + head) * headDimension)
-                    if step == 1 { destination.update(from: source, count: headDimension) }
-                    else { for d in 0..<headDimension { destination[d] = source[d * step] } }
+                    let destination = target.advanced(by: (layer * kvHeads + head) * headDim)
+                    if step == 1 { destination.update(from: source, count: headDim) }
+                    else { for d in 0..<headDim { destination[d] = source[d * step] } }
                 }
             }
         }

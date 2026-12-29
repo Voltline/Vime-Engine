@@ -23,6 +23,8 @@ namespace {
 
 constexpr uint32_t kBlockSize = 32;
 constexpr float kScaleAttn = 0.125f; // 1.0 / sqrt(64)
+constexpr uint32_t kFlagRope = 1u << 0;
+constexpr uint32_t kFlagQkNorm = 1u << 1;
 
 struct FileHeader {
     char magic[4];
@@ -36,7 +38,7 @@ struct FileHeader {
     uint32_t head_dim;
     uint32_t block_size;
     float norm_eps;
-    uint32_t reserved[5];
+    uint32_t reserved[5]; // VML2: [0]=n_kv_heads, [1]=flags, [2]=rope_theta float32 bits
 };
 static_assert(sizeof(FileHeader) == 64, "Header must be 64 bytes");
 
@@ -50,7 +52,9 @@ struct QMat {
 
 struct LayerWeights {
     std::vector<float> attn_norm;
-    QMat qkv;   // [3 * d_model, d_model]
+    QMat qkv;   // [(n_heads + 2 * n_kv_heads) * head_dim, d_model]
+    std::vector<float> q_norm; // [head_dim] if use_qk_norm
+    std::vector<float> k_norm; // [head_dim] if use_qk_norm
     QMat proj;  // [d_model, d_model]
     std::vector<float> ffn_norm;
     QMat gate;  // [d_ff, d_model]
@@ -335,10 +339,28 @@ thread_local Cancel thread_cancel;
 
 } // namespace
 
+inline void apply_rope_row(float* x, const float* cos_row, const float* sin_row, int hd) {
+    const int half = hd / 2;
+    for (int i = 0; i < half; ++i) {
+        const float x0 = x[i];
+        const float x1 = x[i + half];
+        const float c = cos_row[i];
+        const float s = sin_row[i];
+        x[i] = x0 * c - x1 * s;
+        x[i + half] = x1 * c + x0 * s;
+    }
+}
+
 struct VimeMLModel {
     FileHeader cfg{};
-    std::vector<float> pos_emb; // [context_length * d_model]
-    QMat tok_emb;               // [vocab_size, d_model] (tied with lm_head)
+    uint32_t n_kv_heads = 0;
+    bool use_rope = false;
+    bool use_qk_norm = false;
+    float rope_theta = 10000.0f;
+    std::vector<float> pos_emb;  // [context_length * d_model] when !use_rope
+    std::vector<float> rope_cos; // [context_length * (head_dim / 2)] when use_rope
+    std::vector<float> rope_sin; // [context_length * (head_dim / 2)] when use_rope
+    QMat tok_emb;                // [vocab_size, d_model] (tied with lm_head)
     std::vector<LayerWeights> layers;
     std::vector<float> final_norm;
 
@@ -415,21 +437,25 @@ struct VimeMLModel {
         float* out_new_value) {
         const int D = static_cast<int>(cfg.d_model);
         const int H = static_cast<int>(cfg.n_heads);
+        const int KVH = static_cast<int>(n_kv_heads);
+        const int GQA_GROUP = H / KVH;
         const int HD = static_cast<int>(cfg.head_dim);
+        const int QKV_W = (H + 2 * KVH) * HD;
+        const int KV_W = KVH * HD;
         const int FF = static_cast<int>(cfg.d_ff);
         const int L = static_cast<int>(cfg.n_layers);
         const int M = B * T;
 
         hidden.resize(static_cast<size_t>(M) * D);
         norm_buf.resize(static_cast<size_t>(M) * D);
-        qkv_buf.resize(static_cast<size_t>(M) * (3 * D));
+        qkv_buf.resize(static_cast<size_t>(M) * QKV_W);
         attn_out.resize(static_cast<size_t>(M) * D);
         proj_out.resize(static_cast<size_t>(M) * D);
         gate_buf.resize(static_cast<size_t>(M) * FF);
         up_buf.resize(static_cast<size_t>(M) * FF);
         swiglu_buf.resize(static_cast<size_t>(M) * FF);
 
-        // 1. Token + Position Embeddings
+        // 1. Token (+ Position Embeddings for VML1)
         for (int b = 0; b < B; ++b) {
             const int32_t own_pos = positions ? positions[b * pos_stride] : 0;
             const int32_t start = prefix_length + own_pos;
@@ -442,17 +468,18 @@ struct VimeMLModel {
                 }
                 float* h = hidden.data() + static_cast<size_t>(b * T + t) * D;
                 dequant_row(tok_emb, tid, h);
-                const float* pe = pos_emb.data() + static_cast<size_t>(pos) * D;
-                for (int d = 0; d < D; ++d) h[d] += pe[d];
+                if (!use_rope) {
+                    const float* pe = pos_emb.data() + static_cast<size_t>(pos) * D;
+                    for (int d = 0; d < D; ++d) h[d] += pe[d];
+                }
             }
         }
 
         const bool has_private = (key_cache != nullptr && value_cache != nullptr && positions != nullptr);
-        std::vector<float> scores_buf(static_cast<size_t>(std::max(1, prefix_length + S + T)));
-        std::vector<float> k_cur(static_cast<size_t>(B) * H * T * HD);
-        std::vector<float> v_cur(static_cast<size_t>(B) * H * T * HD);
+        std::vector<float> k_cur(static_cast<size_t>(B) * KVH * T * HD);
+        std::vector<float> v_cur(static_cast<size_t>(B) * KVH * T * HD);
 
-        // 2. 9 Transformer Layers
+        // 2. Transformer Layers
         for (int l = 0; l < L; ++l) {
             if (thread_cancel()) return VIMEML_CANCELLED;
             const LayerWeights& lw = layers[l];
@@ -463,29 +490,50 @@ struct VimeMLModel {
                 rmsnorm_row(hidden.data() + static_cast<size_t>(m) * D, lw.attn_norm.data(), n_row, D, cfg.norm_eps);
             }
 
-            // QKV projection: [M, 3*D]
+            // QKV projection: [M, QKV_W]
             matmul_q8(M, norm_buf.data(), lw.qkv, qkv_buf.data());
 
-            // Rearrange K, V to [B, H, T, HD] and optionally copy to out_new_key/value [L, B, H, T, HD]
+            // Apply optional QK-norm + RoPE, rearrange K/V to [B, KVH, T, HD],
+            // and optionally copy to out_new_key/value [L, B, KVH, T, HD].
+            const int half_hd = HD / 2;
             for (int b = 0; b < B; ++b) {
+                const int32_t own_pos = positions ? positions[b * pos_stride] : 0;
+                const int32_t start = prefix_length + own_pos;
                 for (int t = 0; t < T; ++t) {
-                    const float* qkv = qkv_buf.data() + static_cast<size_t>(b * T + t) * (3 * D);
-                    const float* k_src = qkv + D;
-                    const float* v_src = qkv + 2 * D;
-                    for (int h = 0; h < H; ++h) {
-                        const size_t dst_off = ((static_cast<size_t>(b) * H + h) * T + t) * HD;
-                        std::memcpy(k_cur.data() + dst_off, k_src + h * HD, HD * sizeof(float));
-                        std::memcpy(v_cur.data() + dst_off, v_src + h * HD, HD * sizeof(float));
+                    const int32_t abs_pos = start + t;
+                    float* qkv = qkv_buf.data() + static_cast<size_t>(b * T + t) * QKV_W;
+                    float* k_src = qkv + D;
+                    float* v_src = qkv + D + KV_W;
+                    const float* cos_row = use_rope ? rope_cos.data() + static_cast<size_t>(abs_pos) * half_hd : nullptr;
+                    const float* sin_row = use_rope ? rope_sin.data() + static_cast<size_t>(abs_pos) * half_hd : nullptr;
+
+                    if (use_qk_norm || use_rope) {
+                        for (int h = 0; h < H; ++h) {
+                            float* qh = qkv + h * HD;
+                            if (use_qk_norm) rmsnorm_row(qh, lw.q_norm.data(), qh, HD, cfg.norm_eps);
+                            if (use_rope) apply_rope_row(qh, cos_row, sin_row, HD);
+                        }
+                    }
+                    for (int kh = 0; kh < KVH; ++kh) {
+                        const size_t dst_off = ((static_cast<size_t>(b) * KVH + kh) * T + t) * HD;
+                        float* k_dst = k_cur.data() + dst_off;
+                        if (use_qk_norm) {
+                            rmsnorm_row(k_src + kh * HD, lw.k_norm.data(), k_dst, HD, cfg.norm_eps);
+                        } else {
+                            std::memcpy(k_dst, k_src + kh * HD, HD * sizeof(float));
+                        }
+                        if (use_rope) apply_rope_row(k_dst, cos_row, sin_row, HD);
+                        std::memcpy(v_cur.data() + dst_off, v_src + kh * HD, HD * sizeof(float));
                     }
                 }
             }
             if (out_new_key && out_new_value) {
-                const size_t layer_floats = static_cast<size_t>(B) * H * T * HD;
+                const size_t layer_floats = static_cast<size_t>(B) * KVH * T * HD;
                 std::memcpy(out_new_key + static_cast<size_t>(l) * layer_floats, k_cur.data(), layer_floats * sizeof(float));
                 std::memcpy(out_new_value + static_cast<size_t>(l) * layer_floats, v_cur.data(), layer_floats * sizeof(float));
             }
 
-            // Multi-head attention across (prefix + own_cache + causal new)
+            // Multi-head / Grouped-query attention across (prefix + own_cache + causal new)
             const int total_bh = B * H;
             pool.parallel_for(total_bh, [&](int bh0, int bh1) {
                 std::vector<float> local_scores(static_cast<size_t>(prefix_length + S + T + 4));
@@ -493,18 +541,19 @@ struct VimeMLModel {
                 for (int bh = bh0; bh < bh1; ++bh) {
                     const int b = bh / H;
                     const int h = bh % H;
+                    const int kh = h / GQA_GROUP;
                     const int own_len = has_private ? std::min<int>(positions[b * pos_stride], S) : 0;
                     const int valid_p = std::min<int>(prefix_length, P);
 
                     for (int t = 0; t < T; ++t) {
-                        const float* q_vec = qkv_buf.data() + static_cast<size_t>(b * T + t) * (3 * D) + h * HD;
+                        const float* q_vec = qkv_buf.data() + static_cast<size_t>(b * T + t) * QKV_W + h * HD;
                         const int n_total = valid_p + own_len + (t + 1);
                         float max_s = -1e30f;
                         int idx = 0;
 
-                        // (a) Prefix keys: (9, 1, 6, P, 64)
+                        // (a) Prefix keys: (L, 1, KVH, P, HD)
                         if (valid_p > 0) {
-                            const float* pk_base = prefix_key + l * pk_strides[0] + h * pk_strides[2];
+                            const float* pk_base = prefix_key + l * pk_strides[0] + kh * pk_strides[2];
                             const int ps3 = pk_strides[3];
                             for (int p = 0; p < valid_p; ++p) {
                                 float s = dot_f32(q_vec, pk_base + p * ps3, HD) * kScaleAttn;
@@ -513,9 +562,9 @@ struct VimeMLModel {
                             }
                         }
 
-                        // (b) Private own keys: (9, B, 6, S, 64)
+                        // (b) Private own keys: (L, B, KVH, S, HD)
                         if (own_len > 0) {
-                            const float* kc_base = key_cache + l * kc_strides[0] + b * kc_strides[1] + h * kc_strides[2];
+                            const float* kc_base = key_cache + l * kc_strides[0] + b * kc_strides[1] + kh * kc_strides[2];
                             const int ks3 = kc_strides[3];
                             for (int s_i = 0; s_i < own_len; ++s_i) {
                                 float s = dot_f32(q_vec, kc_base + s_i * ks3, HD) * kScaleAttn;
@@ -524,8 +573,8 @@ struct VimeMLModel {
                             }
                         }
 
-                        // (c) Causal new keys: [B, H, T, HD]
-                        const float* kn_base = k_cur.data() + (static_cast<size_t>(b) * H + h) * T * HD;
+                        // (c) Causal new keys: [B, KVH, T, HD]
+                        const float* kn_base = k_cur.data() + (static_cast<size_t>(b) * KVH + kh) * T * HD;
                         for (int j = 0; j <= t; ++j) {
                             float s = dot_f32(q_vec, kn_base + j * HD, HD) * kScaleAttn;
                             local_scores[idx++] = s;
@@ -544,20 +593,20 @@ struct VimeMLModel {
 
                         idx = 0;
                         if (valid_p > 0) {
-                            const float* pv_base = prefix_value + l * pv_strides[0] + h * pv_strides[2];
+                            const float* pv_base = prefix_value + l * pv_strides[0] + kh * pv_strides[2];
                             const int pvs3 = pv_strides[3];
                             for (int p = 0; p < valid_p; ++p) {
                                 axpy_f32(local_acc.data(), pv_base + p * pvs3, local_scores[idx++] * inv_sum, HD);
                             }
                         }
                         if (own_len > 0) {
-                            const float* vc_base = value_cache + l * vc_strides[0] + b * vc_strides[1] + h * vc_strides[2];
+                            const float* vc_base = value_cache + l * vc_strides[0] + b * vc_strides[1] + kh * vc_strides[2];
                             const int vs3 = vc_strides[3];
                             for (int s_i = 0; s_i < own_len; ++s_i) {
                                 axpy_f32(local_acc.data(), vc_base + s_i * vs3, local_scores[idx++] * inv_sum, HD);
                             }
                         }
-                        const float* vn_base = v_cur.data() + (static_cast<size_t>(b) * H + h) * T * HD;
+                        const float* vn_base = v_cur.data() + (static_cast<size_t>(b) * KVH + kh) * T * HD;
                         for (int j = 0; j <= t; ++j) {
                             axpy_f32(local_acc.data(), vn_base + j * HD, local_scores[idx++] * inv_sum, HD);
                         }
@@ -611,13 +660,32 @@ VimeMLModel* vimeml_load(const char* path) {
     if (!f) return nullptr;
 
     FileHeader hdr{};
-    if (!read_exact(f, &hdr, sizeof(hdr)) ||
-        std::memcmp(hdr.magic, "VML1", 4) != 0 ||
-        hdr.version != 1 ||
+    if (!read_exact(f, &hdr, sizeof(hdr))) {
+        std::fclose(f);
+        return nullptr;
+    }
+    const bool is_v1 = (std::memcmp(hdr.magic, "VML1", 4) == 0 && hdr.version == 1);
+    const bool is_v2 = (std::memcmp(hdr.magic, "VML2", 4) == 0 && hdr.version == 2);
+    if ((!is_v1 && !is_v2) ||
         hdr.block_size != kBlockSize ||
         hdr.d_model % kBlockSize != 0 ||
         hdr.d_ff % kBlockSize != 0 ||
-        hdr.head_dim != 64) {
+        hdr.head_dim != 64 ||
+        hdr.n_heads == 0 ||
+        hdr.d_model != hdr.n_heads * hdr.head_dim) {
+        std::fclose(f);
+        return nullptr;
+    }
+    const uint32_t kv_heads = is_v2 ? hdr.reserved[0] : hdr.n_heads;
+    const uint32_t flags = is_v2 ? hdr.reserved[1] : 0u;
+    const bool use_rope = (flags & kFlagRope) != 0;
+    const bool use_qk_norm = (flags & kFlagQkNorm) != 0;
+    float rope_theta = 10000.0f;
+    if (is_v2 && use_rope) {
+        std::memcpy(&rope_theta, &hdr.reserved[2], sizeof(float));
+        if (!(rope_theta > 0.0f) || !std::isfinite(rope_theta)) rope_theta = 10000.0f;
+    }
+    if (kv_heads == 0 || hdr.n_heads % kv_heads != 0) {
         std::fclose(f);
         return nullptr;
     }
@@ -626,15 +694,36 @@ VimeMLModel* vimeml_load(const char* path) {
     int n_threads = hw > 0 ? std::min<int>(4, static_cast<int>(hw)) : 4;
     auto* m = new VimeMLModel(n_threads);
     m->cfg = hdr;
+    m->n_kv_heads = kv_heads;
+    m->use_rope = use_rope;
+    m->use_qk_norm = use_qk_norm;
+    m->rope_theta = rope_theta;
 
     const int V = static_cast<int>(hdr.vocab_size);
     const int C = static_cast<int>(hdr.context_length);
     const int D = static_cast<int>(hdr.d_model);
+    const int HD = static_cast<int>(hdr.head_dim);
+    const int QKV_W = static_cast<int>((hdr.n_heads + 2 * kv_heads) * hdr.head_dim);
     const int L = static_cast<int>(hdr.n_layers);
     const int FF = static_cast<int>(hdr.d_ff);
 
-    m->pos_emb.resize(static_cast<size_t>(C) * D);
-    bool ok = read_exact(f, m->pos_emb.data(), m->pos_emb.size() * sizeof(float));
+    bool ok = true;
+    if (!use_rope) {
+        m->pos_emb.resize(static_cast<size_t>(C) * D);
+        ok = read_exact(f, m->pos_emb.data(), m->pos_emb.size() * sizeof(float));
+    } else {
+        const int half = HD / 2;
+        m->rope_cos.resize(static_cast<size_t>(C) * half);
+        m->rope_sin.resize(static_cast<size_t>(C) * half);
+        for (int i = 0; i < half; ++i) {
+            const double inv_freq = 1.0 / std::pow(static_cast<double>(rope_theta), (2.0 * i) / static_cast<double>(HD));
+            for (int pos = 0; pos < C; ++pos) {
+                const double angle = static_cast<double>(pos) * inv_freq;
+                m->rope_cos[static_cast<size_t>(pos) * half + i] = static_cast<float>(std::cos(angle));
+                m->rope_sin[static_cast<size_t>(pos) * half + i] = static_cast<float>(std::sin(angle));
+            }
+        }
+    }
     if (ok) ok = read_qmat(f, m->tok_emb, V, D);
 
     m->layers.resize(L);
@@ -643,12 +732,20 @@ VimeMLModel* vimeml_load(const char* path) {
         lw.attn_norm.resize(D);
         lw.ffn_norm.resize(D);
         ok = read_exact(f, lw.attn_norm.data(), D * sizeof(float)) &&
-             read_qmat(f, lw.qkv, 3 * D, D) &&
-             read_qmat(f, lw.proj, D, D) &&
-             read_exact(f, lw.ffn_norm.data(), D * sizeof(float)) &&
-             read_qmat(f, lw.gate, FF, D) &&
-             read_qmat(f, lw.up, FF, D) &&
-             read_qmat(f, lw.down, D, FF);
+             read_qmat(f, lw.qkv, QKV_W, D);
+        if (ok && use_qk_norm) {
+            lw.q_norm.resize(HD);
+            lw.k_norm.resize(HD);
+            ok = read_exact(f, lw.q_norm.data(), HD * sizeof(float)) &&
+                 read_exact(f, lw.k_norm.data(), HD * sizeof(float));
+        }
+        if (ok) {
+            ok = read_qmat(f, lw.proj, D, D) &&
+                 read_exact(f, lw.ffn_norm.data(), D * sizeof(float)) &&
+                 read_qmat(f, lw.gate, FF, D) &&
+                 read_qmat(f, lw.up, FF, D) &&
+                 read_qmat(f, lw.down, D, FF);
+        }
     }
 
     m->final_norm.resize(D);
@@ -669,6 +766,7 @@ void vimeml_free(VimeMLModel* model) {
 int32_t vimeml_vocab_size(const VimeMLModel* model) { return model ? static_cast<int32_t>(model->cfg.vocab_size) : 0; }
 int32_t vimeml_num_layers(const VimeMLModel* model) { return model ? static_cast<int32_t>(model->cfg.n_layers) : 0; }
 int32_t vimeml_num_heads(const VimeMLModel* model) { return model ? static_cast<int32_t>(model->cfg.n_heads) : 0; }
+int32_t vimeml_num_kv_heads(const VimeMLModel* model) { return model ? static_cast<int32_t>(model->n_kv_heads) : 0; }
 int32_t vimeml_head_dim(const VimeMLModel* model) { return model ? static_cast<int32_t>(model->cfg.head_dim) : 0; }
 
 int vimeml_prefix(

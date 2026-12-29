@@ -97,7 +97,7 @@ public enum ChineseEvaluation {
         // empty field right after sending that message.
         var sentMessage: String?
         session.sentMessageProvider = { sentMessage }
-        let model = try ChineseLanguageModel(bundle: .keyboardResources, version: .v2, preload: true)
+        let model = try ChineseLanguageModel(bundle: .keyboardResources, version: .v3, preload: true)
         guard let generator = ChineseSentenceGeneration.Storage.generator(for: model) else { throw Failure.setup("no generator") }
         func inject() {
             JapaneseCandidateWorker.modelQueue.sync { JapaneseCandidateWorker.LanguageModelStorage.shared.useChinese(model) }

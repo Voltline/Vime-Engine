@@ -112,7 +112,7 @@ final class ChineseConsensusSlidingDecoderTests: XCTestCase {
 
         for item in try FileManager.default.contentsOfDirectory(at: resURL, includingPropertiesForKeys: nil) {
             let destName = item.lastPathComponent == "VimeLMManifestZhKVBatchV4-fp32kv.json"
-                ? "VimeLMManifestZhV2KVBatchV4-fp32kv.json"
+                ? "VimeLMManifestZhV3KVBatchV5-fp32kv.json"
                 : item.lastPathComponent
             try FileManager.default.createSymbolicLink(
                 at: tmpBundleURL.appendingPathComponent(destName),
@@ -129,7 +129,7 @@ final class ChineseConsensusSlidingDecoderTests: XCTestCase {
             return
         }
 
-        let model = try ChineseLanguageModel(bundle: bundle, version: .v2, preload: true)
+        let model = try ChineseLanguageModel(bundle: bundle, version: .v3, preload: true)
         let contID = ChineseConsensusSlidingDecoder.resolveContID(tokenizer: model.tokenizer)
         XCTAssertEqual(contID, 37, "Expected CONT_ID == 37 for <0x1D>")
 

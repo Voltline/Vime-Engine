@@ -20,6 +20,7 @@ void vimeml_free(VimeMLModel* model);
 int32_t vimeml_vocab_size(const VimeMLModel* model);
 int32_t vimeml_num_layers(const VimeMLModel* model);
 int32_t vimeml_num_heads(const VimeMLModel* model);
+int32_t vimeml_num_kv_heads(const VimeMLModel* model);
 int32_t vimeml_head_dim(const VimeMLModel* model);
 
 /// Returned by the functions below when the calling thread's check stopped them;

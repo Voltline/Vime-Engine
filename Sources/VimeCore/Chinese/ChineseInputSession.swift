@@ -3472,7 +3472,7 @@ public final class ChineseInputSession: KeyboardInputSession {
             keys = pinyin
         }
         guard storage.isReady(for: .chinese), !storage.isSuspended,
-              storage.chineseModelVersion == .v2,
+              storage.chineseModelVersion == .v3,
               let lead = currentGenerationLead(), !usesDigits || lead.simplified != nil else { return }
 
         let scheduledTraditional = traditional
