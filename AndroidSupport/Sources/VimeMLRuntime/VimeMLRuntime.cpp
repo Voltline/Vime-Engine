@@ -455,7 +455,7 @@ struct VimeMLModel {
         up_buf.resize(static_cast<size_t>(M) * FF);
         swiglu_buf.resize(static_cast<size_t>(M) * FF);
 
-        // 1. Token (+ Position Embeddings for VML1)
+        // 1. Token embeddings (VML2 uses RoPE rather than learned position embeddings)
         for (int b = 0; b < B; ++b) {
             const int32_t own_pos = positions ? positions[b * pos_stride] : 0;
             const int32_t start = prefix_length + own_pos;
@@ -664,9 +664,8 @@ VimeMLModel* vimeml_load(const char* path) {
         std::fclose(f);
         return nullptr;
     }
-    const bool is_v1 = (std::memcmp(hdr.magic, "VML1", 4) == 0 && hdr.version == 1);
     const bool is_v2 = (std::memcmp(hdr.magic, "VML2", 4) == 0 && hdr.version == 2);
-    if ((!is_v1 && !is_v2) ||
+    if (!is_v2 ||
         hdr.block_size != kBlockSize ||
         hdr.d_model % kBlockSize != 0 ||
         hdr.d_ff % kBlockSize != 0 ||
@@ -676,12 +675,12 @@ VimeMLModel* vimeml_load(const char* path) {
         std::fclose(f);
         return nullptr;
     }
-    const uint32_t kv_heads = is_v2 ? hdr.reserved[0] : hdr.n_heads;
-    const uint32_t flags = is_v2 ? hdr.reserved[1] : 0u;
+    const uint32_t kv_heads = hdr.reserved[0];
+    const uint32_t flags = hdr.reserved[1];
     const bool use_rope = (flags & kFlagRope) != 0;
     const bool use_qk_norm = (flags & kFlagQkNorm) != 0;
     float rope_theta = 10000.0f;
-    if (is_v2 && use_rope) {
+    if (use_rope) {
         std::memcpy(&rope_theta, &hdr.reserved[2], sizeof(float));
         if (!(rope_theta > 0.0f) || !std::isfinite(rope_theta)) rope_theta = 10000.0f;
     }

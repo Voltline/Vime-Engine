@@ -457,7 +457,7 @@ extension EngineHost {
         DispatchQueue.global(qos: .utility).async { _ = EngineHost.pinyinGlideLexicon.count }
         JapaneseCandidateWorker.LanguageModelStorage.testBundle = resourceBundle
         let zhModel = resources.appendingPathComponent("TinyChineseV3KVBatchV5FP32KVINT8.mlmodelc/model.vimeml").path
-        let jaModel = resources.appendingPathComponent("TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc/model.vimeml").path
+        let jaModel = resources.appendingPathComponent("TinyJapaneseV7M8D384S1KVBatchV5FP32KVINT8.mlmodelc/model.vimeml").path
         Self.languageModels = FileManager.default.fileExists(atPath: zhModel) || FileManager.default.fileExists(atPath: jaModel)
         #endif
     }

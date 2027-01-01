@@ -2,7 +2,7 @@ import Foundation
 import VimeMLRuntime
 
 // CoreML shim backed by VimeMLRuntime (lightweight C++17 + ARM64 NEON block-32 INT8 runtime).
-// Supports the four kvbatch-v4 multi-function entry points (`prefix`, `score`, `scored`, `logits`)
+// Supports the four kvbatch-v5 multi-function entry points (`prefix`, `score`, `scored`, `logits`)
 // sharing a single loaded weight handle per `.mlmodelc` directory.
 
 public struct MLModelError: Error, CustomStringConvertible {
