@@ -5,6 +5,7 @@
 // 2011-05-16 Zou Xu <zouivex@gmail.com>
 // 2012-01-26 GONG Chen <chen.sst@gmail.com>  spelling algebra support
 //
+#include <algorithm>
 #include <cfloat>
 #include <cstring>
 #include <queue>
@@ -261,11 +262,18 @@ bool Prism::Build(const Syllabary& syllabary,
 }
 
 bool Prism::HasKey(std::string_view key) {
+  if (key.empty())  // Darts reads a zero length as NUL-terminated; see GetValue
+    return false;
   int value = trie_->exactMatchSearch<int>(key.data(), key.length());
   return value != -1;
 }
 
 bool Prism::GetValue(std::string_view key, int* value) const {
+  // Darts reads a zero length as "NUL-terminated", which would run off a
+  // default-constructed view and would resolve "zhong" for a zero-length view
+  // of it. An empty key matches nothing.
+  if (!value || key.empty())
+    return false;
   int result = trie_->exactMatchSearch<int>(key.data(), key.length());
   if (result == -1) {
     return false;
@@ -279,9 +287,11 @@ bool Prism::GetValue(std::string_view key, int* value) const {
 void Prism::CommonPrefixSearch(std::string_view key, vector<Match>* result) {
   if (!result || key.empty())
     return;
-  result->resize(key.length());
-  size_t num_results = trie_->commonPrefixSearch(key.data(), &result->front(),
-                                                 key.length(), key.length());
+  const size_t max_len = max_key_length();
+  const size_t len = max_len ? (std::min)(key.size(), max_len) : key.size();
+  result->resize(len);
+  size_t num_results =
+      trie_->commonPrefixSearch(key.data(), result->data(), len, len);
   result->resize(num_results);
 }
 
@@ -337,7 +347,8 @@ size_t Prism::array_size() const {
 }
 
 size_t Prism::max_key_length() const {
-  return metadata_ ? metadata_->max_key_length : 0;
+  // Save closes the metadata mapping while the built trie remains usable.
+  return IsOpen() && metadata_ ? metadata_->max_key_length : 0;
 }
 
 uint32_t Prism::dict_file_checksum() const {

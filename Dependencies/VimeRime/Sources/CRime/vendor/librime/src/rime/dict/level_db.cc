@@ -7,7 +7,9 @@
 
 #include <leveldb/cache.h>
 #include <leveldb/db.h>
+#include <leveldb/env.h>
 #include <leveldb/write_batch.h>
+#include <optional>
 #include <rime/common.h>
 #include <rime/service.h>
 #include <rime/dict/level_db.h>
@@ -68,6 +70,9 @@ struct LevelDbCursor {
 struct LevelDbWrapper {
   leveldb::DB* ptr = nullptr;
   leveldb::WriteBatch batch;
+  // The batch's latest write of each key, for point reads to see; none:
+  // erased. A WriteBatch can't be looked up.
+  hash_map<string, std::optional<string>> pending;
 
   leveldb::Status Open(const path& file_path, bool readonly) {
     leveldb::Options options;
@@ -87,6 +92,12 @@ struct LevelDbWrapper {
   LevelDbCursor* CreateCursor() { return new LevelDbCursor(ptr); }
 
   bool Fetch(const string& key, string* value) {
+    auto it = pending.find(key);
+    if (it != pending.end()) {
+      if (it->second)
+        *value = *it->second;
+      return it->second.has_value();
+    }
     auto status = ptr->Get(leveldb::ReadOptions(), key, value);
     return status.ok();
   }
@@ -94,6 +105,7 @@ struct LevelDbWrapper {
   bool Update(const string& key, const string& value, bool write_batch) {
     if (write_batch) {
       batch.Put(key, value);
+      pending[key] = value;
       return true;
     }
     auto status = ptr->Put(leveldb::WriteOptions(), key, value);
@@ -103,13 +115,17 @@ struct LevelDbWrapper {
   bool Erase(const string& key, bool write_batch) {
     if (write_batch) {
       batch.Delete(key);
+      pending[key] = std::nullopt;
       return true;
     }
     auto status = ptr->Delete(leveldb::WriteOptions(), key);
     return status.ok();
   }
 
-  void ClearBatch() { batch.Clear(); }
+  void ClearBatch() {
+    batch.Clear();
+    pending.clear();
+  }
 
   bool CommitBatch() {
     auto status = ptr->Write(leveldb::WriteOptions(), &batch);
@@ -239,9 +255,22 @@ bool LevelDb::Restore(const path& snapshot_file) {
 
 bool LevelDb::Recover() {
   LOG(INFO) << "trying to recover db '" << name() << "'.";
+  // RepairDB() does not acquire the database lock itself; hold it so that
+  // no other process can open, modify or repair the db while files are
+  // being rewritten or archived.
+  leveldb::FileLock* lock = nullptr;
+  auto lock_status =
+      leveldb::Env::Default()->LockFile((file_path() / "LOCK").string(), &lock);
+  if (!lock_status.ok()) {
+    LOG(WARNING) << "cannot lock db '" << name()
+                 << "' for repair: " << lock_status.ToString()
+                 << "; skip recovery.";
+    return false;
+  }
   leveldb::Options options;
   options.block_cache = SharedBlockCache();
   auto status = leveldb::RepairDB(file_path().string(), options);
+  leveldb::Env::Default()->UnlockFile(lock);
   if (status.ok()) {
     LOG(INFO) << "repair finished.";
     return true;
@@ -270,6 +299,17 @@ bool LevelDb::Open() {
   readonly_ = false;
   auto status = db_->Open(file_path(), readonly_);
   loaded_ = status.ok();
+
+  if (!loaded_ && status.IsCorruption()) {
+    // The db may be corrupted by an interrupted write, leaving CURRENT
+    // dangling. Try to salvage the data before giving up.
+    LOG(WARNING) << "db '" << name() << "' is corrupted: " << status.ToString()
+                 << "; trying to recover.";
+    if (Recover()) {
+      status = db_->Open(file_path(), readonly_);
+      loaded_ = status.ok();
+    }
+  }
 
   if (loaded_) {
     string db_name;
@@ -329,6 +369,7 @@ bool LevelDb::BeginTransaction() {
     return false;
   db_->ClearBatch();
   in_transaction_ = true;
+  ++transaction_id_;
   return true;
 }
 

@@ -30,7 +30,7 @@ final class JyutpingTests: XCTestCase {
         XCTAssertEqual(candidates("neixxhoux").texts.first, "你好")
         XCTAssertEqual(candidates("mvvgoiv").texts.first, "唔該")
         XCTAssertTrue(candidates("ngodei").texts.prefix(2).contains("我哋"))
-        XCTAssertTrue(candidates("hkyy").texts.prefix(3).contains("後勤人員"), "initials alone are an abbreviation")
+        XCTAssertTrue(candidates("hgdh").texts.prefix(3).contains("香港大學"), "initials alone are an abbreviation")
     }
 
     func testThePreeditShowsTonesAsDigits() {
@@ -45,5 +45,12 @@ final class JyutpingTests: XCTestCase {
         let simplified = candidates("janwai", simplified: true).texts
         XCTAssertTrue(simplified.prefix(3).contains("因为"), "\(simplified)")
         XCTAssertEqual(candidates("mgoi", simplified: true).texts.first, "唔该")
+    }
+
+    func testGamReadings() {
+        let gam2 = candidates("gamx").texts
+        XCTAssertTrue(gam2.prefix(3).contains("噉"), "\(gam2)")
+        let gam3 = candidates("gamq").texts
+        XCTAssertTrue(gam3.prefix(3).contains("咁"), "\(gam3)")
     }
 }

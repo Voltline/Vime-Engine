@@ -6,6 +6,8 @@
 
 Vime 维护精简后的源码树。允许改写内部结构、拆分模块、改变数据表示。迁移上游修复时，先从输入与预期行为定位对应模块。下表路径相对 librime 的 src/rime。
 
+[2027-01-01 上游审查](Reviews/2027-01-01-rime.md) 已完成 `2bae6b59 → 4e056fe1`（1.19.2，109 个提交）的选择性移植：保留原 `source_revision`，新增 `LevelDb` 损坏自动加锁恢复与事务内 `pending` 点读表、`Transactional::transaction_id_` 与跨会话提交/撤销隔离、`ConcreteEngine::ProcessKey` 重初始化代际保护、`ConfigComponentBase` 互斥锁、`Prism` 空 `string_view` 防护、`private_mode` 跳过学习、`Schema::select_labels_` 缓存及 `Syllabifier` / `Corrector` / `TableTranslator` / `Menu` 热路径无分配优化。
+
 [重复计算的优化](../Research/ModelScoring.md#减少计算)涉及桥接层 `Sources/CRime/Bridge.cc`。次会话只读预编辑文本和候选，依赖 Context::GetPreedit、HasMenu 和 Menu::GetCandidateAt。上游改动页面预取、预编辑或候选字段时，复跑 RimeSmokeTests.testLookupMatchesFullSnapshot。联想路径依赖 Table 的三层索引和最多两个追加音节的筛选条件。若放宽长度，需一起调整 Continuation 的后缀存储。
 
 | 上游位置 | Vime 保留的行为 | 验证重点 |

@@ -25,6 +25,9 @@ class Switcher : public Processor, public Engine {
   virtual bool ProcessKey(const KeyEvent& key_event) {
     return ProcessKeyEvent(key_event) == kAccepted;
   }
+  virtual bool ProcessSyntheticKey(const KeyEvent& key_event) {
+    return ProcessKeyEvent(key_event) == kAccepted;
+  }
   virtual ProcessResult ProcessKeyEvent(const KeyEvent& key_event);
 
   static int ForEachSchemaListEntry(

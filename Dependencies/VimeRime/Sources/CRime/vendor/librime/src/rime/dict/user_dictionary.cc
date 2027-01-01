@@ -223,8 +223,9 @@ bool UserDictionary::loaded() const {
   return db_ && !db_->disabled() && db_->loaded();
 }
 
+// A disabled db is being recovered in another thread; don't write to it.
 bool UserDictionary::readonly() const {
-  return db_ && db_->readonly();
+  return db_ && (db_->disabled() || db_->readonly());
 }
 
 // this is a one-pass scan for the user db which supports sequential access
@@ -724,7 +725,6 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
                                    bool predictive,
                                    size_t limit,
                                    string* resume_key) {
-  TickCount present_tick = tick_ + 1;
   size_t len = input.length();
   size_t start = result->cache_size();
   size_t count = 0;
@@ -733,6 +733,13 @@ size_t UserDictionary::LookupWords(UserDictEntryIterator* result,
   string key;
   string value;
   string full_code;
+  if (!loaded()) {
+    if (resume_key)
+      *resume_key = kEnd;
+    return 0;
+  }
+  FetchTickCount();
+  TickCount present_tick = tick_ + 1;
   auto accessor = db_->Query(input);
   if (!accessor || accessor->exhausted()) {
     if (resume_key)
@@ -789,6 +796,8 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry, int commits) {
 bool UserDictionary::UpdateEntry(const DictEntry& entry,
                                  int commits,
                                  const string& new_entry_prefix) {
+  if (!loaded())
+    return false;
   string code_str(entry.custom_code);
   if (code_str.empty()) {
     if (!TranslateCodeToString(entry.code, &code_str))
@@ -800,10 +809,11 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
 #if RIME_USER_DICT_CACHE_ENABLED
   string code_key(code_str);
 #endif
-  string value;
+  FetchTickCount();
+  string old_value;
   UserDbValue v;
   TickCount previous_tick = tick_;
-  bool existed = db_->Fetch(key, &value);
+  bool existed = db_->Fetch(key, &old_value);
 #if RIME_USER_DICT_CACHE_ENABLED
   auto pending = pending_.find(key);
   if (pending != pending_.end()) {
@@ -815,7 +825,7 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
   } else
 #endif
       if (existed) {
-    v.Unpack(value);
+    v.Unpack(old_value);
   }
   if (existed) {
     if (v.tick > tick_) {
@@ -826,33 +836,49 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
 #if RIME_USER_DICT_CACHE_ENABLED
     code_key = key.substr(0, key.find('\t'));
 #endif
+    existed = db_->Fetch(key, &old_value);
   }
   // Every update changes the stored value, including dee-only updates.
-  bool advance_tick = true;
-  if (advance_tick)
-    ++tick_;
+  TickCount next_tick = tick_ + 1;
   if (commits > 0) {
     if (v.commits < 0)
       v.commits = -v.commits;  // revive a deleted item
     v.commits += commits;
-    v.dee = algo::formula_d(commits, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(commits, (double)next_tick, v.dee, (double)v.tick);
   } else if (commits == 0) {
     const double k = 0.1;
-    v.dee = algo::formula_d(k, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(k, (double)next_tick, v.dee, (double)v.tick);
   } else if (commits < 0) {  // mark as deleted
     v.commits = (std::min)(-1, -v.commits);
-    v.dee = algo::formula_d(0.0, (double)tick_, v.dee, (double)v.tick);
+    v.dee = algo::formula_d(0.0, (double)next_tick, v.dee, (double)v.tick);
   }
-  v.tick = tick_;
-  if (!db_->Update(key, v.Pack())) {
+  v.tick = next_tick;
+  // outside a transaction, open one, so that both writes or none persist
+  auto transactional = As<Transactional>(db_);
+  bool own_transaction = transactional && !transactional->in_transaction() &&
+                         transactional->BeginTransaction();
+  bool entry_written = db_->Update(key, v.Pack());
+  bool ok =
+      entry_written && db_->MetaUpdate("/tick", std::to_string(next_tick));
+  if (own_transaction) {
+    if (ok)
+      ok = transactional->CommitTransaction();
+    else
+      transactional->AbortTransaction();
+  } else if (entry_written && !ok) {
+    // in the caller's transaction, take the entry write back
+    if (existed)
+      db_->Update(key, old_value);
+    else
+      db_->Erase(key);
+  }
+  if (!ok) {
     tick_ = previous_tick;
+    if (entry_written && !own_transaction)
+      cache_built_ = false;
     return false;
   }
-  if (advance_tick && !db_->MetaUpdate("/tick", std::to_string(tick_))) {
-    tick_ = previous_tick;
-    cache_built_ = false;
-    return false;
-  }
+  tick_ = next_tick;
 
 #if RIME_USER_DICT_CACHE_ENABLED
   // track change in pending_ for cache consistency
@@ -871,7 +897,6 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
   }
   pending_.insert_or_assign(key, std::move(pu));
   // periodically rebuild cache if pending_ grows too large
-  auto transactional = As<Transactional>(db_);
   if (pending_.size() > 1000 &&
       (!transactional || !transactional->in_transaction()))
     BuildCache();
@@ -882,8 +907,11 @@ bool UserDictionary::UpdateEntry(const DictEntry& entry,
 }
 
 bool UserDictionary::UpdateTickCount(TickCount increment) {
+  if (!loaded())
+    return false;
+  FetchTickCount();
+  TickCount next_tick = tick_ + increment;
   try {
-    TickCount next_tick = tick_ + increment;
     if (!db_->MetaUpdate("/tick", std::to_string(next_tick)))
       return false;
     tick_ = next_tick;
@@ -899,10 +927,9 @@ bool UserDictionary::Initialize() {
   return db_->MetaUpdate("/tick", "0");
 }
 
+// Reads the latest tick, including the open transaction's, as written by any
+// dictionary sharing the db.
 bool UserDictionary::FetchTickCount() {
-  auto transactional = As<Transactional>(db_);
-  if (transactional && transactional->in_transaction())
-    return true;
   string value;
   try {
     // an earlier version mistakenly wrote tick count into an empty key
@@ -918,16 +945,31 @@ bool UserDictionary::FetchTickCount() {
 
 bool UserDictionary::NewTransaction() {
   auto db = As<Transactional>(db_);
-  if (!db)
+  if (!db || !loaded())
     return false;
-  CommitPendingTransaction();
+  // commit the open transaction, whichever dictionary opened it, as a new one
+  // would drop it; if the commit fails, it is lost along with its tick
+  if (db->in_transaction() && !db->CommitTransaction()) {
+    pending_.clear();
+#if RIME_USER_DICT_CACHE_ENABLED
+    cache_built_ = false;
+#endif
+    FetchTickCount();
+  }
+  if (!db->BeginTransaction())
+    return false;
+  transaction_id_ = db->transaction_id();
   transaction_time_ = time(NULL);
-  return db->BeginTransaction();
+  return true;
 }
 
 bool UserDictionary::RevertRecentTransaction() {
   auto db = As<Transactional>(db_);
-  if (!db || !db->in_transaction())
+  if (!db || !loaded() || !db->in_transaction())
+    return false;
+  // only the transaction this dictionary opened, if it is still open: another
+  // session may have committed it and opened its own since
+  if (db->transaction_id() != transaction_id_)
     return false;
   if (time(NULL) - transaction_time_ > 3 /*seconds*/)
     return false;
@@ -944,16 +986,21 @@ bool UserDictionary::RevertRecentTransaction() {
 
 bool UserDictionary::CommitPendingTransaction() {
   auto db = As<Transactional>(db_);
-  if (db && db->in_transaction()) {
-    bool committed = db->CommitTransaction();
-    if (!committed && !db->in_transaction()) {
-      pending_.clear();
-      cache_built_ = false;
-      FetchTickCount();
-    }
-    return committed;
+  if (!db || !loaded() || !db->in_transaction())
+    return false;
+  // only the transaction this dictionary opened: committing another
+  // session's would take away its undo
+  if (db->transaction_id() != transaction_id_)
+    return false;
+  bool committed = db->CommitTransaction();
+  if (!committed && !db->in_transaction()) {
+    pending_.clear();
+#if RIME_USER_DICT_CACHE_ENABLED
+    cache_built_ = false;
+#endif
+    FetchTickCount();
   }
-  return false;
+  return committed;
 }
 
 bool UserDictionary::TranslateCodeToString(const Code& code, string* result) {

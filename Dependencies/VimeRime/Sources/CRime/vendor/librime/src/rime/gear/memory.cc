@@ -130,6 +130,10 @@ bool Memory::ProcessSegmentOnCommit(CommitEntry& commit_entry,
 void Memory::OnCommit(Context* ctx) {
   if (!user_dict_ || user_dict_->readonly())
     return;
+  // set by the frontend for input fields that ask not to be learned from,
+  // e.g. password fields or private browsing windows.
+  if (ctx->get_option("private_mode"))
+    return;
   // Vime: skip commits the app does not want learned. A filter such as
   // the simplifier changes the shown text, so the words underneath are
   // checked too.
