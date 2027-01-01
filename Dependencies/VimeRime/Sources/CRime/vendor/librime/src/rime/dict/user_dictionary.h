@@ -153,6 +153,8 @@ class UserDictionary : public Class<UserDictionary, const Ticket&> {
   hash_map<SyllableId, string> rev_syllabary_;
   an<CacheState> cache_state_;
   TickCount& tick_;
+  // the transaction this dictionary opened last
+  size_t transaction_id_ = 0;
   time_t& transaction_time_;
   bool& cache_built_;
   TickCount& cache_built_tick_;

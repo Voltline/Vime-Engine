@@ -162,7 +162,6 @@ bool DictCompiler::Compile(const path& schema_file) {
   for (int table_index = 1; table_index < tables_.size(); ++table_index) {
     const auto& pack_name = packs_[table_index - 1];
     auto pack_table = tables_[table_index];
-    EntryCollector collector(std::move(syllabary));
     DictSettings settings;
     auto dict_file = source_resolver_->ResolvePath(pack_name + ".dict.yaml");
     if (!std::filesystem::exists(dict_file)) {
@@ -184,6 +183,9 @@ bool DictCompiler::Compile(const path& schema_file) {
                                       source_resolver_.get())) {
       continue;
     }
+    // Build the collector only after the early exits so `syllabary` stays
+    // available for the next pack when this one is skipped.
+    EntryCollector collector(std::move(syllabary));
     uint32_t pack_file_checksum =
         compute_dict_file_checksum(dict_file_checksum, dict_files, settings);
     bool rebuild_pack = true;

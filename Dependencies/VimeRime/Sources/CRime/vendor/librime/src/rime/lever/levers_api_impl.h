@@ -31,7 +31,9 @@ static Bool rime_levers_save_settings(RimeCustomSettings* settings) {
 static Bool rime_levers_customize_bool(RimeCustomSettings* settings,
                                        const char* key,
                                        Bool value) {
-  an<ConfigItem> item = New<ConfigValue>(bool(value));
+  // Bool is int in the default API flavor; keep the bool overload so the
+  // value is persisted as "true"/"false" and readable via GetBool().
+  an<ConfigItem> item = New<ConfigValue>(value != 0);
   auto custom_settings = reinterpret_cast<CustomSettings*>(settings);
   return custom_settings->Customize(key, item);
 }
