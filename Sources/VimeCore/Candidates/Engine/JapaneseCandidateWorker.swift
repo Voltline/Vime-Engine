@@ -237,7 +237,7 @@ public final class JapaneseCandidateWorker {
                 // publish the new model or start its first prediction.
                 guard !isSuspended else { return }
                 cachedModel = nil; cachedJapaneseV6 = japaneseV6; cachedChinese = chinese
-                let jaVersion: JapaneseLanguageModelV6.Version? = japaneseV6 != nil ? .v6 : nil
+                let jaVersion: JapaneseLanguageModelV6.Version? = japaneseV6 != nil ? .v7 : nil
                 setReady(language, chineseVersion: chinese?.version, japaneseVersion: jaVersion)
                 KeyboardExtensionStatus.update { $0.modelVersion = version; $0.modelPaused = false }
             } catch {

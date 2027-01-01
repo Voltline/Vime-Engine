@@ -69,7 +69,6 @@ nonisolated final class VimeKVBatchLanguageModel {
         }
         let format: String
         let tokenizer_sha256: String
-        let kv_batch_v4: Batch?
         let kv_batch_v5: Batch?
     }
 
@@ -77,35 +76,30 @@ nonisolated final class VimeKVBatchLanguageModel {
 
     enum Variant: String, CaseIterable, Sendable {
         case v3
-        case jaV6
+        case jaV7
 
         var manifestResource: String {
             switch self {
             case .v3: "VimeLMManifestZhV3KVBatchV5-fp32kv"
-            case .jaV6: "VimeLMManifestJaKVBatchV4-fp32kv"
+            case .jaV7: "VimeLMManifestJaV7KVBatchV5-fp32kv"
             }
         }
 
         var manifestFormat: String {
             switch self {
             case .v3: "vime_ios_lm_zh_v3_kv_batch_v5"
-            case .jaV6: "vime_ios_lm_ja_kv_batch_v4"
+            case .jaV7: "vime_ios_lm_ja_v7_kv_batch_v5"
             }
         }
 
         var releaseName: String {
             switch self {
             case .v3: "vimeml-zh-v3-20m"
-            case .jaV6: "vimeml-ja-v6-20m"
+            case .jaV7: "vimeml-ja-v7-20m"
             }
         }
 
-        var isV5: Bool {
-            switch self {
-            case .v3: true
-            case .jaV6: false
-            }
-        }
+        var isV5: Bool { true }
     }
 
     /// Keys and values shared by every row of a call, (L, 1, KVH, P, HD) each,
@@ -147,7 +141,7 @@ nonisolated final class VimeKVBatchLanguageModel {
     let maximumBatch: Int
     let tolerance: Tolerance
     let isV5: Bool
-    /// Dynamic KV cache geometry (`kv_batch_v5` reads `v3_state_shape`; `kv_batch_v4` defaults to 9×6×64).
+    /// Dynamic KV cache geometry read from `kv_batch_v5.v3_state_shape`.
     let kvLayers: Int
     let kvHeads: Int
     let headDim: Int
@@ -218,8 +212,7 @@ nonisolated final class VimeKVBatchLanguageModel {
         let data = try Data(contentsOf: manifestURL)
         let manifest = try JSONDecoder().decode(Manifest.self, from: data)
         manifestDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let batchOpt = variant.isV5 ? manifest.kv_batch_v5 : manifest.kv_batch_v4
-        guard let batch = batchOpt else { throw VimeLanguageModel.Failure.integrity }
+        guard let batch = manifest.kv_batch_v5 else { throw VimeLanguageModel.Failure.integrity }
         let batchedFunctions: [Function] = [.logits, .scored, .score]
         guard manifest.format == variant.manifestFormat,
               batch.variant.name == "fp32kv", batch.variant.kv == "fp32", batch.variant.compute == "fp32",
@@ -229,23 +222,16 @@ nonisolated final class VimeKVBatchLanguageModel {
               batchedFunctions.allSatisfy({ batch.functions[$0.rawValue]?.batch_range == scoreRange }),
               batch.functions[Function.prefix.rawValue]?.batch_range == [1, 1],
               !batch.compiled_files_sha256.isEmpty,
-              batch.compiled_files_sha256.keys.allSatisfy({ !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") })
+              batch.compiled_files_sha256.keys.allSatisfy({ !$0.hasPrefix("/") && !$0.split(separator: "/").contains("..") }),
+              let shape = batch.v3_state_shape,
+              shape.kv_layers > 0, shape.kv_heads > 0, shape.head_dim > 0,
+              shape.conv_layers == 0, !shape.has_qkv_conv
         else { throw VimeLanguageModel.Failure.integrity }
-        if variant.isV5 {
-            guard let shape = batch.v3_state_shape,
-                  shape.kv_layers > 0, shape.kv_heads > 0, shape.head_dim > 0,
-                  shape.conv_layers == 0, !shape.has_qkv_conv
-            else { throw VimeLanguageModel.Failure.integrity }
-            kvLayers = shape.kv_layers
-            kvHeads = shape.kv_heads
-            headDim = shape.head_dim
-        } else {
-            kvLayers = Self.layers
-            kvHeads = Self.heads
-            headDim = Self.headDimension
-        }
+        kvLayers = shape.kv_layers
+        kvHeads = shape.kv_heads
+        headDim = shape.head_dim
         rowFloatCount = kvLayers * kvHeads * headDim
-        isV5 = variant.isV5
+        isV5 = true
         let name = (batch.resource as NSString).deletingPathExtension
         guard let modelURL = bundle.url(forResource: name, withExtension: "mlmodelc")
         else { throw VimeLanguageModel.Failure.resources }
@@ -259,8 +245,7 @@ nonisolated final class VimeKVBatchLanguageModel {
         #else
         self.modelURL = modelURL
         #endif
-        let pkgTag = variant.isV5 ? "kvbatch-v5-" : "kvbatch-v4-"
-        modelVersion = "\(variant.releaseName)-\(pkgTag)" + batch.variant.name
+        modelVersion = "\(variant.releaseName)-kvbatch-v5-" + batch.variant.name
         self.computeUnits = computeUnits
         maximumBatch = scoreRange[1]
         tolerance = batch.alignment_tolerance

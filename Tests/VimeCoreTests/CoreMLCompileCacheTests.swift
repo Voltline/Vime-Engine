@@ -185,9 +185,9 @@ final class CoreMLCompileCacheTests: XCTestCase {
         guard environment["VIME_MEASURE_COMPILE_WRITES"] == "1", let resources = environment["M4_MODEL_BUNDLE"] else {
             throw XCTSkip("Set VIME_MEASURE_COMPILE_WRITES=1 and M4_MODEL_BUNDLE")
         }
-        let variant = VimeKVBatchLanguageModel.Variant.jaV6
+        let variant = VimeKVBatchLanguageModel.Variant.jaV7
         let source = URL(fileURLWithPath: resources)
-        let manifest = variant.manifestResource + ".json", model = "TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc"
+        let manifest = variant.manifestResource + ".json", model = "TinyJapaneseV7M8D384S1KVBatchV5FP32KVINT8.mlmodelc"
         func install(_ name: String) throws -> Bundle {
             let folder = caches.appendingPathComponent(name, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

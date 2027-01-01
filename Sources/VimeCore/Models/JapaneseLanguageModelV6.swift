@@ -1,12 +1,13 @@
 import Foundation
 
-/// The Japanese keyboard's `vimeml-ja-v6-20m` model: a kvbatch-v4 fp32kv
-/// Core ML package (`TinyJapaneseV6KVBatchV4FP32KVINT8.mlmodelc`), its 12K
-/// SentencePiece tokenizer (`VimeJapaneseTokenizerV6.model`), and the
-/// hiragana-reading token index (`VimeJapaneseKanaIndexV6.json`).
+/// The Japanese keyboard's `vimeml-ja-v7-20m` model: a kvbatch-v5 fp32kv
+/// Core ML package (`TinyJapaneseV7M8D384S1KVBatchV5FP32KVINT8.mlmodelc`, pure
+/// fused MQA 8L `Q6:KV1`, `RoPE + QK-norm`), its 12K SentencePiece tokenizer
+/// (`VimeJapaneseTokenizerV6.model`), and the hiragana-reading token index
+/// (`VimeJapaneseKanaIndexV6.json`).
 ///
 /// One instance, held by `JapaneseCandidateWorker.LanguageModelStorage`
-/// (mutually exclusive with V4.2 and the Chinese model), performs both:
+/// (mutually exclusive with the Chinese model), performs both:
 /// - scoring AzooKey's top-20 candidates (`gen_score + 1.6 * lm_score`) on
 ///   every keystroke via `prefix` + `score`; and
 /// - kana-position-bucketed constrained beam-16 generation (`topk = 10`)
@@ -15,9 +16,9 @@ import Foundation
 /// Confined to `JapaneseCandidateWorker.modelQueue`.
 public nonisolated final class JapaneseLanguageModelV6 {
     public enum Version: String, CaseIterable, Sendable {
-        case v6
+        case v7
 
-        public var displayVersion: String { "6" }
+        public var displayVersion: String { "7" }
     }
 
     struct KanaIndex: Sendable {
@@ -104,9 +105,9 @@ public nonisolated final class JapaneseLanguageModelV6 {
     static let defaultTopK = 10
     static let azookeyLimit = 20
 
-    static let defaultVersion: Version = .v6
+    static let defaultVersion: Version = .v7
     static let versionPreferenceKey = "vime.japaneseModelVersion"
-    public static var configuredVersion: Version { .v6 }
+    public static var configuredVersion: Version { .v7 }
 
     let batch: VimeKVBatchLanguageModel
     let tokenizer: VimeSentenceTokenizer
@@ -120,7 +121,7 @@ public nonisolated final class JapaneseLanguageModelV6 {
         guard let tokenizerURL = bundle.url(forResource: Self.tokenizerResource, withExtension: "model"),
               let indexURL = bundle.url(forResource: Self.kanaIndexResource, withExtension: "json")
         else { throw VimeLanguageModel.Failure.resources }
-        batch = try VimeKVBatchLanguageModel(bundle: bundle, variant: .jaV6)
+        batch = try VimeKVBatchLanguageModel(bundle: bundle, variant: .jaV7)
         tokenizer = try VimeSentenceTokenizer(url: tokenizerURL, vocabulary: Self.vocabulary)
         kanaIndex = try KanaIndex(url: indexURL)
         generator = ChineseKVGenerator(batch: batch)

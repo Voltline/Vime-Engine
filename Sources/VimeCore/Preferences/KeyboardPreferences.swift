@@ -305,7 +305,7 @@ public struct KeyboardPreferences {
         }
     }
     var japaneseModelVersion: JapaneseLanguageModelV6.Version {
-        get { .v6 }
+        get { .v7 }
         nonmutating set {
             defaults.set(newValue.rawValue, forKey: JapaneseLanguageModelV6.versionPreferenceKey)
         }
