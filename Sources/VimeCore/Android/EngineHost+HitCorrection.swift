@@ -120,12 +120,30 @@ extension EngineHost {
                 corrected = true
             }
         }
+        notePinyinTouch(chosen: chosen, at: point, keys: keys, model: model)
         let b = chosen.body
         return Self.json([
             "letter": String(chosen.letter), "raw": String(raw.letter),
             "calibrated": calibrated, "corrected": corrected,
             "body": [Double(b.minX), Double(b.minY), Double(b.width), Double(b.height)],
         ])
+    }
+
+    /// As the iOS keyboard's notePinyinTouch: how much likelier each nearby
+    /// letter key makes this touch than the chosen one, for the next letter
+    /// the Chinese session types (ChineseInputSession.pendingTouch).
+    private func notePinyinTouch(chosen: LetterBody, at point: CGPoint, keys: [LetterBody],
+                                 model: (Character) -> KeyHitCalibration.EffectiveModel) {
+        guard language == .chinese, chineseLayout == .fullPinyin,
+              let chinese = session as? ChineseInputSession else { return }
+        let own = KeyHitCalibration.spatialLogLikelihood(point: point, body: chosen.body, model: model(chosen.letter))
+        var odds: ChineseTouchEvidence.Odds = [:]
+        for key in keys where key.letter != chosen.letter && key.body.width > 0
+            && abs(key.body.midX - chosen.body.midX) <= key.body.width * 1.6
+            && abs(key.body.midY - chosen.body.midY) <= key.body.height * 1.6 {
+            odds[key.letter] = KeyHitCalibration.spatialLogLikelihood(point: point, body: key.body, model: model(key.letter)) - own
+        }
+        chinese.pendingTouch = (chosen.letter, odds)
     }
 
     // Sorted once on the dictionary warm-up queue. Prefix tests on the
