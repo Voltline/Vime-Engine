@@ -3204,10 +3204,12 @@ public final class ChineseInputSession: KeyboardInputSession {
               storage.isReady(for: .chinese), !storage.isSuspended else { return }
         let literal = order.first.flatMap { shownCandidates.indices.contains($0) ? shownCandidates[$0] : nil }
         let covers = literal.map { $0.coversInput && $0.genuine.unicodeScalars.contains(where: { $0.properties.isIdeographic }) } ?? false
-        // Shuangpin or 注音 keys that are no syllable leave Rime no sentence
-        // (注音: no candidate at all); the corrections are weighed among themselves.
+        // Shuangpin, 注音, or full-pinyin keys that are no valid syllable sequence
+        // (e.g. a stray i/u/v) leave Rime no full sentence; the corrections are
+        // weighed among themselves.
         let unspelled = shuangpin.map { $0.syllables(ofKeys: input) == nil }
-            ?? (bopomofo ? Bopomofo.shared.syllables(ofKeys: input) == nil : false)
+            ?? (bopomofo ? Bopomofo.shared.syllables(ofKeys: input) == nil
+                : (!nineKey && !covers && PinyinSpellingCorrection.abbreviationCount(Array(input)) == nil))
         guard covers || unspelled, literal != nil || bopomofo else { return }
         // On keys a dictionary word keeps rank 1, as generation's lead does.
         let protected = (keyed != nil || nineKey) && literal.map { $0.userPhrase || !$0.sentence } == true
@@ -3245,6 +3247,8 @@ public final class ChineseInputSession: KeyboardInputSession {
                         }
                     } else if !covers, let shuangpin {
                         found = (nil, ChineseSentenceCorrection.shuangpinSpellings(for: input, scheme: shuangpin, windows: nil))
+                    } else if !covers {
+                        found = (nil, ChineseSentenceCorrection.spellings(for: input, windows: nil))
                     } else if let lexicon = ChinesePinyinLexicon.bundled,
                               let tokens = try? model.tokenScores(context: context, text: text) {
                         let score = tokens.reduce(0) { $0 + $1.logProbability }

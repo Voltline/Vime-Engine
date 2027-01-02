@@ -164,14 +164,15 @@ nonisolated enum PinyinSpellingCorrection {
     /// The last letter is never dropped: it is the syllable being typed.
     static func sentenceSpellings(for input: String) -> [(spelling: String, edit: Edit)] {
         let letters = Array(input)
-        guard let typed = abbreviationCount(letters) else { return [] }
+        let typed = abbreviationCount(letters)
+        let limit = typed ?? Int.max
         var found: [(spelling: String, edit: Edit, abbreviations: Int)] = []
         var seen: Set<String> = [input]
         func add(_ candidate: [Character], _ edit: Edit, _ edited: Range<Int>) {
             let text = String(candidate)
             let clamped = max(0, edited.lowerBound)..<min(candidate.count, edited.upperBound)
             guard seen.insert(text).inserted, let count = abbreviationCount(candidate, full: clamped),
-                  count <= typed else { return }
+                  count <= limit else { return }
             found.append((text, edit, count))
         }
         for index in letters.indices.dropLast() where letters[index] != letters[index + 1] {
@@ -200,8 +201,13 @@ nonisolated enum PinyinSpellingCorrection {
                 add(added, .insert, index..<index + 1)
             }
         }
-        let fixesOne = found.contains { $0.abbreviations < typed }
-        return found.filter { !fixesOne || $0.abbreviations < typed }
+        if let typed {
+            let fixesOne = found.contains { $0.abbreviations < typed }
+            return found.filter { !fixesOne || $0.abbreviations < typed }
+                .map { ($0.spelling, $0.edit) }
+        }
+        guard let fewest = found.map(\.abbreviations).min() else { return [] }
+        return found.filter { $0.abbreviations == fewest }
             .map { ($0.spelling, $0.edit) }
     }
 
