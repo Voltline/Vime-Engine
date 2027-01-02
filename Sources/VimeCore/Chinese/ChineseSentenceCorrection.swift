@@ -135,9 +135,9 @@ nonisolated enum ChineseSentenceCorrection {
 
     /// Spellings one edit from `input` whose edit falls in `windows` (all
     /// of them when nil): where the spelling first differs from the input.
-    static func spellings(for input: String, windows: [ClosedRange<Int>]?) -> [(spelling: String, edit: Edit)] {
+    static func spellings(for input: String, windows: [ClosedRange<Int>]?, touched: Set<Int> = []) -> [(spelling: String, edit: Edit)] {
         let typed = Array(input)
-        return PinyinSpellingCorrection.sentenceSpellings(for: input).filter { item in
+        return PinyinSpellingCorrection.sentenceSpellings(for: input, touched: touched).filter { item in
             guard let windows else { return true }
             let letters = Array(item.spelling)
             var at = 0
@@ -237,14 +237,17 @@ nonisolated enum ChineseSentenceCorrection {
         /// Place among the spelling's usable conversions.
         let rank: Int
         let candidate: RimeCandidate
-        var penalty: Double { (penalties[edit] ?? 0) + placePenalty * Double(rank) }
+        /// The touch's say on the edit (ChineseTouchEvidence); 0 without one.
+        var touch: Double = 0
+        var penalty: Double { (penalties[edit] ?? 0) + touch + placePenalty * Double(rank) }
     }
 
     /// What Rime made of each spelling, as options against `literal`: the
     /// first `perSpelling` whole conversions with Chinese characters, once
     /// each, never `literal` itself, and only what `allows` lets through.
     static func options(_ found: [(spelling: String, candidates: [RimeCandidate])],
-                        edits: [String: Edit], literal: String, allows: (String) -> Bool) -> [Option] {
+                        edits: [String: Edit], literal: String, touch: (String) -> Double = { _ in 0 },
+                        allows: (String) -> Bool) -> [Option] {
         var seen: Set<String> = [literal]
         var options: [Option] = []
         for (spelling, candidates) in found {
@@ -254,7 +257,8 @@ nonisolated enum ChineseSentenceCorrection {
             }.prefix(perSpelling)
             for (rank, candidate) in usable.enumerated()
             where seen.insert(candidate.genuine).inserted && allows(candidate.genuine) && allows(candidate.text) {
-                options.append(Option(spelling: spelling, edit: edit, rank: rank, candidate: candidate))
+                options.append(Option(spelling: spelling, edit: edit, rank: rank, candidate: candidate,
+                                      touch: edit == .neighbour ? touch(spelling) : 0))
             }
         }
         return options

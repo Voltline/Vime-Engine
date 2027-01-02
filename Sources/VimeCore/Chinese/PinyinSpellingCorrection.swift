@@ -162,11 +162,15 @@ nonisolated enum PinyinSpellingCorrection {
     /// stay as typed. Where some edit leaves fewer abbreviations than were
     /// typed (zakzhang, with a stray k), only those, so the slip finds itself.
     /// The last letter is never dropped: it is the syllable being typed.
-    static func sentenceSpellings(for input: String) -> [(spelling: String, edit: Edit)] {
+    /// At `touched` places, whose touch landed near a neighbouring key, a
+    /// neighbour may also replace an abbreviated initial (xj for zj): those
+    /// spellings stay whatever the other edits fix.
+    static func sentenceSpellings(for input: String, touched: Set<Int> = []) -> [(spelling: String, edit: Edit)] {
         let letters = Array(input)
         let typed = abbreviationCount(letters)
         let limit = typed ?? Int.max
         var found: [(spelling: String, edit: Edit, abbreviations: Int)] = []
+        var initials: [(spelling: String, edit: Edit)] = []
         var seen: Set<String> = [input]
         func add(_ candidate: [Character], _ edit: Edit, _ edited: Range<Int>) {
             let text = String(candidate)
@@ -185,6 +189,13 @@ nonisolated enum PinyinSpellingCorrection {
                 var replaced = letters
                 replaced[index] = neighbour
                 add(replaced, .neighbour, index..<index + 1)
+                let text = String(replaced)
+                // add() has seen it; keep it here only when it turned it down.
+                if touched.contains(index), !found.contains(where: { $0.spelling == text }),
+                   !initials.contains(where: { $0.spelling == text }),
+                   let count = abbreviationCount(replaced), count <= limit {
+                    initials.append((text, .neighbour))
+                }
             }
         }
         // Never the last letter: it starts the syllable being typed, and
@@ -203,11 +214,11 @@ nonisolated enum PinyinSpellingCorrection {
         }
         if let typed {
             let fixesOne = found.contains { $0.abbreviations < typed }
-            return found.filter { !fixesOne || $0.abbreviations < typed }
+            return initials + found.filter { !fixesOne || $0.abbreviations < typed }
                 .map { ($0.spelling, $0.edit) }
         }
-        guard let fewest = found.map(\.abbreviations).min() else { return [] }
-        return found.filter { $0.abbreviations == fewest }
+        guard let fewest = found.map(\.abbreviations).min() else { return initials }
+        return initials + found.filter { $0.abbreviations == fewest }
             .map { ($0.spelling, $0.edit) }
     }
 

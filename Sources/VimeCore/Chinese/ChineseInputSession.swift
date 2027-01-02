@@ -686,7 +686,34 @@ public final class ChineseInputSession: KeyboardInputSession {
         startNextGlide()
     }
 
+    /// Where each letter of the composition was touched (ChineseTouchEvidence).
+    private(set) var touchEvidence = ChineseTouchEvidence()
+
+    /// The touch of the letter about to be typed, set by the keyboard as the
+    /// tap ends: per neighbouring letter, log P(touch | neighbour) − log
+    /// P(touch | letter). Only the next `type` of that same letter takes it.
+    public var pendingTouch: (letter: Character, odds: ChineseTouchEvidence.Odds)?
+
+    /// A tapped letter with its touch evidence (eval clients).
+    public func type(_ text: String, touch: ChineseTouchEvidence.Odds?) -> [KeyboardEdit] {
+        pendingTouch = touch.flatMap { odds in text.first.map { ($0, odds) } }
+        return type(text)
+    }
+
     public func type(_ text: String) -> [KeyboardEdit] {
+        let touch = pendingTouch.flatMap { String($0.letter) == text ? $0.odds : nil }
+        pendingTouch = nil
+        let before = isComposing ? raw : ""
+        let edits = typeUntouched(text)
+        if text.count == 1, let letter = text.first, raw == before + text {
+            touchEvidence.append(letter, odds: touch, after: before)
+        } else {
+            touchEvidence.reset()
+        }
+        return edits
+    }
+
+    private func typeUntouched(_ text: String) -> [KeyboardEdit] {
         if glideSpace { followingInput.append(.text(text)); return [] }
         cancelGlides()
         return typeLetters(text)
@@ -3196,11 +3223,16 @@ public final class ChineseInputSession: KeyboardInputSession {
         let shuangpin = keyed as? ShuangpinScheme
         let bopomofo = keyed is Bopomofo
         let nineKey = self.nineKey
+        // Full pinyin: letters whose touch landed near a neighbour are searched
+        // even where the sentence reads well, and open two or three letters,
+        // too short to search otherwise, to the slips there alone.
+        let borders = keyed == nil && !nineKey ? touchEvidence.borderIndices(input: input) : []
+        let touchOpened = !borders.isEmpty && (2...3).contains(input.count) && input.allSatisfy { ("a"..."z").contains($0) }
         guard keyed == nil || shuangpin != nil || bopomofo, sentenceInput != key, isComposing, echo.isEmpty, round == nil,
               usesModel, !hasCapitals, ChineseSentenceCorrection.isEnabled,
               nineKey ? ChineseSentenceCorrection.wantsNineKey(input)
                   : bopomofo ? ChineseSentenceCorrection.wantsBopomofo(input)
-                  : ChineseSentenceCorrection.wants(input, semicolon: shuangpin?.usesSemicolon == true),
+                  : ChineseSentenceCorrection.wants(input, semicolon: shuangpin?.usesSemicolon == true) || touchOpened,
               storage.isReady(for: .chinese), !storage.isSuspended else { return }
         let literal = order.first.flatMap { shownCandidates.indices.contains($0) ? shownCandidates[$0] : nil }
         let covers = literal.map { $0.coversInput && $0.genuine.unicodeScalars.contains(where: { $0.properties.isIdeographic }) } ?? false
@@ -3248,7 +3280,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                     } else if !covers, let shuangpin {
                         found = (nil, ChineseSentenceCorrection.shuangpinSpellings(for: input, scheme: shuangpin, windows: nil))
                     } else if !covers {
-                        found = (nil, ChineseSentenceCorrection.spellings(for: input, windows: nil))
+                        found = (nil, ChineseSentenceCorrection.spellings(for: input, windows: nil, touched: Set(borders)))
                     } else if let lexicon = ChinesePinyinLexicon.bundled,
                               let tokens = try? model.tokenScores(context: context, text: text) {
                         let score = tokens.reduce(0) { $0 + $1.logProbability }
@@ -3256,8 +3288,10 @@ public final class ChineseInputSession: KeyboardInputSession {
                             let windows = ChineseSentenceCorrection.shuangpinWindows(tokens: tokens, input: input)
                             found = (score, ChineseSentenceCorrection.shuangpinSpellings(for: input, scheme: shuangpin, windows: windows))
                         } else {
-                            let windows = ChineseSentenceCorrection.windows(tokens: tokens, text: text, input: input, lexicon: lexicon)
-                            found = (score, ChineseSentenceCorrection.spellings(for: input, windows: windows))
+                            var windows = ChineseSentenceCorrection.windows(tokens: tokens, text: text, input: input, lexicon: lexicon)
+                            let touched = borders.map { $0...$0 }
+                            if touchOpened { windows = touched } else if !touched.isEmpty, let weak = windows { windows = weak + touched }
+                            found = (score, ChineseSentenceCorrection.spellings(for: input, windows: windows, touched: Set(borders)))
                         }
                     }
                 }
@@ -3295,7 +3329,10 @@ public final class ChineseInputSession: KeyboardInputSession {
                 guard let self, self.sentenceRequest === request, !request.isCancelled, self.openKey == key else { return }
                 let converted = looked.map { (spelling: keysOf[$0.spelling] ?? $0.spelling, candidates: $0.candidates) }
                 let active = self.exclusionsActive, list = self.exclusions, blocklist = self.blocklist
-                let options = ChineseSentenceCorrection.options(converted, edits: edits, literal: literal) {
+                let typedKeys = key.components(separatedBy: "\u{0}").last ?? ""
+                let evidence = self.touchEvidence
+                let options = ChineseSentenceCorrection.options(converted, edits: edits, literal: literal,
+                                                                touch: { evidence.neighbourPenalty(input: typedKeys, spelling: $0) }) {
                     LearningExclusionPolicy.allowsLearning($0, active: active, list: list) && !blocklist.matches($0)
                 }
                 guard ChineseSentenceCorrection.needsScoring(options, literal: found.score) else {
