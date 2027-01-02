@@ -24,36 +24,25 @@ nonisolated enum ChinesePhoneticCorrection {
         "r": ["l"],
     ]
 
-    /// Splits `input` into syllable or initial segments minimizing the number of
-    /// abbreviated syllables (tie-breaking on fewer total pieces). Set
-    /// `preferLongerSuffix` to true to also recover splits like `hu + nan` instead
-    /// of `hun + an`.
+    /// Splits `input` into full Mandarin syllables minimizing total piece count.
+    /// Set `preferLongerSuffix` to true to also recover splits like `hu + nan`
+    /// instead of `hun + an`. Returns `nil` if `input` contains any non-full syllable.
     static func segments(of input: String, preferLongerSuffix: Bool = false) -> [(range: Range<Int>, isFull: Bool)]? {
         let letters = Array(input)
         guard !letters.isEmpty else { return [] }
         let n = letters.count
-        var best: [(abbr: Int, pieces: Int, start: Int, isFull: Bool)?] = Array(repeating: nil, count: n + 1)
-        best[0] = (0, 0, 0, false)
+        var best: [(pieces: Int, start: Int)?] = Array(repeating: nil, count: n + 1)
+        best[0] = (0, 0)
         for end in 1...n {
             let low = max(0, end - 6)
             let starts = preferLongerSuffix ? Array(low..<end) : Array(stride(from: end - 1, through: low, by: -1))
             for start in starts {
                 guard let prev = best[start] else { continue }
                 let piece = String(letters[start..<end])
-                let isFull: Bool
-                let abbrAdd: Int
-                if PinyinSpellingCorrection.syllables.contains(piece) {
-                    isFull = true
-                    abbrAdd = 0
-                } else if PinyinSpellingCorrection.abbreviations.contains(piece) {
-                    isFull = false
-                    abbrAdd = 1
-                } else {
-                    continue
-                }
-                let cand = (prev.abbr + abbrAdd, prev.pieces + 1, start, isFull)
+                guard PinyinSpellingCorrection.syllables.contains(piece) else { continue }
+                let cand = (prev.pieces + 1, start)
                 if let cur = best[end] {
-                    if cand.0 < cur.abbr || (cand.0 == cur.abbr && cand.1 < cur.pieces) {
+                    if cand.0 < cur.pieces {
                         best[end] = cand
                     }
                 } else {
@@ -65,22 +54,22 @@ nonisolated enum ChinesePhoneticCorrection {
         var out: [(range: Range<Int>, isFull: Bool)] = []
         var pos = n
         while pos > 0, let step = best[pos] {
-            out.append((step.start..<pos, step.isFull))
+            out.append((step.start..<pos, true))
             pos = step.start
         }
         return out.reversed()
     }
 
     /// Generates one-syllable initial-confusion spellings (`n/l`, `f/h`, `r/l`)
-    /// restricted to full syllables of length >= 2 whose start falls inside `windows`
-    /// (all full syllables when `windows` is nil).
+    /// strictly for valid full-pinyin inputs, restricted to full syllables of
+    /// length >= 2 whose start falls inside `windows` (all when `windows` is nil).
     static func spellings(
         for input: String,
         windows: [ClosedRange<Int>]?,
         excluding: Set<String> = [],
         limit: Int = limit
     ) -> [(spelling: String, edit: Edit)] {
-        guard limit > 0 else { return [] }
+        guard limit > 0, PinyinSpellingCorrection.isFullSyllables(input) else { return [] }
         var candidateSegments: [(range: Range<Int>, isFull: Bool)] = []
         var seenRanges: Set<Range<Int>> = []
         for preferSuffix in [false, true] {

@@ -40,6 +40,15 @@ final class ChinesePhoneticCorrectionTests: XCTestCase {
         XCTAssertFalse(fofo.contains("foho"))
     }
 
+    func testSkipsMixedAndAbbreviatedPinyin() {
+        for input in ["jintianl", "lanf", "hunanw", "fjw", "lf", "hn"] {
+            XCTAssertTrue(
+                ChinesePhoneticCorrection.spellings(for: input, windows: nil).isEmpty,
+                "Expected empty for non-full-pinyin input \(input)"
+            )
+        }
+    }
+
     func testWindowsExcludingAndEvalKnob() {
         // Window covers only the first syllable (offset 0) of "lanfang"
         let firstOnly = ChinesePhoneticCorrection.spellings(for: "lanfang", windows: [0...1]).map(\.spelling)

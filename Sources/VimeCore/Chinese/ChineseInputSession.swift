@@ -3254,6 +3254,7 @@ public final class ChineseInputSession: KeyboardInputSession {
         let text = covers ? literal?.genuine ?? "" : ""
         let allowPhonetic = !bopomofo && !nineKey && shuangpin == nil
             && !fuzzyPinyin.contains(.initials) && ChinesePhoneticCorrection.isEnabled
+            && PinyinSpellingCorrection.isFullSyllables(input)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseDelay) { [weak self] in
             guard let self, self.sentenceRequest === request, !request.isCancelled else { return }
             JapaneseCandidateWorker.modelQueue.async {
@@ -3282,12 +3283,7 @@ public final class ChineseInputSession: KeyboardInputSession {
                     } else if !covers, let shuangpin {
                         found = (nil, ChineseSentenceCorrection.shuangpinSpellings(for: input, scheme: shuangpin, windows: nil))
                     } else if !covers {
-                        var list = ChineseSentenceCorrection.spellings(for: input, windows: nil, touched: Set(borders))
-                        if allowPhonetic {
-                            list += ChinesePhoneticCorrection.spellings(
-                                for: input, windows: nil, excluding: Set(list.map(\.spelling)))
-                        }
-                        found = (nil, list)
+                        found = (nil, ChineseSentenceCorrection.spellings(for: input, windows: nil, touched: Set(borders)))
                     } else if let lexicon = ChinesePinyinLexicon.bundled,
                               let tokens = try? model.tokenScores(context: context, text: text) {
                         let score = tokens.reduce(0) { $0 + $1.logProbability }
